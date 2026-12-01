@@ -61,6 +61,31 @@ import { primeraMayuscula } from "./formato.js";
     { clave: "extras-liquidacion-clientes", label: "Adicionales (Clientes)" },
     { clave: "extras-liquidacion-repartidores", label: "Adicionales (Repartidores)" },
     { clave: "admin", label: "Configuración" },
+    // Pedido 2026-12-01: acceso granular DENTRO de Configuración (antes
+    // era todo o nada con la vista "admin" de arriba) — mismo patrón que
+    // extras-liquidacion-clientes/repartidores (2026-11-23): cada
+    // sub-sección pasa a ser su propia clave, así "Vistas permitidas"
+    // (Usuarios) puede darle a alguien Configuración + solo 2-3 módulos
+    // puntuales. "admin" sigue siendo el gate de afuera (sin él no se ve
+    // ni el ítem del sidebar ni el submenú) — estas claves solo deciden
+    // qué botones del submenú interno (`.config-nav-item`,
+    // `index.html`) quedan visibles, vía el mismo `aplicarPermisosVistas()`
+    // genérico (cualquier `[data-vista]`, no hace falta tocar esa función).
+    { clave: "admin-choferes", label: "Configuración · Repartidores" },
+    { clave: "admin-vehiculos", label: "Configuración · Vehículos" },
+    { clave: "admin-zonas", label: "Configuración · Zonas" },
+    { clave: "admin-turnos", label: "Configuración · Turnos" },
+    { clave: "admin-localidades", label: "Configuración · Localidades" },
+    { clave: "admin-tamanos-paquete", label: "Configuración · Tamaños de paquete" },
+    { clave: "admin-cordones", label: "Configuración · Cordones" },
+    { clave: "admin-tipos-extra", label: "Configuración · Tipos de extra/descuento" },
+    { clave: "admin-alertas", label: "Configuración · Umbrales de alerta" },
+    { clave: "admin-fallidos", label: "Configuración · Fallidos y Cambios" },
+    { clave: "admin-sectores", label: "Configuración · Sectores" },
+    { clave: "admin-clientes", label: "Configuración · Clientes" },
+    { clave: "admin-relaciones-clientes", label: "Configuración · Liquidaciones Vinculadas" },
+    { clave: "admin-vistas", label: "Configuración · Vistas" },
+    { clave: "admin-usuarios", label: "Configuración · Usuarios" },
   ];
 
   export const stateSesion = { perfil: null, bloqueado: false };

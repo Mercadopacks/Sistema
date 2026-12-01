@@ -1,0 +1,75 @@
+name: Reconciliar fecha_estado de envíos viejos sin resolver
+
+# Bug real 2026-11-28/29/30 (ver scripts/migraciones/2026-11-30_backfill_
+# fecha_estado_envios_viejos.sql y reglas_de_negocio.md, changelog):
+# `envios.fecha_estado` (la fecha que usa Liquidación Clientes para ubicar
+# un envío en una semana) se graba UNA SOLA VEZ, el día que
+# `descargar_lightdata.py` trae ese envío por primera vez. El refresco en
+# vivo de cada 10 min (`vincular_choferes_envios.py`, RANGO_DIAS_LIVE=3
+# días) actualiza el TEXTO de `estado` dentro de esa ventana, pero nunca
+# toca `fecha_estado` — un envío que tarda más de 3 días en resolverse
+# queda con `fecha_estado` congelada en una fecha vieja para siempre.
+#
+# Medido contra producción (16→22 nov 2026): 75 de 134 clientes con al
+# menos un envío mal fechado por esto en una sola semana.
+#
+# Este workflow corre 1 vez por día `backfill_fecha_estado_viejos.py`
+# (scripts/ingesta_lightdata/), que reconsulta en Lightdata, un tracking a
+# la vez, TODO envío (de cualquier cliente) cuyo estado todavía no sea
+# final y cuya fecha_mercadopacks ya haya salido de la ventana de 3 días
+# del refresco en vivo — y, si ya se resolvió, corrige `fecha_estado` con
+# la fecha REAL del cambio de estado (del `historial` que trae el
+# endpoint de detalle de Lightdata), no una copia de un valor viejo.
+#
+# No se agregó al ciclo de cada 10 min (publicar_supabase.yml) por el
+# mismo motivo que backfill_fallidos_diario.yml: ~1.5-3s por envío (acá
+# además puede hacer una segunda consulta al endpoint de detalle), con
+# cientos de candidatos tarda varios minutos.
+#
+# Secrets: los mismos que publicar_supabase.yml, de este mismo repo.
+
+on:
+  schedule:
+    - cron: '15 8 * * *'  # 08:15 UTC = 05:15 ART, después de Fallidos (05:00 ART) para no competir por la sesión de Lightdata
+  workflow_dispatch: {}
+
+concurrency:
+  group: backfill-fecha-estado-viejos
+  cancel-in-progress: false
+
+jobs:
+  reconciliar:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/mercadopacks/mercadopacks-metricas-diarias/ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Descargar repo
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias extra (supabase, python-dotenv)
+        working-directory: scripts
+        run: pip install -r requirements_supabase.txt
+
+      - name: Reconciliar fecha_estado de envíos viejos contra Lightdata
+        working-directory: scripts/ingesta_lightdata
+        env:
+          LIGHTDATA_USER: ${{ secrets.LIGHTDATA_USER }}
+          LIGHTDATA_PASS: ${{ secrets.LIGHTDATA_PASS }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PYTHONUNBUFFERED: "1"
+        run: python3 -u backfill_fecha_estado_viejos.py
+
+      - name: Subir captura de pantalla si falló
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: error-backfill-fecha-estado
+          path: scripts/ingesta_lightdata/error_descarga.png
+          if-no-files-found: ignore

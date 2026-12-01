@@ -49,6 +49,12 @@ a `../ingesta_lightdata`).
   corre 1 vez por día desde el cron (`backfill_fallidos_diario.yml`)
   para reconciliar contra Lightdata los casos de Fallidos/Cambios que
   quedan fuera de la ventana de refresco en vivo normal.
+- **`scripts/ingesta_lightdata/backfill_fecha_estado_viejos.py`**: corre 1
+  vez por día desde el cron (`backfill_fecha_estado_diario.yml`) para
+  corregir `envios.fecha_estado` (usada por Liquidación Clientes para
+  ubicar un envío en su semana) en CUALQUIER envío que tardó más de 3
+  días en resolverse — el refresco en vivo normal solo actualiza el texto
+  del estado, nunca esa fecha.
 - **`scripts/qa/qa_validar_estado_vivo.py`**: test de regresión de solo
   lectura, compara Lightdata en vivo contra `envios.estado`.
 - **`scripts/migraciones_python_unicas/`**: backfills de una sola vez ya
@@ -63,7 +69,9 @@ a `../ingesta_lightdata`).
 - **`.github/workflows/publicar_supabase.yml`**: automatiza el pipeline
   de ingesta (disparado por cron-job.org, no por `schedule:` nativo de
   GitHub Actions — ver el workflow para por qué). **`backfill_fallidos_diario.yml`**:
-  corre la reconciliación diaria de Fallidos/Cambios. **`picking_historico_diario.yml`**:
+  corre la reconciliación diaria de Fallidos/Cambios. **`backfill_fecha_estado_diario.yml`**:
+  corre la reconciliación diaria de `fecha_estado` para cualquier envío
+  viejo sin resolver. **`picking_historico_diario.yml`**:
   puente TEMPORAL que importa los escaneos de Picking Medianos/Grandes
   desde Google Sheets (`scripts/ingesta_lightdata/importar_picking_diario.py`)
   mientras esa operación no esté 100% migrada a este sistema — ver

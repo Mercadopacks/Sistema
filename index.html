@@ -2019,21 +2019,21 @@
              elija una sección (ver seleccionarModoAdmin()). -->
         <div class="config-layout">
           <aside class="config-sidebar">
-            <button class="config-nav-item" data-modo-admin-link="choferes"><i data-lucide="users"></i><span>Repartidores</span><span class="nav-contador" id="contador-choferes-pendientes-submenu" hidden>0</span></button>
-            <button class="config-nav-item" data-modo-admin-link="vehiculos"><i data-lucide="car"></i><span>Vehículos</span></button>
-            <button class="config-nav-item" data-modo-admin-link="zonas"><i data-lucide="map"></i><span>Zonas</span></button>
-            <button class="config-nav-item" data-modo-admin-link="turnos"><i data-lucide="clock"></i><span>Turnos</span></button>
-            <button class="config-nav-item" data-modo-admin-link="localidades"><i data-lucide="map-pinned"></i><span>Localidades</span><span class="nav-contador" id="contador-localidades-pendientes-submenu" hidden>0</span></button>
-            <button class="config-nav-item" data-modo-admin-link="tamanos-paquete"><i data-lucide="box"></i><span>Tamaños de paquete</span></button>
-            <button class="config-nav-item" data-modo-admin-link="cordones"><i data-lucide="map"></i><span>Cordones</span></button>
-            <button class="config-nav-item" data-modo-admin-link="tipos-extra"><i data-lucide="receipt"></i><span>Tipos de extra/descuento</span></button>
-            <button class="config-nav-item" data-modo-admin-link="alertas"><i data-lucide="bell"></i><span>Umbrales de alerta</span></button>
-            <button class="config-nav-item" data-modo-admin-link="fallidos"><i data-lucide="rotate-ccw"></i><span>Fallidos y Cambios</span></button>
-            <button class="config-nav-item" data-modo-admin-link="sectores"><i data-lucide="briefcase"></i><span>Sectores</span></button>
-            <button class="config-nav-item" data-modo-admin-link="clientes"><i data-lucide="building-2"></i><span>Clientes</span></button>
-            <button class="config-nav-item" data-modo-admin-link="relaciones-clientes"><i data-lucide="link"></i><span>Liquidaciones Vinculadas</span></button>
-            <button class="config-nav-item" data-modo-admin-link="vistas"><i data-lucide="eye"></i><span>Vistas</span></button>
-            <button class="config-nav-item" data-modo-admin-link="usuarios"><i data-lucide="user-cog"></i><span>Usuarios</span></button>
+            <button class="config-nav-item" data-modo-admin-link="choferes" data-vista="admin-choferes"><i data-lucide="users"></i><span>Repartidores</span><span class="nav-contador" id="contador-choferes-pendientes-submenu" hidden>0</span></button>
+            <button class="config-nav-item" data-modo-admin-link="vehiculos" data-vista="admin-vehiculos"><i data-lucide="car"></i><span>Vehículos</span></button>
+            <button class="config-nav-item" data-modo-admin-link="zonas" data-vista="admin-zonas"><i data-lucide="map"></i><span>Zonas</span></button>
+            <button class="config-nav-item" data-modo-admin-link="turnos" data-vista="admin-turnos"><i data-lucide="clock"></i><span>Turnos</span></button>
+            <button class="config-nav-item" data-modo-admin-link="localidades" data-vista="admin-localidades"><i data-lucide="map-pinned"></i><span>Localidades</span><span class="nav-contador" id="contador-localidades-pendientes-submenu" hidden>0</span></button>
+            <button class="config-nav-item" data-modo-admin-link="tamanos-paquete" data-vista="admin-tamanos-paquete"><i data-lucide="box"></i><span>Tamaños de paquete</span></button>
+            <button class="config-nav-item" data-modo-admin-link="cordones" data-vista="admin-cordones"><i data-lucide="map"></i><span>Cordones</span></button>
+            <button class="config-nav-item" data-modo-admin-link="tipos-extra" data-vista="admin-tipos-extra"><i data-lucide="receipt"></i><span>Tipos de extra/descuento</span></button>
+            <button class="config-nav-item" data-modo-admin-link="alertas" data-vista="admin-alertas"><i data-lucide="bell"></i><span>Umbrales de alerta</span></button>
+            <button class="config-nav-item" data-modo-admin-link="fallidos" data-vista="admin-fallidos"><i data-lucide="rotate-ccw"></i><span>Fallidos y Cambios</span></button>
+            <button class="config-nav-item" data-modo-admin-link="sectores" data-vista="admin-sectores"><i data-lucide="briefcase"></i><span>Sectores</span></button>
+            <button class="config-nav-item" data-modo-admin-link="clientes" data-vista="admin-clientes"><i data-lucide="building-2"></i><span>Clientes</span></button>
+            <button class="config-nav-item" data-modo-admin-link="relaciones-clientes" data-vista="admin-relaciones-clientes"><i data-lucide="link"></i><span>Liquidaciones Vinculadas</span></button>
+            <button class="config-nav-item" data-modo-admin-link="vistas" data-vista="admin-vistas"><i data-lucide="eye"></i><span>Vistas</span></button>
+            <button class="config-nav-item" data-modo-admin-link="usuarios" data-vista="admin-usuarios"><i data-lucide="user-cog"></i><span>Usuarios</span></button>
           </aside>
           <div class="config-contenido">
         <div id="admin-bienvenida" class="card">
@@ -3201,6 +3201,16 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
   const MODOS_ADMIN = ["bienvenida","choferes","vehiculos","zonas","turnos","localidades","tamanos-paquete","cordones","tipos-extra","alertas","fallidos","sectores","clientes","relaciones-clientes","vistas","usuarios"];
 
   function seleccionarModoAdmin(modo){
+    // Pedido 2026-12-01 (accesos granulares): si el botón de ese modo
+    // está oculto por permisos (`data-vista`, ver aplicarPermisosVistas()
+    // en js/core/sesion.js), no entrar igual solo porque algo lo haya
+    // pedido (ej. quedó como "último modo" de una sesión anterior con
+    // más permisos) — cae a la bienvenida en vez de mostrar una sección
+    // a la que no debería tener acceso.
+    if(modo !== "bienvenida"){
+      const boton = document.querySelector(`.config-nav-item[data-modo-admin-link="${modo}"]`);
+      if(boton && boton.hidden) modo = "bienvenida";
+    }
     modoAdminActual = modo;
     document.querySelectorAll(".config-nav-item").forEach(b=>b.classList.toggle("activo", b.dataset.modoAdminLink === modo));
     MODOS_ADMIN.forEach(m=>{

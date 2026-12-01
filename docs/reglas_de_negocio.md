@@ -716,3 +716,193 @@ nuevos que hacen falta, y **cómo cortar este puente** el día que se
 migre la operación completa) en `docs/migracion_picking_historico.md` —
 es un puente explícitamente temporal, pensado para desarmarse solo
 (borrar 2-3 archivos) sin dejar nada enganchado al resto del sistema.
+
+---
+
+## Changelog 2026-11-28 — Mis Liquidaciones: precio/monto en $0 (recaída del bug de security definer)
+
+Bug reportado: en "Mis Liquidaciones", un cliente (ej. Mix Store) veía
+la cantidad de paquetes bien en las tarjetas de resumen por zona, pero
+precio y total en $0 en TODAS — mientras el Detalle de abajo (misma
+pantalla) sí mostraba los montos reales.
+
+Causa real: **segunda recaída** de la misma clase de bug del
+2026-11-26 (ver `2026-11-26_fix_resumen_security_definer.sql`). La
+migración del día siguiente, `2026-11-27_liquidacion_sin_cordon_editable.sql`
+(ver entrada anterior), volvió a recrear
+`resumen_matriz_liquidacion_cliente()` con un `create or replace
+function` que otra vez no incluía `security definer` ni el guard
+`puede_ver_envio_de_cliente()` — **un `CREATE OR REPLACE FUNCTION` pisa
+TODOS los atributos de la función, no solo el cuerpo**, así que cada
+reescritura de una función `security definer` corre el riesgo de
+perderlo en silencio si no se lo vuelve a especificar a mano. Sin
+`security definer`, la función corre con los permisos del cliente que
+la invoca, y `precios_cliente`/`precios_cliente_envio` tienen RLS
+restringida a admin — el join contra esas tablas le devuelve 0 filas
+por RLS (de ahí el precio en $0), aunque sí vea sus propios `envios`
+(de ahí que la cantidad saliera bien).
+
+Fix: `scripts/migraciones/2026-11-28_fix_resumen_security_definer_otra_vez.sql`
+repone `security definer` + `set search_path = public, pg_temp` + el
+guard, sin tocar la lógica de cálculo (que ya estaba bien desde el
+27/11).
+
+**Para que no pase una tercera vez**: nuevo test de regresión
+`scripts/qa/qa_security_definer_mis_liquidaciones.py` — chequea contra
+la base real que toda RPC usada por `js/pantallas/mis-liquidaciones.js`
+tenga `security definer` + `search_path` fijado + el guard de
+autorización en su cuerpo. Correrlo **después de cualquier migración
+que toque `resumen_matriz_liquidacion_cliente()`, `detalle_liquidacion_cliente()`
+o `tipo_servicio_cliente()`** (o cualquier RPC nueva que se agregue a
+esa pantalla — agregarla también a la lista `FUNCIONES_CLIENTE` del
+test). Regla general: **todo `CREATE OR REPLACE FUNCTION` sobre una
+función `security definer` existente tiene que repetir explícitamente
+`security definer` + `set search_path` + cualquier guard de
+autorización en el nuevo cuerpo — nunca alcanza con copiar solo la
+lógica de negocio.**
+
+---
+
+## Changelog 2026-11-28b — Liquidación Clientes: "Total Envíos" no coincidía con la cantidad de filas del Detalle
+
+Bug reportado: para Mix Store, período 16→22 nov, el encabezado decía
+"4015" envíos totales pero la grilla de Detalle mostraba "4101
+registros" — sin forma de aislar la diferencia (el filtro de
+Zona/Cordón solo listaba los cordones activos de Configuración, nunca
+"Sin cordón asignar").
+
+Causa real (nada que ver con cordones, confirmado contra producción):
+`detalle_liquidacion_cliente()` hacía `left join lightdata_cuentas lc on
+lc.ml_id_vendedor = e.usuario_ml_id` para mostrar el nombre de cuenta —
+pero `lightdata_cuentas` tiene **69 valores de `ml_id_vendedor` con más
+de 1 fila** (dato real de Lightdata: la misma cuenta de vendedor
+registrada más de una vez con un `did` interno distinto cada vez; el
+upsert de `sincronizar_clientes_lightdata.py` usa `on_conflict="did"`,
+correcto de su lado — el supuesto roto era que `ml_id_vendedor` también
+fuera único). Un `left join` simple contra una columna no-única genera
+una fila de más por cada match extra — infló el conteo de filas (4101
+vs 4015 reales) **y también la plata**: el "Subtotal filtrado" de este
+cliente/período mostraba $21.552.450 cuando el real (sin duplicar) es
+$21.166.850. El "Monto total a pagar" del encabezado NO estaba afectado
+(sale de `resumen_matriz_liquidacion_cliente`, que no toca
+`lightdata_cuentas`) — tampoco ninguna liquidación ya confirmada
+(`monto_a_pagar` guardado), solo la vista en vivo del Detalle (y el PDF,
+que arma su desglose diario a partir de esas mismas filas).
+
+Fix (`scripts/migraciones/2026-11-28b_fix_duplicado_lightdata_cuentas_detalle.sql`):
+
+1. El join a `lightdata_cuentas` pasa a un `left join lateral (... order
+   by actualizado_en desc nulls last, did desc limit 1)` — trae como
+   máximo 1 fila determinística por `ml_id_vendedor`, igual en ambas
+   ramas (Envío/Turbo). Se barrieron TODAS las demás funciones de la
+   base que tocan `lightdata_cuentas` — ninguna otra tiene este patrón
+   de riesgo.
+2. La columna `zona` del Detalle ahora usa `coalesce(co.nombre, 'Sin
+   cordón asignar')`, igual que ya hacía `resumen_matriz_liquidacion_cliente`
+   desde el 27/11 — antes salía `NULL` (se mostraba "—" en la grilla, sin
+   forma de filtrar por ese grupo).
+3. `js/ui/liquidacion-vista.js`: el combo de Zona del Detalle (compartido
+   por Liquidación Clientes admin y Mis Liquidaciones) ahora agrega
+   siempre la opción "Sin cordón asignar", además del catálogo fijo de
+   cordones activos.
+
+Verificado contra producción (conteo 4015=4015, subtotal $21.166.850
+correcto, zonas distintas incluyen "Sin cordón asignar") y con un test
+jsdom nuevo que carga el componente real y confirma que el combo ofrece
+la opción y que el filtro aísla correctamente esas filas. Se corrió
+también `qa_security_definer_mis_liquidaciones.py` después de esta
+migración (sigue en verde).
+
+---
+
+## Changelog 2026-11-30 — `fecha_estado` desactualizada en envíos viejos sin resolver (causa raíz del bug de conteos)
+
+Después del fix anterior, el usuario preguntó por qué "4015 envíos
+entregados" en Liquidación Clientes (Mix Store, 16→22 nov) no coincidía
+con los "3954" que Lightdata mostraba filtrando por "Fecha entregado" en
+el mismo rango. Se investigó comparando **en vivo, registro por
+registro** contra Lightdata (no se asumió nada) — confirmó que el número
+de Lightdata (3954) era el correcto, y encontró la causa real:
+
+**`envios.fecha_estado`** (la fecha que usa Liquidación Clientes para
+ubicar un envío en su semana de facturación) **se graba una sola vez**:
+el día que `descargar_lightdata.py` trae ese envío por primera vez
+(filtra por "Fecha MercadoPacks" = hoy, nunca revisa días viejos). El
+refresco en vivo de cada 10 min (`vincular_choferes_envios.py`,
+`RANGO_DIAS_LIVE=3` días, misma fecha de referencia) actualiza el TEXTO
+de `estado` dentro de esa ventana de 3 días, pero **nunca toca
+`fecha_estado`** (confirmado leyendo `actualizar_envio_lightdata_vivo_lote`,
+sin esa columna). Un envío que tarda más de 3 días en resolverse sale de
+la ventana antes de resolverse, y queda con `fecha_estado` congelada en
+una fecha vieja (la de cuando todavía estaba "En planta"/"En
+camino"/etc.) para siempre — ni el refresco en vivo ni
+`backfill_estado_fallidos_viejos.py` (que tampoco toca `fecha_estado`) lo
+vuelven a corregir.
+
+**Medido contra producción** (comparación en vivo contra Lightdata,
+período 16→22 nov, TODOS los clientes): **75 de 134 clientes** con al
+menos un envío mal fechado por esto, **163 envíos contados de más** y
+**413 contados de menos**, en una sola semana. La mayoría de los
+clientes salen subcontados (su `fecha_estado` real está en el futuro
+respecto a cuando se los volvió a mirar), Mix Store es el caso atípico en
+sentido contrario.
+
+### Fix de raíz
+
+Se encontró que el endpoint de **detalle de un envío** de Lightdata
+(`modules/envios/alta/controlador.php?operador=get&did=<id>`) trae un
+array `historial` con la fecha real de CADA cambio de estado — a
+diferencia del endpoint de listado (que usan el refresco en vivo y el
+backfill de Fallidos), que no expone esa fecha en absoluto. Esto permite
+corregir `fecha_estado` con el dato real, no una copia de un valor viejo.
+
+Nuevo: `scripts/ingesta_lightdata/backfill_fecha_estado_viejos.py`,
+corrido 1 vez por día desde `.github/workflows/backfill_fecha_estado_diario.yml`
+(05:15 ART, después del de Fallidos para no competir por la sesión de
+Lightdata). Candidatos: CUALQUIER envío (no solo Fallidos/Cambios) cuyo
+`estado` todavía no sea final (`Entregado`, `Entregado 2DA visita`,
+`Cancelado`, `Devuelto al cliente`, `Rechazado por el comprador`) y cuya
+`fecha_mercadopacks` ya salió de la ventana de 3 días del refresco en
+vivo. Para cada uno: reutiliza `consultar_tracking()` de
+`backfill_estado_fallidos_viejos.py` (ya probado) para traer el estado
+actual; si ya es un estado final, pide el detalle del envío y toma la
+fecha del cambio MÁS RECIENTE a ese estado (puede haber más de un
+cambio al mismo estado, ej. una corrección) como `fecha_estado`
+corregida. Nueva RPC `actualizar_envio_lightdata_historico_lote()`
+(`scripts/migraciones/2026-11-30_backfill_fecha_estado_envios_viejos.sql`)
+— deliberadamente SEPARADA de `actualizar_envio_lightdata_vivo_lote` (que
+no se toca) para no arriesgar el pipeline de cada 10 minutos; la llama un
+script de backend con `SUPABASE_SERVICE_ROLE_KEY`, nunca el navegador, así
+que no aplica la ley de `security definer` de
+[[feedback_security_definer_create_or_replace]] (esa es para RPCs que
+invoca el navegador).
+
+**Bug real encontrado armando el propio backfill**: la primera versión
+de `obtener_candidatos()` no paginaba — PostgREST tiene un tope de 1000
+filas por request (`db-max-rows`), así que devolvía 29 candidatos en vez
+de los ~875 reales (se quedaba con los primeros 1000 envíos ordenados
+por `fecha_mercadopacks`, de los cuales casi todos ya estaban resueltos).
+Se corrigió paginando con `.range()` y aplicando el filtro de estados
+finales server-side (antes solo se hacía client-side, después de
+truncar) — verificado que ahora devuelve exactamente los 875 medidos por
+SQL directo. Se auditó también `backfill_estado_fallidos_viejos.py` por
+el mismo riesgo: sus 2 sub-consultas están bien, ninguna supera las 1000
+filas hoy (464 y 701).
+
+Verificado: test unitario de la lógica de `historial` (elige la fecha
+MÁS RECIENTE entre varios cambios al mismo estado, no la primera) +
+dry-run real contra 2 envíos conocidos de producción (confirmó
+`fecha_estado` corregida a una fecha dentro del rango que Lightdata ya
+reconocía, no inventada) + corrida completa contra producción (875
+candidatos).
+
+**Pendiente (no resuelto por este backfill, señalado explícitamente por
+el usuario):** esto es una reconciliación diaria, no un arreglo del
+proceso de ingesta en sí — `descargar_lightdata.py` sigue sin revisar
+nunca los días viejos, y el refresco en vivo sigue sin tocar
+`fecha_estado`. Mientras este cron corra todos los días, el hueco queda
+acotado a un máximo de ~1 día de atraso para cualquier envío que se
+resuelva tarde; si se quisiera eliminar el hueco de raíz (no solo
+acotarlo), habría que extender el refresco en vivo o el pipeline diario
+para que también actualicen `fecha_estado` directamente en el momento en
+que el estado cambia, en vez de depender de un backfill aparte.

@@ -291,9 +291,13 @@ function vincularDetalle(prefijo, estado, zonasDisponibles){
   // `agregarOpcionesCombo` SIEMPRE antes de `crearComboGenerico` para ese
   // mismo combo: los listeners de cada <li> se enganchan una sola vez al
   // crearse el combo, así que un <li> agregado después quedaría sin click.
-  if(zonasDisponibles && zonasDisponibles.length){
-    agregarOpcionesCombo(`${prefijo}-combo-zona`, zonasDisponibles.map(z => ({ valor: z, texto: z })));
-  }
+  // "Sin cordón asignar" siempre se ofrece (no viene de `zonasDisponibles`,
+  // que es el catálogo fijo de Configuración → Cordones) — bug real
+  // 2026-11-28: un envío sin cordón no se podía aislar en este filtro,
+  // aunque detalle_liquidacion_cliente() ya expone ese valor de `zona`
+  // desde la migración que agrega este mismo combo.
+  const opcionesZona = [...(zonasDisponibles || []), "Sin cordón asignar"];
+  agregarOpcionesCombo(`${prefijo}-combo-zona`, opcionesZona.map(z => ({ valor: z, texto: z })));
   crearComboGenerico(`${prefijo}-combo-zona`, (valor)=>{ estado.zona = valor; aplicarFiltros(estado); renderDetalle(prefijo, estado); });
   crearComboGenerico(`${prefijo}-combo-tamano`, (valor)=>{ estado.tamano = valor; aplicarFiltros(estado); renderDetalle(prefijo, estado); });
   crearComboGenerico(`${prefijo}-combo-pagina`, (valor)=>{ estado.tamanoPagina = Number(valor) || 25; estado.pagina = 0; renderDetalle(prefijo, estado); });
