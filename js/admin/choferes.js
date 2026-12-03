@@ -65,8 +65,14 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       .map(v => `<li data-valor="${v}">${formatear ? formatear(v) : v}</li>`)
       .join("");
 
+    // Pedido 2026-12-03: "Turnos" pasó de un valor único por repartidor a
+    // una lista en texto separada por coma (mismo patrón que
+    // "localidades") — el combo-filtro ahora ofrece cada turno INDIVIDUAL
+    // que aparezca en algún repartidor, no la celda entera.
+    const turnosUnicos = [...new Set(adminChoferesData.flatMap(f => (f.turnos || "").split(",").map(s => s.trim()).filter(Boolean)))].sort();
+
     document.querySelector("#combo-vehiculo-choferes .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Todos</li>` + opciones("tipo_vehiculo");
-    document.querySelector("#combo-turno-choferes .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Todos</li>` + opciones("turno", v => v.slice(0,5));
+    document.querySelector("#combo-turno-choferes .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Todos</li>` + turnosUnicos.map(t => `<li data-valor="${t}">${t}</li>`).join("");
     document.querySelector("#combo-zona-choferes .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Todas</li>` + opciones("zona");
 
     if(!adminChoferesFiltrosInicializados){
@@ -96,6 +102,18 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     actualizarIconoPendientesConfig();
   }
 
+  // Pedido 2026-12-03 (2da vuelta): mostrar la lista completa de turnos en
+  // la columna de la grilla hacía crecer esa columna con cada turno
+  // agregado, desacomodando el ancho de toda la tabla — acá solo se avisa
+  // "Múltiple" (con el detalle completo en el tooltip) cuando hay más de
+  // uno; el listado completo sigue disponible siempre en "Ver detalle".
+  function turnosEnGrilla(f){
+    const lista = (f.turnos || "").split(",").map(s => s.trim()).filter(Boolean);
+    if(!lista.length) return "—";
+    if(lista.length === 1) return lista[0];
+    return `<span data-tip="${lista.join(", ")}">Múltiple</span>`;
+  }
+
   function renderAdminChoferes(){
     let filas = adminChoferesData;
     if(adminChoferesSearch) filas = filas.filter(f =>
@@ -104,7 +122,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     );
     if(adminChoferesSoloPendientes) filas = filas.filter(f => f.pendiente_completar);
     if(adminChoferesFiltros.vehiculo) filas = filas.filter(f => f.tipo_vehiculo === adminChoferesFiltros.vehiculo);
-    if(adminChoferesFiltros.turno) filas = filas.filter(f => f.turno === adminChoferesFiltros.turno);
+    if(adminChoferesFiltros.turno) filas = filas.filter(f => (f.turnos || "").split(",").map(s => s.trim()).includes(adminChoferesFiltros.turno));
     if(adminChoferesFiltros.zona) filas = filas.filter(f => f.zona === adminChoferesFiltros.zona);
     if(adminChoferesFiltros.activo) filas = filas.filter(f => !!f.activo === (adminChoferesFiltros.activo === "si"));
     if(adminChoferesFiltros.sabado) filas = filas.filter(f => !!f.asiste_sabado === (adminChoferesFiltros.sabado === "si"));
@@ -119,7 +137,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
         <td>${f.pendiente_completar ? `<span class="punto-pendiente" tabindex="0" role="img" data-tip="Pendiente de completar: se dio de alta automáticamente desde Lightdata, todavía le falta vehículo/zona/turno/localidad."></span>` : ""}${tituloNombre(f.nombre)}${f.es_backup ? ' <span class="texto-muted">(backup)</span>' : ""}</td>
         <td>${adminChoferesLightdataUsuarios[f.lightdata_id] || "—"}</td>
         <td>${f.tipo_vehiculo || "—"}</td>
-        <td>${f.turno ? f.turno.slice(0,5) : "—"}</td>
+        <td>${turnosEnGrilla(f)}</td>
         <td>${f.zona || "—"}</td>
         <td>${f.activo ? "Sí" : "No"}</td>
         <td>${f.asiste_sabado ? "Sí" : "No"}</td>
@@ -145,7 +163,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       { icono: "hash", label: "ID Lightdata", valor: f.lightdata_id ?? "—" },
       { icono: "at-sign", label: "Usuario (Lightdata)", valor: adminChoferesLightdataUsuarios[f.lightdata_id] || "—" },
       { icono: "car", label: "Vehículo", valor: f.tipo_vehiculo || "—" },
-      { icono: "clock", label: "Turno", valor: f.turno ? f.turno.slice(0,5) : "—" },
+      { icono: "clock", label: "Turnos", valor: f.turnos || "—" },
       { icono: "map", label: "Zona", valor: f.zona || "—" },
       { icono: "repeat", label: "Es backup", valor: f.es_backup ? "Sí" : "No" },
       { icono: "check-circle-2", label: "Activo", valor: f.activo ? "Sí" : "No" },
@@ -194,7 +212,12 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     abrirModalAbm(titulo, [
       { clave: "nombre", label: "Nombre", tipo: "texto", icono: "user", span: true },
       { clave: "tipo_vehiculo", label: "Vehículo", tipo: "select", opciones: abmVehiculos.obtenerActivos(), icono: "car" },
-      { clave: "turno", label: "Turno", tipo: "select", opciones: [{ valor: "", texto: "— Sin turno —" }, ...abmTurnos.obtenerActivos()], icono: "clock" },
+      // Pedido 2026-12-03: un repartidor puede tener más de un turno (ej.
+      // mañana y tarde) — pasa de "select" único a "multiselect", mismo
+      // patrón que "Localidades" (texto separado por coma, ver
+      // turnosDeChofer() en js/pantallas/asistencia.js para el lado que
+      // lo consume al generar las filas de Asistencia).
+      { clave: "turnos", label: "Turnos", tipo: "multiselect", opciones: abmTurnos.obtenerActivos(), icono: "clock" },
       { clave: "zona", label: "Zona", tipo: "select", opciones: abmZonas.obtenerActivos(), icono: "map" },
       { clave: "localidades", label: "Localidades", tipo: "multiselect", opciones: abmLocalidades.obtenerActivos(), icono: "map-pinned", span: true },
       { clave: "observaciones", label: "Observaciones", tipo: "texto", icono: "sticky-note", span: true },
@@ -207,7 +230,6 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   document.getElementById("btn-agregar-chofer-roster").addEventListener("click", ()=>{
     abrirFormularioChofer("Agregar repartidor", { activo: true }, async (vals)=>{
       if(!vals.nombre){ await mostrarAviso("El nombre es obligatorio."); return false; }
-      if(vals.turno === "") vals.turno = null;
       const { data, error } = await sb.from("choferes_roster").insert(vals).select().single();
       if(error){ console.error(error); await mostrarAviso("No se pudo agregar (¿ya existe ese nombre?)."); return false; }
       adminChoferesData.push(data);
@@ -225,9 +247,8 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     if(btnEditar){
       const id = Number(btnEditar.dataset.id);
       const fila = adminChoferesData.find(f => f.id === id);
-      abrirFormularioChofer("Editar repartidor", { ...fila, turno: fila.turno ? fila.turno.slice(0,5) : "" }, async (vals)=>{
+      abrirFormularioChofer("Editar repartidor", { ...fila }, async (vals)=>{
         if(!vals.nombre){ await mostrarAviso("El nombre es obligatorio."); return false; }
-        if(vals.turno === "") vals.turno = null;
         // Si vino pendiente de completar (alta automática desde Lightdata,
         // ver integracion_usuarios_lightdata.md) y ya se cargaron los datos
         // que faltaban, se destraba sola — no hace falta un botón aparte.

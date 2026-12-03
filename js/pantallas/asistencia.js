@@ -82,6 +82,16 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     return new Date(y, m-1, d).getDay(); // 0=domingo ... 6=sábado
   }
 
+  // Pedido 2026-12-03: un repartidor puede tener más de un turno (ej. uno a
+  // la mañana y otro a la tarde) — choferes_roster.turnos pasa de ser un
+  // solo valor a una lista en texto separada por coma (mismo patrón que
+  // choferes_roster.localidades, ver abrirFormularioChofer() en
+  // js/admin/choferes.js), y acá se separa para poder generar una fila de
+  // asistencia_diaria POR turno.
+  function turnosDeChofer(r){
+    return (r.turnos || "").split(",").map(s => s.trim()).filter(Boolean);
+  }
+
   function fechaAsistenciaActual(){
     if(stateAsistencia.modoFecha === "ayer") return fechaART(-1);
     if(stateAsistencia.modoFecha === "elegir") return stateAsistencia.fechaElegida || fechaART(0);
@@ -568,14 +578,27 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     const diaSemana = diaDeSemanaAsistencia(manana);
     if(diaSemana === 0){ await mostrarAviso("Mañana es domingo: no hay operación, no se carga nada."); return; }
 
-    const query = sb.from("choferes_roster").select("nombre,tipo_vehiculo,turno,zona,localidades,asiste_sabado,es_backup,lightdata_id").eq("activo", true);
+    const query = sb.from("choferes_roster").select("nombre,tipo_vehiculo,turnos,zona,localidades,asiste_sabado,es_backup,lightdata_id").eq("activo", true);
     const { data: roster, error } = diaSemana === 6 ? await query.eq("asiste_sabado", true) : await query;
     if(error){ console.error("Error cargando choferes_roster:", error); await mostrarAviso("No se pudo cargar el roster."); return; }
     if(!roster || !roster.length){ await mostrarAviso("No hay repartidores activos en el roster para cargar."); return; }
 
-    if(!(await mostrarConfirmacion(`¿Cargar ${roster.length} repartidor(es) del roster para mañana (${manana.split("-").reverse().join("/")})? Los que ya estén cargados para esa fecha no se duplican.`))) return;
+    // Pedido 2026-12-03: un repartidor puede tener más de un turno (ej.
+    // mañana y tarde) — cada turno de "Configuración → Repartidores" (ver
+    // turnosDeChofer()) se expande acá a su propia fila de asistencia_diaria,
+    // así que puede confirmarse/editarse por separado. Alguien sin turno
+    // cargado sigue entrando como una sola fila (turno = null), igual que
+    // antes.
+    const filasExpandidas = [];
+    roster.forEach(r => {
+      const turnos = turnosDeChofer(r);
+      if(!turnos.length) filasExpandidas.push({ ...r, turno: null });
+      else turnos.forEach(t => filasExpandidas.push({ ...r, turno: t }));
+    });
 
-    const filasNuevas = roster
+    if(!(await mostrarConfirmacion(`¿Cargar ${filasExpandidas.length} fila(s) de repartidor/turno del roster para mañana (${manana.split("-").reverse().join("/")})? Las que ya estén cargadas para esa fecha no se duplican.`))) return;
+
+    const filasNuevas = filasExpandidas
       .slice()
       .sort((a, b) => {
         if(!!a.es_backup !== !!b.es_backup) return a.es_backup ? 1 : -1; // backups al final
@@ -703,29 +726,45 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   // roster es la única fuente de verdad, nunca un alta manual suelta).
   document.getElementById("btn-agregar-chofer").addEventListener("click", async ()=>{
     const { data: roster, error: errorRoster } = await sb.from("choferes_roster")
-      .select("id,nombre,tipo_vehiculo,turno,zona,localidades,lightdata_id")
+      .select("id,nombre,tipo_vehiculo,turnos,zona,localidades,lightdata_id")
       .eq("activo", true)
       .order("nombre");
     if(errorRoster){ console.error("Error cargando choferes_roster:", errorRoster); await mostrarAviso("No se pudo cargar el roster."); return; }
     if(!roster || !roster.length){ await mostrarAviso("No hay repartidores activos en el roster. Dalos de alta primero en Configuración → Repartidores."); return; }
 
-    const yaCargados = new Set(stateAsistencia.filas.map(f => f.nombre));
-    const opciones = roster.filter(r => !yaCargados.has(r.nombre)).map(r => ({ valor: String(r.id), texto: r.nombre }));
-    if(!opciones.length){ await mostrarAviso("Todos los repartidores activos del roster ya están cargados para esta fecha."); return; }
+    // Pedido 2026-12-03: un repartidor con más de un turno tiene que poder
+    // cargarse turno por turno (ej. ya está la fila de la mañana, falta
+    // agregar la de la tarde) — cada opción del combo es un PAR
+    // repartidor+turno (valor "<id>::<turno>"), no solo el repartidor. El
+    // "::" no choca con el formato HH:MM del turno (que tiene un solo ":").
+    const yaCargados = new Set(stateAsistencia.filas.map(f => `${f.nombre}::${f.turno || ""}`));
+    const opciones = [];
+    roster.forEach(r => {
+      const turnos = turnosDeChofer(r);
+      if(!turnos.length){
+        if(!yaCargados.has(`${r.nombre}::`)) opciones.push({ valor: `${r.id}::`, texto: r.nombre });
+      } else {
+        turnos.forEach(t => {
+          if(!yaCargados.has(`${r.nombre}::${t}`)) opciones.push({ valor: `${r.id}::${t}`, texto: `${r.nombre} — ${t}` });
+        });
+      }
+    });
+    if(!opciones.length){ await mostrarAviso("Todos los repartidores activos del roster (con todos sus turnos) ya están cargados para esta fecha."); return; }
 
     abrirModalAbm("Agregar repartidor", [
       { clave: "chofer_roster_id", label: "Seleccione Repartidor", tipo: "select", opciones },
     ], {}, async (vals)=>{
       if(!vals.chofer_roster_id){ await mostrarAviso("Elegí un repartidor."); return false; }
-      const r = roster.find(x => String(x.id) === vals.chofer_roster_id);
+      const [idStr, turnoElegido] = vals.chofer_roster_id.split("::");
+      const r = roster.find(x => String(x.id) === idStr);
       const fecha = fechaAsistenciaActual();
       const { data, error } = await sb.from("asistencia_diaria")
-        .insert({ fecha, nombre: r.nombre, tipo_vehiculo: r.tipo_vehiculo, turno: r.turno, zona: r.zona, localidades: r.localidades, lightdata_id: r.lightdata_id })
+        .insert({ fecha, nombre: r.nombre, tipo_vehiculo: r.tipo_vehiculo, turno: turnoElegido || null, zona: r.zona, localidades: r.localidades, lightdata_id: r.lightdata_id })
         .select()
         .single();
       if(error){
         console.error("Error agregando repartidor:", error);
-        await mostrarAviso("No se pudo agregar (¿ya existe ese repartidor para esta fecha y turno vacío?).");
+        await mostrarAviso("No se pudo agregar (¿ya existe ese repartidor para esta fecha y turno?).");
         return false;
       }
       stateAsistencia.filas.push(data);
