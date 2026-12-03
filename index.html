@@ -792,7 +792,7 @@
      detrás". Esta regla, al tener un ID, le gana a la genérica sin
      importar el orden, y le da el alto real que necesita. */
   #tabla-asistencia-el thead tr:first-child th{
-    height:64px; vertical-align:middle;
+    height:52px; vertical-align:middle;
   }
   .tabla-scroll-asistencia{overflow-x:auto;}
   .cel-input{
@@ -812,7 +812,17 @@
   .repa-meter.gris{background:#eee;} .repa-meter.gris > div{background:#aaa;}
   .repa-meter > div{height:100%; border-radius:999px;}
   #tabla-asistencia-el th{text-align:center;}
-  th.paso .quien{display:block; font-size:9px; font-weight:400; margin-top:2px;}
+  /* Bug real 2026-12-03: el alto fijo de 38px de ".tabla-scroll thead
+     tr:first-child th" es solo un piso -- un <th> de tabla siempre crece
+     con su contenido, así que las columnas de 2 líneas ("Pallet<br>listo" +
+     el sub-label "Depósito"/"Soporte") empujaban TODA la fila de cabecera
+     a ~55px, dejando a las columnas de una sola línea (Repartidor,
+     Vehículo...) con un montón de relleno vacío de más. Se achica el
+     padding y el interlineado específicamente acá (nunca en la regla
+     genérica .tabla-scroll th, que usan el resto de las pantallas) para
+     que la fila completa quede más compacta. */
+  #tabla-asistencia-el thead th{padding:6px 8px; line-height:1.2;}
+  th.paso .quien{display:block; font-size:9px; font-weight:400; margin-top:1px;}
   /* #tabla-asistencia-el adelante para ganarle en especificidad a la
      regla genérica de fondo del thead sticky (.tabla-scroll thead
      tr:first-child th), que si no, pisa este color por tener más
@@ -842,7 +852,10 @@
   .card-header-acciones{display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-bottom:14px;}
   .card-header-acciones .chips{margin-bottom:0;}
   .acciones-icono{display:flex; gap:4px;}
-  .acciones-icono .btn-icono-chico{border:1px solid var(--borde); border-radius:8px; padding:8px;}
+  .acciones-icono .btn-icono-chico{
+    border:1px solid var(--borde); border-radius:8px; padding:8px;
+    height:36px; box-sizing:border-box; display:flex; align-items:center; justify-content:center;
+  }
   .acciones-icono .btn-icono-chico svg{width:16px; height:16px;}
   .panel-columnas{display:flex; flex-direction:column; gap:2px; max-height:280px; overflow-y:auto; min-width:190px;}
   /* El multiselect de un campo del modal (p.ej. "Localidades") tiene que
@@ -998,6 +1011,7 @@
   .buscar-mas-filtrar{display:flex; align-items:center; gap:10px; margin-bottom:14px;}
   .buscar-mas-filtrar .buscador{flex:1; max-width:280px; min-width:0; margin-bottom:0;}
   .buscar-mas-filtrar .combo-filtro{width:auto; flex-shrink:0;}
+  .buscar-mas-filtrar .acciones-icono{margin-left:auto;}
   .btn-filtrar{
     display:flex; align-items:center; gap:7px; background:#fff; border:1px solid var(--borde);
     color:var(--negro); border-radius:8px; padding:0 14px; height:36px; font-size:13px; font-weight:600;
@@ -1890,42 +1904,35 @@
 
       <div id="vista-repa-asistencia" hidden>
         <div class="card">
-          <div class="card-header-acciones">
-            <div class="chips" id="asistencia-toolbar-superior">
-              <div class="combo-filtro combo-ancho" id="combo-fecha-asistencia">
-                <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Hoy</button>
-                <ul class="combo-filtro-lista" role="listbox" hidden>
-                  <li data-valor="hoy" aria-selected="true">Hoy</li>
-                  <li data-valor="ayer">Ayer</li>
-                  <li data-valor="elegir">Elegir fecha…</li>
-                </ul>
-              </div>
-              <span id="fecha-asistencia-wrap" hidden><input type="date" id="fecha-asistencia-input" /></span>
-              <div class="combo-filtro combo-ancho" id="combo-zona-asistencia">
-                <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas las zonas</button>
-                <ul class="combo-filtro-lista" role="listbox" hidden>
-                  <li data-valor="global" aria-selected="true">Todas las zonas</li>
-                  <li data-valor="CABA">CABA</li>
-                  <li data-valor="ZONA NORTE">Zona Norte</li>
-                  <li data-valor="ZONA NOROESTE">Zona Noroeste</li>
-                  <li data-valor="ZONA SUR">Zona Sur</li>
-                  <li data-valor="ZONA OESTE">Zona Oeste</li>
-                </ul>
-              </div>
-            </div>
-            <div class="acciones-icono">
-              <button type="button" class="btn-icono-chico" id="btn-cargar-manana" title="Cargar repartidores de mañana"><i data-lucide="calendar-plus"></i></button>
-              <button type="button" class="btn-icono-chico" id="btn-imprimir-rutas" title="Imprimir hojas de ruta pendientes"><i data-lucide="printer"></i></button>
-              <button type="button" class="btn-icono-chico" id="btn-agregar-chofer" title="Agregar repartidor"><i data-lucide="plus"></i></button>
-            </div>
-          </div>
           <div class="buscar-mas-filtrar">
             <input id="buscar-asistencia" class="buscador" placeholder="Buscar repartidor…" />
+            <div class="combo-filtro combo-ancho" id="combo-fecha-asistencia">
+              <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Hoy</button>
+              <ul class="combo-filtro-lista" role="listbox" hidden>
+                <li data-valor="hoy" aria-selected="true">Hoy</li>
+                <li data-valor="ayer">Ayer</li>
+                <li data-valor="elegir">Elegir fecha…</li>
+              </ul>
+            </div>
+            <span id="fecha-asistencia-wrap" hidden><input type="date" id="fecha-asistencia-input" /></span>
             <div class="combo-filtro" id="popover-filtros-asistencia">
               <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">
                 <i data-lucide="sliders-horizontal"></i>Filtrar
               </button>
               <div class="panel-filtros-ruta" hidden>
+                <div class="panel-filtros-ruta-campo">Zona
+                  <div class="combo-filtro" id="combo-zona-asistencia">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas las zonas</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="global" aria-selected="true">Todas las zonas</li>
+                      <li data-valor="CABA">CABA</li>
+                      <li data-valor="ZONA NORTE">Zona Norte</li>
+                      <li data-valor="ZONA NOROESTE">Zona Noroeste</li>
+                      <li data-valor="ZONA SUR">Zona Sur</li>
+                      <li data-valor="ZONA OESTE">Zona Oeste</li>
+                    </ul>
+                  </div>
+                </div>
                 <div class="panel-filtros-ruta-campo">Vehículo
                   <div class="combo-filtro" id="combo-vehiculo-asistencia">
                     <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
@@ -1968,6 +1975,11 @@
                 <label class="check-columna"><input type="checkbox" data-col="llego_deposito" checked /> Llegó a depósito</label>
                 <label class="check-columna"><input type="checkbox" data-col="pallet_retirado_deposito" checked /> Pallet retirado</label>
               </div>
+            </div>
+            <div class="acciones-icono">
+              <button type="button" class="btn-icono-chico" id="btn-cargar-manana" title="Cargar repartidores de mañana"><i data-lucide="calendar-plus"></i></button>
+              <button type="button" class="btn-icono-chico" id="btn-imprimir-rutas" title="Imprimir hojas de ruta pendientes"><i data-lucide="printer"></i></button>
+              <button type="button" class="btn-icono-chico" id="btn-agregar-chofer" title="Agregar repartidor"><i data-lucide="plus"></i></button>
             </div>
           </div>
           <div class="tabla-scroll tabla-scroll-asistencia">
@@ -2978,7 +2990,7 @@ import { cargarRuta } from "./js/pantallas/ruta.js";
 // Etapa 3b: Fallidos y Cambios (operativo) en js/.
 import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio, claveRepartidorAsistencia, tieneLogisticaInversaReal, cargarNombresPorLightdataId, nombreRepartidorFallido, direccionDe, cordonDe } from "./js/pantallas/fallidos.js";
 // Etapa 3c: Asistencia de Repartidores + Operación en vivo en js/.
-import { cargarAsistencia, cargarOperacionVivo } from "./js/pantallas/asistencia.js";
+import { cargarAsistencia, cargarOperacionVivo, desuscribirRealtimeAsistencia } from "./js/pantallas/asistencia.js";
 // Etapa 4a: Configuración > Repartidores, Umbrales de alerta y Fallidos (mapeo/umbrales) en js/.
 import { cargarAdminChoferes } from "./js/admin/choferes.js";
 import { cargarAdminAlertas } from "./js/admin/alertas.js";
@@ -3274,6 +3286,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     }
     if(v === "repa-ruta") cargarRuta();
     if(v === "repa-asistencia") cargarAsistencia();
+    else desuscribirRealtimeAsistencia();
     if(v === "repa-vivo") cargarOperacionVivo();
     if(v === "liquidacion-clientes") cargarLiquidacionClientes();
     if(v === "liquidacion-consolidada") cargarLiquidacionConsolidada();

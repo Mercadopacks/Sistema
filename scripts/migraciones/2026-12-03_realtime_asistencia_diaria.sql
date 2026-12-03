@@ -1,0 +1,17 @@
+-- Pedido 2026-12-03: Asistencia de Repartidores es una pantalla colaborativa
+-- (Soporte/Depósito tildando checkboxes a lo largo del día, varios usuarios
+-- a la vez) y hoy cada quien solo ve lo que cargó al entrar a la pantalla —
+-- si otro usuario tilda "Llegó a depósito" en su propia pestaña, el resto no
+-- se entera hasta recargar manualmente. El pedido explícito fue que se
+-- comporte como Google Sheets: el cambio de un usuario aparece solo en la
+-- pantalla de los demás, sin que nadie tenga que refrescar.
+--
+-- Esto se resuelve con Supabase Realtime (ver js/pantallas/asistencia.js,
+-- suscripción agregada en cargarAsistencia()) -- pero Realtime solo entrega
+-- cambios de una tabla si la tabla está agregada a la publicación
+-- `supabase_realtime` (apagado por default en Supabase). RLS de lectura ya
+-- existe (`asistencia_diaria_select_autenticados`, migración
+-- 2026-11-19_auditoria_arquitectura.sql, "using (true)" para cualquier
+-- autenticado) y aplica igual para qué cambios puede ver cada conexión de
+-- Realtime, así que no hace falta tocar permisos acá.
+alter publication supabase_realtime add table public.asistencia_diaria;

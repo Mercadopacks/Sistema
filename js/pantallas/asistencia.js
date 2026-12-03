@@ -28,6 +28,55 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     filtrosCol: { vehiculo: "", estado: "" }, sort: { key: null, dir: "asc" },
   };
 
+  // Pedido 2026-12-03: pantalla colaborativa (Soporte/Depósito tildando
+  // checks a la vez desde distintas pestañas) — se pidió explícitamente que
+  // se comporte "como Google Sheets": el cambio de un usuario tiene que
+  // verse solo en la pantalla de los demás, sin que nadie tenga que
+  // refrescar. Se resuelve con Supabase Realtime (requiere la tabla
+  // agregada a la publicación `supabase_realtime`, ver migración
+  // 2026-12-03_realtime_asistencia_diaria.sql). Un solo canal a la vez,
+  // filtrado por la fecha que se está mirando — se recrea cada vez que
+  // cambia la fecha (ver suscribirRealtimeAsistencia()).
+  let canalAsistencia = null;
+  // Si llega un cambio remoto mientras el usuario está escribiendo texto
+  // libre (Observaciones), un repintado completo de la tabla le borraría lo
+  // que todavía no guardó (el valor solo se graba al salir del campo, no en
+  // cada tecla) — se difiere el repintado hasta que el campo pierda el
+  // foco en vez de aplicarlo al toque.
+  let renderDiferidoAsistencia = false;
+
+  function solicitarRenderAsistencia(){
+    const activo = document.activeElement;
+    const editandoTexto = activo && activo.classList && activo.classList.contains("cel-input")
+      && activo.tagName === "INPUT" && activo.type === "text" && activo.closest("#tabla-asistencia");
+    if(editandoTexto){ renderDiferidoAsistencia = true; return; }
+    renderAsistencia();
+  }
+
+  function aplicarCambioRealtimeAsistencia({ eventType, new: nueva, old: vieja }){
+    if(eventType === "DELETE"){
+      stateAsistencia.filas = stateAsistencia.filas.filter(f => f.id !== vieja.id);
+    } else {
+      const idx = stateAsistencia.filas.findIndex(f => f.id === nueva.id);
+      if(idx === -1) stateAsistencia.filas.push(nueva);
+      else stateAsistencia.filas[idx] = nueva;
+    }
+    solicitarRenderAsistencia();
+  }
+
+  function suscribirRealtimeAsistencia(fecha){
+    if(canalAsistencia){ sb.removeChannel(canalAsistencia); canalAsistencia = null; }
+    canalAsistencia = sb.channel(`asistencia_diaria_${fecha}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "asistencia_diaria", filter: `fecha=eq.${fecha}` }, aplicarCambioRealtimeAsistencia)
+      .subscribe();
+  }
+
+  // Se llama al salir de la pantalla (ver seleccionarVista() en index.html)
+  // para no dejar el canal abierto sin nadie mirándolo.
+  export function desuscribirRealtimeAsistencia(){
+    if(canalAsistencia){ sb.removeChannel(canalAsistencia); canalAsistencia = null; }
+  }
+
   function diaDeSemanaAsistencia(fechaISO){
     const [y,m,d] = fechaISO.split("-").map(Number);
     return new Date(y, m-1, d).getDay(); // 0=domingo ... 6=sábado
@@ -89,14 +138,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
 
   export async function cargarAsistencia(){
     const fecha = fechaAsistenciaActual();
-    // cargarFallidos() en paralelo: calcularEstadoChofer() necesita
-    // stateFallidos.filas para "N fallidos pendientes" (ver
-    // contarFallidosPendientesPorRepartidor, pedido 2026-11-18) aunque
-    // nunca se haya entrado a la pantalla de Fallidos y Cambios.
-    const [{ data: filas, error }] = await Promise.all([
-      sb.from("asistencia_diaria").select("*").eq("fecha", fecha).order("id"),
-      cargarFallidos(),
-    ]);
+    const { data: filas, error } = await sb.from("asistencia_diaria").select("*").eq("fecha", fecha).order("id");
     if(error){
       console.error("Error cargando asistencia_diaria:", error);
       document.getElementById("tabla-asistencia").innerHTML = `<tr><td colspan="13" class="sin-datos">Error cargando los datos.</td></tr>`;
@@ -104,6 +146,23 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     }
     stateAsistencia.filas = filas || [];
     renderAsistencia();
+    suscribirRealtimeAsistencia(fecha);
+
+    // cargarFallidos() ya NO bloquea el primer pintado de la tabla — bug
+    // real 2026-12-03: antes se esperaba (Promise.all) junto con
+    // asistencia_diaria, y al ser la consulta más pesada (3 llamadas en
+    // serie contra "envios"/"fallidos_seguimiento", ver cargarFallidos())
+    // la pantalla tardaba varios segundos en mostrar algo aunque los datos
+    // de asistencia ya estuvieran listos. calcularEstadoChofer() necesita
+    // stateFallidos.filas para "N fallidos pendientes" (ver
+    // contarFallidosPendientesPorRepartidor, pedido 2026-11-18), así que se
+    // sigue cargando siempre (aunque nunca se haya entrado a Fallidos y
+    // Cambios) — pero ahora en paralelo, y la tabla se repinta sola cuando
+    // termina para sumar esos badges. El guard de fecha evita repintar con
+    // datos viejos si el usuario ya cambió de fecha mientras tanto.
+    cargarFallidos().then(()=>{
+      if(fechaAsistenciaActual() === fecha) solicitarRenderAsistencia();
+    });
   }
 
   // Los indicadores (% asistencia, % llegada a tiempo, % pallet retirado)
@@ -314,6 +373,14 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
         await guardarCampoAsistencia(id, c, v);
       }
     })();
+  });
+
+  // Flush del repintado que haya quedado pendiente (ver renderDiferidoAsistencia
+  // arriba) apenas el usuario termina de escribir en Observaciones.
+  document.getElementById("tabla-asistencia").addEventListener("focusout", (e)=>{
+    const input = e.target.closest(".cel-input");
+    if(!input || input.type !== "text") return;
+    if(renderDiferidoAsistencia){ renderDiferidoAsistencia = false; renderAsistencia(); }
   });
 
   document.getElementById("tabla-asistencia").addEventListener("click", async (e)=>{
@@ -647,7 +714,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     if(!opciones.length){ await mostrarAviso("Todos los repartidores activos del roster ya están cargados para esta fecha."); return; }
 
     abrirModalAbm("Agregar repartidor", [
-      { clave: "chofer_roster_id", label: "Repartidor (del roster)", tipo: "select", opciones },
+      { clave: "chofer_roster_id", label: "Seleccione Repartidor", tipo: "select", opciones },
     ], {}, async (vals)=>{
       if(!vals.chofer_roster_id){ await mostrarAviso("Elegí un repartidor."); return false; }
       const r = roster.find(x => String(x.id) === vals.chofer_roster_id);
