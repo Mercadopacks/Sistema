@@ -78,10 +78,9 @@
     from{ opacity:0; transform:translateY(8px); }
     to{ opacity:1; transform:translateY(0); }
   }
-  #login-view .marca-row{display:flex; align-items:center; gap:12px;}
-  #login-view .marca-row img.logo{width:52px; height:52px; flex-shrink:0;}
-  #login-view h1.marca-nombre{font-size:30px; margin:0; line-height:1;}
-  #login-view .mercado{color:#fff;}
+  #login-view .marca-row{display:flex; align-items:center; justify-content:center; gap:12px; width:320px;}
+  #login-view .marca-row img.logo{width:84px; height:84px; flex-shrink:0;}
+  #login-view .marca-row img.logo-login-texto{width:224px; height:auto;}
   #login-view form{display:flex; flex-direction:column; gap:12px; width:100%;}
   #login-view input{
     padding:11px 13px; border:1px solid var(--borde); border-radius:8px; font-size:14px;
@@ -1081,7 +1080,7 @@
   <div class="caja">
     <div class="marca-row">
       <img class="logo" src="assets/logo-mp.png" alt="Mercado Packs" />
-      <h1 class="marca-nombre"><span class="mercado">Mercado</span> <span class="packs">Packs</span></h1>
+      <img class="logo-login-texto" src="assets/logo-mp-login-texto.png" alt="Mercado Packs — La vida es tiempo" />
     </div>
     <form id="login-form">
       <input id="login-email" type="email" placeholder="Email" autocomplete="username" required />
