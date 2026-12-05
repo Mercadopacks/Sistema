@@ -108,8 +108,32 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
   // migración 2026-11-19h) — PostgREST lo resuelve solo porque
   // envios_contacto_destinatario.id_interno referencia a envios.id_interno.
   // Sin la policy de esa migración esto devuelve [] en vez de la fila (RLS
-  // silenciosa, no error) para cualquiera sin la vista "fallidos".
+  // silenciosa, no error) para cualquiera sin la vista "fallidos". Medido
+  // 2026-12-04 con conexión en caliente (misma sesión HTTP reusada, como
+  // hace el navegador): el embed NO agrega costo real (~0.4s con o sin él,
+  // misma cantidad de filas) — una medición anterior que sugería lo
+  // contrario estaba contaminada por el handshake TLS de una conexión
+  // nueva en la primera llamada del proceso, no por el embed en sí.
   const COLUMNAS_ENVIO_FALLIDOS = "id_interno,tracking,cliente,localidad,cadete,chofer_lightdata_id,estado,fecha_mercadopacks,logistica_inversa,logistica_inversa_real,observaciones,origen,envios_contacto_destinatario(direccion)";
+
+  // PostgREST (Supabase) corta en 1000 filas por consulta aunque haya más
+  // que matchean el filtro — no es un error, se ve como si no hubiera más
+  // datos. Bug real 2026-12-04: tanto cargarNombresPorLightdataId (1021
+  // filas reales) como la señal de Cambio de cargarFallidos (1201 filas
+  // reales) quedaban truncadas en 1000 en silencio. Pagina con .range()
+  // hasta traer todo.
+  async function traerTodasLasPaginas(construirQuery){
+    const TAMANO_PAGINA = 1000;
+    let desde = 0, todas = [], errorFinal = null;
+    while(true){
+      const { data, error } = await construirQuery().range(desde, desde + TAMANO_PAGINA - 1);
+      if(error){ errorFinal = error; break; }
+      todas = todas.concat(data || []);
+      if(!data || data.length < TAMANO_PAGINA) break;
+      desde += TAMANO_PAGINA;
+    }
+    return { data: todas, error: errorFinal };
+  }
 
   // El Estado de Lightdata NO define un Cambio (describe el paquete NUEVO
   // que se entrega, no si el chofer ya devolvió el producto ORIGINAL) — la
@@ -174,7 +198,9 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
   // distinguirse. Se resuelve el nombre real por `chofer_lightdata_id`
   // contra el roster como respaldo cuando `cadete` viene vacío.
   export async function cargarNombresPorLightdataId(){
-    const { data, error } = await sb.from("choferes_roster").select("nombre,lightdata_id").not("lightdata_id", "is", null);
+    const { data, error } = await traerTodasLasPaginas(() =>
+      sb.from("choferes_roster").select("nombre,lightdata_id").not("lightdata_id", "is", null)
+    );
     if(error){ console.error("Error cargando choferes_roster (nombres por lightdata_id):", error); return; }
     stateFallidos.nombresPorLightdataId = {};
     stateFallidos.lightdataIdPorNombre = {};
@@ -203,18 +229,20 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
 
   export async function cargarFallidos(){
     stateFallidos.seleccionados.clear(); // datos frescos: las filas viejas ya no son válidas
-    await Promise.all([cargarMapeoFallidos(), cargarUmbralesFallidos(), cargarNombresPorLightdataId()]);
-    const estados = Object.keys(stateFallidos.mapeo);
-    if(!estados.length){
-      stateFallidos.filas = [];
-      renderFallidos();
-      return;
-    }
     const cutoff = stateFallidos.rangoDias ? fechaART(-stateFallidos.rangoDias) : null;
 
-    // Query A: candidatos por Estado (fallidos clásicos).
-    let qA = sb.from("envios").select(COLUMNAS_ENVIO_FALLIDOS).in("estado", estados);
-    if(cutoff) qA = qA.gte("fecha_mercadopacks", cutoff);
+    // mapeo/umbrales/nombres NO se esperan los 3 juntos antes de recién
+    // empezar a armar D/B (como antes) — eso los hacía esperar de más sin
+    // necesitarlo: umbrales y nombres no se usan hasta el render final, y
+    // D/B no dependen de ninguno de los 3. Se disparan todos ya mismo, en
+    // paralelo entre sí, y A se dispara apenas resuelve mapeo (lo único
+    // que sí necesita), sin esperar a que D/B/umbrales/nombres terminen
+    // (changelog 2026-12-04 — medido: nombresPorLightdataId solo, paginado
+    // por el fix de abajo, podía tardar más que D+B juntos, y antes eso
+    // retrasaba el arranque de TODO lo demás sin motivo).
+    const mapeoPromise = cargarMapeoFallidos();
+    const umbralesPromise = cargarUmbralesFallidos();
+    const nombresPromise = cargarNombresPorLightdataId();
 
     // Query D: candidatos por señal de Cambio (Logistica Inversa /
     // Observaciones), independiente del Estado — ver determinarTipoDestinoFallido().
@@ -224,22 +252,39 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     // traerlos como candidatos (la clasificación real/definitiva igual
     // pasa por tieneLogisticaInversaReal() más abajo, esto es solo para
     // no pedir de más).
-    let qD = sb.from("envios").select(COLUMNAS_ENVIO_FALLIDOS)
-      .or("logistica_inversa_real.eq.true,and(logistica_inversa.not.is.null,logistica_inversa.not.ilike.no),observaciones.ilike.%cambio%");
-    if(cutoff) qD = qD.gte("fecha_mercadopacks", cutoff);
+    const construirQD = () => {
+      let q = sb.from("envios").select(COLUMNAS_ENVIO_FALLIDOS)
+        .or("logistica_inversa_real.eq.true,and(logistica_inversa.not.is.null,logistica_inversa.not.ilike.no),observaciones.ilike.%cambio%");
+      if(cutoff) q = q.gte("fecha_mercadopacks", cutoff);
+      return q;
+    };
+    const qDPromise = traerTodasLasPaginas(construirQD);
 
     let qB = sb.from("fallidos_seguimiento").select("*");
     if(cutoff) qB = qB.gte("created_at", cutoff + "T00:00:00Z");
+    const qBPromise = qB;
 
-    // Las 3 son independientes entre sí — antes se esperaban una por una
-    // (la suma de sus tiempos), ahora corren en paralelo (el tiempo total
-    // pasa a ser el de la más lenta). Ver reglas_de_negocio.md, changelog
-    // 2026-11-18, para la medición real que mostró esto.
+    await mapeoPromise;
+    const estados = Object.keys(stateFallidos.mapeo);
+    if(!estados.length){
+      stateFallidos.filas = [];
+      renderFallidos();
+      return;
+    }
+
+    // Query A: candidatos por Estado (fallidos clásicos) — recién puede
+    // armarse ahora que el mapeo está resuelto, pero dispara ya: no espera
+    // a D/B/umbrales/nombres, que siguen en vuelo desde arriba.
+    let qA = sb.from("envios").select(COLUMNAS_ENVIO_FALLIDOS).in("estado", estados);
+    if(cutoff) qA = qA.gte("fecha_mercadopacks", cutoff);
+
     const [
       { data: enviosA, error: errA },
       { data: enviosD, error: errD },
       { data: seguimiento, error: errB },
-    ] = await Promise.all([qA, qD, qB]);
+    ] = await Promise.all([qA, qDPromise, qBPromise]);
+    // umbrales/nombres recién hacen falta para el render de más abajo.
+    await Promise.all([umbralesPromise, nombresPromise]);
 
     if(errA){ console.error("Error cargando envíos fallidos:", errA); stateFallidos.filas = []; renderFallidos(); return; }
     if(errD) console.error("Error cargando envíos con señal de cambio:", errD);
