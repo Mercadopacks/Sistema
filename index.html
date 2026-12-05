@@ -693,6 +693,22 @@
     background:#fff; border-radius:12px; padding:22px; width:100%; max-width:1000px;
     box-shadow:0 12px 40px rgba(0,0,0,.25);
   }
+  /* Pedido 2026-12-05: en monitores grandes `main`/`.modal-card` se quedaban
+     en su tope de siempre (pensado para una pantalla chica/mediana) y
+     quedaban angostos con franjas vacías a los costados — ningún @media
+     de este archivo apuntaba a pantallas grandes, solo a chicas. Se suben
+     los topes en 2 escalones; no toca nada fluido (.card/table ya son
+     100% fluidos) ni los anchos fijos a propósito (ej. tarjetas resumen
+     de Liquidación). */
+  @media (min-width: 1700px){
+    main{ max-width: 1800px; }
+    .modal-card{ max-width: 1200px; }
+    #modal-abm .modal-card.modal-abm-card-ancha{ max-width: 900px !important; }
+  }
+  @media (min-width: 2300px){
+    main{ max-width: 2200px; }
+    .modal-card{ max-width: 1500px; }
+  }
   #tooltipFlotante{
     position:fixed; z-index:9999; background:#1a1710; color:#fff; font-size:12px;
     padding:8px 10px; border-radius:6px; max-width:280px; line-height:1.4;
@@ -1783,7 +1799,7 @@
           <input id="buscar-duplicado-fallidos" class="buscador" placeholder="Buscar envío…" />
           <div class="tabla-scroll tabla-scroll-chica">
             <table>
-              <thead><tr><th>Tracking</th><th>Cliente</th><th>Localidad</th><th>Repartidor</th><th>Estado</th><th></th></tr></thead>
+              <thead><tr><th>Tracking</th><th>Cliente</th><th>Localidad</th><th>Repartidor</th><th>Fecha</th><th>Origen</th><th>Dirección</th><th>Estado</th><th></th></tr></thead>
               <tbody id="tabla-buscar-duplicado"></tbody>
             </table>
           </div>
@@ -1795,54 +1811,80 @@
 
       <div id="vista-remitos" hidden>
         <div class="card">
-          <h3 style="margin-top:0;">Generar remito</h3>
-          <p class="mini-sub">Envíos ya recibidos en planta, pendientes de volver a su tienda. Filtrá por tienda, tildá los que van en el mismo envío físico, y generá el remito.</p>
+          <h3 style="margin-top:0;">Remitos generados</h3>
+          <p class="mini-sub">Remitos ya generados para devolver envíos a cada tienda. Generá uno nuevo con los envíos recibidos en planta que todavía no volvieron.</p>
           <div class="buscar-mas-filtrar">
-            <input id="buscar-remitos" class="buscador" placeholder="Buscar por tracking, tienda o localidad…" />
-            <div class="combo-filtro" id="popover-filtros-remitos">
+            <input id="buscar-remitos-historial" class="buscador" placeholder="Buscar por tienda…" />
+            <div class="combo-filtro" id="popover-filtros-remitos-historial">
               <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">
                 <i data-lucide="sliders-horizontal"></i>Filtrar
               </button>
               <div class="panel-filtros-ruta" hidden>
                 <div class="panel-filtros-ruta-campo">Tienda
-                  <div class="combo-filtro" id="combo-tienda-remitos">
+                  <div class="combo-filtro" id="combo-tienda-remitos-historial">
                     <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas</button>
                     <ul class="combo-filtro-lista" role="listbox" hidden>
                       <li data-valor="" aria-selected="true">Todas</li>
                     </ul>
                   </div>
                 </div>
+                <div class="panel-filtros-ruta-campo">Estado
+                  <div class="combo-filtro" id="combo-estado-remitos-historial">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                      <li data-valor="activo">Activo</li>
+                      <li data-valor="anulado">Anulado</li>
+                    </ul>
+                  </div>
+                </div>
               </div>
             </div>
-            <button type="button" class="btn-filtrar" id="btn-generar-remito" hidden><i data-lucide="file-text"></i>Generar remito (<span id="remitos-seleccionados-count">0</span>)</button>
+            <button type="button" class="btn-filtrar" id="btn-abrir-generar-remito"><i data-lucide="file-text"></i>Generar remito</button>
           </div>
           <div class="tabla-scroll">
             <table>
               <thead>
+                <tr><th>Fecha</th><th>Tienda</th><th>Cantidad</th><th>Estado</th><th class="col-opciones">Opciones</th></tr>
+              </thead>
+              <tbody id="tabla-remitos-historial"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-overlay" id="modal-generar-remito" hidden>
+        <div class="modal-card">
+          <h3 style="margin-top:0;">Generar remito</h3>
+          <p class="mini-sub">Elegí la tienda para ver sus envíos recibidos en planta, pendientes de volver.</p>
+          <div class="buscar-mas-filtrar">
+            <div class="combo-filtro combo-ancho" id="combo-tienda-remitos">
+              <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegí una tienda…</button>
+              <ul class="combo-filtro-lista" role="listbox" hidden>
+                <li data-valor="" aria-selected="true">Elegí una tienda…</li>
+              </ul>
+            </div>
+            <input id="buscar-remitos" class="buscador" placeholder="Buscar por tracking o dirección…" disabled />
+          </div>
+          <p class="sin-datos" id="remitos-sin-tienda" style="padding:28px 0;">Elegí una tienda arriba para ver sus envíos pendientes de devolver.</p>
+          <div class="tabla-scroll tabla-scroll-chica" id="remitos-candidatos-wrap" hidden>
+            <table>
+              <thead>
                 <tr>
                   <th style="text-align:center;"><input type="checkbox" id="check-todos-remitos" title="Seleccionar todos" /></th>
+                  <th>Origen</th>
                   <th>Tracking</th>
-                  <th>Tienda</th>
-                  <th>Localidad</th>
-                  <th>Repartidor</th>
-                  <th>Recibido el</th>
-                  <th>Motivo</th>
+                  <th>Fecha</th>
+                  <th>Dirección</th>
+                  <th>Último estado</th>
                 </tr>
               </thead>
               <tbody id="tabla-remitos-candidatos"></tbody>
             </table>
           </div>
-        </div>
-
-        <div class="card">
-          <h3 style="margin-top:0;">Remitos generados</h3>
-          <div class="tabla-scroll">
-            <table>
-              <thead>
-                <tr><th>Fecha</th><th>Tienda</th><th>Cantidad</th><th class="col-opciones">Opciones</th></tr>
-              </thead>
-              <tbody id="tabla-remitos-historial"></tbody>
-            </table>
+          <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+            <button type="button" class="btn-secundario-modal" id="modal-generar-remito-cerrar">Cancelar</button>
+            <button type="button" class="btn-primario" id="btn-generar-remito" disabled><i data-lucide="file-text"></i>Generar remito (<span id="remitos-seleccionados-count">0</span>)</button>
           </div>
         </div>
       </div>

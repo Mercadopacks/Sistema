@@ -28,6 +28,19 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     cerrado_manual: "Cerrado",
   };
 
+  // Pedido 2026-12-05: "Devuelto a tienda" NO es un estatus elegible a mano
+  // — lo pone exclusivamente el flujo de Remitos (abrirConfirmacionRemito,
+  // js/pantallas/remitos.js) al generar un remito real, con su
+  // remito_detalle correspondiente. Si alguien lo eligiera acá manualmente
+  // quedaría un caso marcado "devuelto a tienda" sin ningún remito que lo
+  // respalde — y si después se intenta anular ESE remito inexistente (o
+  // se audita el historial), no hay de dónde revertirlo.
+  function opcionesEstatusManual(incluirPendiente){
+    return Object.entries(ESTATUS_LABEL_FALLIDOS)
+      .filter(([v]) => v !== "devuelto_tienda" && (incluirPendiente || v !== "pendiente"))
+      .map(([valor, texto]) => ({ valor, texto }));
+  }
+
   export const stateFallidos = {
     // modo "repartidor" (default, pedido 2026-11-16): pantalla principal
     // con un repartidor por fila y, al clickear uno, el detalle de sus
@@ -122,15 +135,35 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
   // filas reales) como la señal de Cambio de cargarFallidos (1201 filas
   // reales) quedaban truncadas en 1000 en silencio. Pagina con .range()
   // hasta traer todo.
+  //
+  // Pedido 2026-12-05 (3ra vuelta): esto paginaba en SERIE (pedía la
+  // página 2 recién después de que volviera la 1), y los 2 casos reales
+  // que usan esta función siempre superan las 1000 filas (ver números de
+  // arriba) — es decir, HOY esto siempre paga 2 idas y vueltas de red
+  // seguidas, aunque la 2da consulta no dependa en nada de la 1ra. Medido
+  // con el usuario: la demora persistía aun con las consultas resolviendo
+  // rápido cada una por separado — la cantidad de idas y vueltas EN SERIE
+  // es lo que pesa, no el tamaño de cada una. Se pide la 2da página en
+  // PARALELO con la 1ra desde el arranque (en vez de esperar a ver si la
+  // 1ra vino llena) — si total <= 1000, la 2da vuelve vacía y no se nota
+  // (mismo costo para el usuario, solo 1 ida y vuelta en paralelo); si
+  // hace falta una 3ra (no pasa hoy, pero por las dudas), se seguye
+  // pidiendo de a 2 en paralelo hasta que una tanda vuelva corta.
   async function traerTodasLasPaginas(construirQuery){
     const TAMANO_PAGINA = 1000;
     let desde = 0, todas = [], errorFinal = null;
     while(true){
-      const { data, error } = await construirQuery().range(desde, desde + TAMANO_PAGINA - 1);
-      if(error){ errorFinal = error; break; }
-      todas = todas.concat(data || []);
-      if(!data || data.length < TAMANO_PAGINA) break;
-      desde += TAMANO_PAGINA;
+      const [{ data: d0, error: e0 }, { data: d1, error: e1 }] = await Promise.all([
+        construirQuery().range(desde, desde + TAMANO_PAGINA - 1),
+        construirQuery().range(desde + TAMANO_PAGINA, desde + TAMANO_PAGINA * 2 - 1),
+      ]);
+      if(e0){ errorFinal = e0; break; }
+      todas = todas.concat(d0 || []);
+      if(!d0 || d0.length < TAMANO_PAGINA) break; // ni la 1ra vino llena: seguro no hay 2da
+      if(e1){ errorFinal = e1; break; }
+      todas = todas.concat(d1 || []);
+      if(!d1 || d1.length < TAMANO_PAGINA) break; // la 2da no vino llena: no hace falta pedir una 3ra
+      desde += TAMANO_PAGINA * 2;
     }
     return { data: todas, error: errorFinal };
   }
@@ -227,7 +260,29 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     return "Sin repartidor";
   }
 
+  // Pedido 2026-12-05 (4ta vuelta): instrumentación temporal — el usuario
+  // sigue viendo demora después de 3 rondas de optimización basadas en
+  // medición offline (EXPLAIN ANALYZE, diagnósticos aislados), así que en
+  // vez de seguir adivinando se mide el camino real dentro del propio
+  // navegador del usuario. Abrí la consola (F12 → Console) antes de entrar
+  // a "Fallidos y Cambios" y copiá la tabla "cargarFallidos() — tiempos"
+  // que aparece ahí — con eso identificamos el paso exacto que pesa en ESTE
+  // entorno, en vez de seguir probando a ciegas. Sacar este bloque una vez
+  // resuelto (buscar "INSTRUMENTACION_TEMPORAL").
+  function medidorTiempos(){
+    const t0 = performance.now();
+    const marcas = [];
+    return {
+      marcar(paso){ marcas.push({ paso, ms: Math.round(performance.now() - t0) }); },
+      imprimir(){
+        console.log("%ccargarFallidos() — tiempos (INSTRUMENTACION_TEMPORAL)", "font-weight:bold;color:#F5B106;");
+        console.table(marcas);
+      },
+    };
+  }
+
   export async function cargarFallidos(){
+    const medir = medidorTiempos();
     stateFallidos.seleccionados.clear(); // datos frescos: las filas viejas ya no son válidas
     const cutoff = stateFallidos.rangoDias ? fechaART(-stateFallidos.rangoDias) : null;
 
@@ -265,10 +320,12 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     const qBPromise = qB;
 
     await mapeoPromise;
+    medir.marcar("mapeo resuelto");
     const estados = Object.keys(stateFallidos.mapeo);
     if(!estados.length){
       stateFallidos.filas = [];
       renderFallidos();
+      medir.imprimir();
       return;
     }
 
@@ -283,10 +340,9 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
       { data: enviosD, error: errD },
       { data: seguimiento, error: errB },
     ] = await Promise.all([qA, qDPromise, qBPromise]);
-    // umbrales/nombres recién hacen falta para el render de más abajo.
-    await Promise.all([umbralesPromise, nombresPromise]);
+    medir.marcar(`A+D+B resueltos (A=${(enviosA||[]).length}, D=${(enviosD||[]).length}, B=${(seguimiento||[]).length})`);
 
-    if(errA){ console.error("Error cargando envíos fallidos:", errA); stateFallidos.filas = []; renderFallidos(); return; }
+    if(errA){ console.error("Error cargando envíos fallidos:", errA); stateFallidos.filas = []; renderFallidos(); medir.imprimir(); return; }
     if(errD) console.error("Error cargando envíos con señal de cambio:", errD);
     if(errB){ console.error("Error cargando fallidos_seguimiento:", errB); }
     const seguimientoRows = seguimiento || [];
@@ -295,50 +351,82 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     (enviosA || []).forEach(e => { enviosById[e.id_interno] = e; });
     (enviosD || []).forEach(e => { enviosById[e.id_interno] = e; });
 
-    // Casos cerrados cuyo envío ya no aparece en A ni en D (ej. "descontar"
-    // sobre un paquete que Lightdata después marcó de otra forma) — se
-    // busca su dato de envío aparte porque ninguna de las dos lo trae.
-    const idsFaltantes = [...new Set(seguimientoRows.map(s => s.id_interno))].filter(id => !enviosById[id]);
-    if(idsFaltantes.length){
-      const { data: enviosC } = await sb.from("envios")
-        .select(COLUMNAS_ENVIO_FALLIDOS)
-        .in("id_interno", idsFaltantes);
-      (enviosC || []).forEach(e => { enviosById[e.id_interno] = e; });
-    }
-
     const seguimientoPorEnvio = {};
     seguimientoRows.forEach(s => {
       (seguimientoPorEnvio[s.id_interno] = seguimientoPorEnvio[s.id_interno] || []).push(s);
     });
 
-    const filas = [];
-    Object.values(enviosById).forEach(envio => {
-      const grupo = seguimientoPorEnvio[envio.id_interno] || [];
-      // "A retirar" nunca es un fallido/cambio (el paquete está esperando
-      // que el cliente lo retire, no hubo intento fallido), y "Devuelto al
-      // cliente" significa que el caso ya se gestionó (pedido del usuario
-      // 2026-11-20) — ambos se excluyen acá sin importar cómo esté
-      // configurado parametros_fallidos_mapeo ni la señal de logística
-      // inversa (qD), salvo que ya tengan un caso abierto a mano
-      // (grupo.length), que se respeta.
-      const ESTADOS_SIEMPRE_EXCLUIDOS = ["A retirar", "Devuelto al cliente"];
-      const clasif = (ESTADOS_SIEMPRE_EXCLUIDOS.includes(envio.estado) && !grupo.length) ? null : determinarTipoDestinoFallido(envio);
-      if(!clasif && !grupo.length) return; // sin señal de fallido/cambio y nadie lo tocó a mano: no entra
-      const tipo = clasif ? clasif.tipo : "—";
-      const destino = clasif ? clasif.destino : "—";
-      const original = grupo.find(s => !s.duplicado) || null;
-      const duplicados = grupo.filter(s => s.duplicado);
-      const base = (seg, duplicado) => ({
-        envio, tipo, destino, duplicado,
-        seguimiento: seg,
-        estatus: seg ? seg.estatus : "pendiente",
-        dias: diasDesde(envio.fecha_mercadopacks),
+    function construirFilas(){
+      const filas = [];
+      Object.values(enviosById).forEach(envio => {
+        const grupo = seguimientoPorEnvio[envio.id_interno] || [];
+        // "A retirar" nunca es un fallido/cambio (el paquete está esperando
+        // que el cliente lo retire, no hubo intento fallido), y "Devuelto al
+        // cliente" significa que el caso ya se gestionó (pedido del usuario
+        // 2026-11-20) — ambos se excluyen acá sin importar cómo esté
+        // configurado parametros_fallidos_mapeo ni la señal de logística
+        // inversa (qD), salvo que ya tengan un caso abierto a mano
+        // (grupo.length), que se respeta.
+        const ESTADOS_SIEMPRE_EXCLUIDOS = ["A retirar", "Devuelto al cliente"];
+        const clasif = (ESTADOS_SIEMPRE_EXCLUIDOS.includes(envio.estado) && !grupo.length) ? null : determinarTipoDestinoFallido(envio);
+        if(!clasif && !grupo.length) return; // sin señal de fallido/cambio y nadie lo tocó a mano: no entra
+        const tipo = clasif ? clasif.tipo : "—";
+        const destino = clasif ? clasif.destino : "—";
+        const original = grupo.find(s => !s.duplicado) || null;
+        const duplicados = grupo.filter(s => s.duplicado);
+        const base = (seg, duplicado) => ({
+          envio, tipo, destino, duplicado,
+          seguimiento: seg,
+          estatus: seg ? seg.estatus : "pendiente",
+          dias: diasDesde(envio.fecha_mercadopacks),
+        });
+        filas.push(base(original, false));
+        duplicados.forEach(s => filas.push(base(s, true)));
       });
-      filas.push(base(original, false));
-      duplicados.forEach(s => filas.push(base(s, true)));
-    });
-    stateFallidos.filas = filas;
+      return filas;
+    }
+
+    // Pedido 2026-12-05: medido con EXPLAIN ANALYZE contra la base real —
+    // cada query individual tarda unos pocos ms del lado de Postgres (los
+    // índices existentes alcanzan), así que los ~4s percibidos al entrar
+    // NO son una consulta lenta sino la CANTIDAD de idas y vueltas de red
+    // en serie antes del primer render. Se muestra la pantalla YA con lo
+    // que se tiene (A+D+B, siempre los primeros 3 en resolver) y el resto
+    // se completa en segundo plano sin que el usuario espere:
+    const tAntesCompute = performance.now();
+    stateFallidos.filas = construirFilas();
     renderFallidos();
+    medir.marcar(`primer render listo (compute+DOM: ${Math.round(performance.now() - tAntesCompute)}ms, ${stateFallidos.filas.length} filas)`);
+
+    // Pedido 2026-12-05 (2da vuelta): umbrales/nombres (este último paginado
+    // — ~1021 filas en choferes_roster, siempre 2 idas y vueltas) eran la
+    // ÚLTIMA espera antes del primer render aunque no hiciera falta: los
+    // defaults de stateFallidos (umbrales fijos, nombresPorLightdataId
+    // vacío -> nombreRepartidorFallido() cae al texto crudo de "cadete")
+    // alcanzan para un primer render correcto. Se re-renderiza solo una vez
+    // que ya están, para que los nombres/alertas terminen de acomodarse.
+    Promise.all([umbralesPromise, nombresPromise]).then(()=>{
+      renderFallidos();
+      medir.marcar("umbrales+nombres resueltos (re-render)");
+      medir.imprimir();
+    });
+
+    // Casos cerrados cuyo envío ya no aparece en A ni en D (ej. "descontar"
+    // sobre un paquete que Lightdata después marcó de otra forma) — era la
+    // última consulta 100% serial del camino crítico; tampoco bloquea el
+    // primer render, se agrega y se vuelve a renderizar si aparece algo.
+    const idsFaltantes = [...new Set(seguimientoRows.map(s => s.id_interno))].filter(id => !enviosById[id]);
+    if(idsFaltantes.length){
+      const { data: enviosC, error: errC } = await sb.from("envios")
+        .select(COLUMNAS_ENVIO_FALLIDOS)
+        .in("id_interno", idsFaltantes);
+      if(errC){ console.error("Error cargando envíos de casos cerrados sin match en A/D:", errC); return; }
+      (enviosC || []).forEach(e => { enviosById[e.id_interno] = e; });
+      stateFallidos.filas = construirFilas();
+      renderFallidos();
+      medir.marcar(`casos cerrados sin match agregados (+${(enviosC||[]).length})`);
+      medir.imprimir();
+    }
   }
 
   function renderKpisFallidos(filas){
@@ -490,21 +578,44 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
       observaciones: fila.seguimiento ? fila.seguimiento.observaciones : null,
       fecha_cierre: fechaART(0),
     };
+
+    // Pedido 2026-12-05 (4ta vuelta): acá era donde más se sentía la demora
+    // — escanear un paquete disparaba `cargarFallidos()` ENTERO (reconsulta
+    // TODO: mapeo, ~1600 envíos, ~900 fallidos_seguimiento, ~1000
+    // repartidores, reclasifica todo en JS) solo para hacer desaparecer
+    // UNA fila. Se actualiza el estado local YA (optimista — la fila
+    // desaparece de pendientes al instante) y la recarga completa de abajo
+    // corre en segundo plano, solo para traer el id real del insert y
+    // mantener todo consistente con el servidor, sin bloquear el feedback.
+    // Si falla el guardado, se revierte el estado local.
+    const estatusAnterior = fila.estatus;
+    const seguimientoAnterior = fila.seguimiento;
+    fila.estatus = payload.estatus;
+    if(fila.seguimiento) Object.assign(fila.seguimiento, payload);
+    renderFallidos();
+
     let error;
-    if(fila.seguimiento){
-      ({ error } = await sb.from("fallidos_seguimiento").update(payload).eq("id", fila.seguimiento.id));
+    if(seguimientoAnterior){
+      ({ error } = await sb.from("fallidos_seguimiento").update(payload).eq("id", seguimientoAnterior.id));
     } else {
-      ({ error } = await sb.from("fallidos_seguimiento").insert({ id_interno: fila.envio.id_interno, duplicado: fila.duplicado, ...payload }));
+      const { data, error: errIns } = await sb.from("fallidos_seguimiento")
+        .insert({ id_interno: fila.envio.id_interno, duplicado: fila.duplicado, ...payload })
+        .select().single();
+      error = errIns;
+      if(!error) fila.seguimiento = data;
     }
     if(error){
       console.error("Error marcando recibido en planta por escaneo:", error);
+      fila.estatus = estatusAnterior;
+      fila.seguimiento = seguimientoAnterior;
+      renderFallidos();
       feedback.style.color = "#c0392b";
       feedback.textContent = "No se pudo guardar.";
       return;
     }
     feedback.style.color = "#1e7e3c";
     feedback.textContent = `✓ ${fila.envio.tracking || fila.envio.id_interno} → Recibido en planta.`;
-    await cargarFallidos();
+    cargarFallidos(); // reconciliación en segundo plano, no bloquea el feedback
     document.getElementById("fallidos-scan-input").focus();
   }
 
@@ -627,29 +738,47 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
   async function cerrarCasosSeleccionados(claves){
     if(!claves.length) return;
     abrirModalAbm(`Cerrar ${claves.length} caso(s) seleccionados`, [
-      { clave: "estatus", label: "Estatus", tipo: "select", opciones: Object.entries(ESTATUS_LABEL_FALLIDOS).filter(([v]) => v !== "pendiente").map(([valor, texto]) => ({ valor, texto })) },
+      { clave: "estatus", label: "Estatus", tipo: "select", opciones: opcionesEstatusManual(false) },
       { clave: "precio_descuento", label: "Precio a descontar", tipo: "number", mostrarSi: (v) => v.estatus === "descontar" },
-      { clave: "motivo_cierre", label: "Motivo de cierre", tipo: "texto" },
       { clave: "observaciones", label: "Observaciones", tipo: "texto" },
     ], { estatus: "cerrado_manual" }, async (vals)=>{
       if(!vals.estatus || vals.estatus === "pendiente"){ await mostrarAviso("Elegí un estatus para cerrar los casos."); return false; }
       const payload = {
         estatus: vals.estatus,
         precio_descuento: vals.precio_descuento ? Number(vals.precio_descuento) : null,
-        motivo_cierre: vals.motivo_cierre || null,
         observaciones: vals.observaciones || null,
         fecha_cierre: fechaART(0),
       };
-      for(const clave of claves){
+      // Pedido 2026-12-05 (4ta vuelta): esto guardaba de a UNO, en serie —
+      // cerrar 20 casos tildados eran 20 idas y vueltas de red seguidas
+      // antes de que la fila desapareciera. Se actualiza el estado local YA
+      // (optimista, desaparecen de pendientes al instante) y los guardados
+      // reales van todos en PARALELO (no uno por uno); `cargarFallidos()`
+      // de abajo sigue siendo la reconciliación en segundo plano (ya no
+      // bloqueaba el cierre del modal, pero antes SÍ bloqueaba que las
+      // filas desaparecieran de la pantalla hasta que esa recarga pesada
+      // terminara).
+      const filas = claves.map(clave=>{
         const [idInterno, idSeg] = clave.split("::");
-        const fila = stateFallidos.filas.find(f => f.envio.id_interno === idInterno && (f.seguimiento ? f.seguimiento.id : "") === idSeg);
-        if(fila && fila.seguimiento){
-          await sb.from("fallidos_seguimiento").update(payload).eq("id", fila.seguimiento.id);
-        } else {
-          await sb.from("fallidos_seguimiento").insert({ id_interno: idInterno, duplicado: false, ...payload });
-        }
-      }
+        return { clave, idInterno, idSeg, fila: stateFallidos.filas.find(f => f.envio.id_interno === idInterno && (f.seguimiento ? f.seguimiento.id : "") === idSeg) };
+      });
+      filas.forEach(({ fila })=>{
+        if(!fila) return;
+        fila.estatus = payload.estatus;
+        if(fila.seguimiento) Object.assign(fila.seguimiento, payload);
+      });
       stateFallidos.seleccionados.clear();
+      renderFallidos();
+
+      await Promise.all(filas.map(async ({ idInterno, fila })=>{
+        if(fila && fila.seguimiento && fila.seguimiento.id){
+          const { error } = await sb.from("fallidos_seguimiento").update(payload).eq("id", fila.seguimiento.id);
+          if(error) console.error("Error cerrando caso (update):", error);
+        } else {
+          const { error } = await sb.from("fallidos_seguimiento").insert({ id_interno: idInterno, duplicado: false, ...payload });
+          if(error) console.error("Error cerrando caso (insert):", error);
+        }
+      }));
       cargarFallidos();
     });
   }
@@ -752,15 +881,13 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     );
     if(!fila) return;
     abrirModalAbm(`Caso: ${fila.envio.tracking || idInterno}`, [
-      { clave: "estatus", label: "Estatus", tipo: "select", opciones: Object.entries(ESTATUS_LABEL_FALLIDOS).map(([valor, texto]) => ({ valor, texto })) },
+      { clave: "estatus", label: "Estatus", tipo: "select", opciones: opcionesEstatusManual(true) },
       { clave: "precio_descuento", label: "Precio a descontar", tipo: "number", mostrarSi: (v) => v.estatus === "descontar" },
-      { clave: "motivo_cierre", label: "Motivo de cierre", tipo: "texto" },
       { clave: "observaciones", label: "Observaciones", tipo: "texto" },
     ], fila.seguimiento || { estatus: "pendiente" }, async (vals)=>{
       const payload = {
         estatus: vals.estatus || "pendiente",
         precio_descuento: vals.precio_descuento ? Number(vals.precio_descuento) : null,
-        motivo_cierre: vals.motivo_cierre || null,
         observaciones: vals.observaciones || null,
         fecha_cierre: vals.estatus && vals.estatus !== "pendiente" ? fechaART(0) : null,
       };
@@ -788,16 +915,16 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
   async function buscarEnviosParaDuplicado(texto){
     const tbody = document.getElementById("tabla-buscar-duplicado");
     if(!texto || texto.length < 2){
-      tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">Escribí al menos 2 caracteres.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" class="sin-datos">Escribí al menos 2 caracteres.</td></tr>`;
       return;
     }
     const { data, error } = await sb.from("envios")
-      .select("id_interno,tracking,cliente,localidad,cadete,estado")
+      .select("id_interno,tracking,cliente,localidad,cadete,estado,origen,fecha_mercadopacks,envios_contacto_destinatario(direccion)")
       .or(`tracking.ilike.%${texto}%,cliente.ilike.%${texto}%,localidad.ilike.%${texto}%`)
       .limit(20);
-    if(error){ console.error(error); tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">Error buscando.</td></tr>`; return; }
+    if(error){ console.error(error); tbody.innerHTML = `<tr><td colspan="9" class="sin-datos">Error buscando.</td></tr>`; return; }
     if(!data || !data.length){
-      tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">Sin resultados.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" class="sin-datos">Sin resultados.</td></tr>`;
       return;
     }
     tbody.innerHTML = data.map(e => `
@@ -806,13 +933,16 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
         <td>${e.cliente || "—"}</td>
         <td>${e.localidad || "—"}</td>
         <td>${tituloNombre(e.cadete) || "—"}</td>
+        <td>${formatearFechaHora(e.fecha_mercadopacks)}</td>
+        <td>${tituloTexto(e.origen) || "—"}</td>
+        <td>${direccionDe(e)}</td>
         <td>${e.estado || "—"}</td>
         <td><button type="button" class="btn-secundario-modal btn-marcar-duplicado" data-id-interno="${e.id_interno}">Marcar duplicado</button></td>
       </tr>`).join("");
   }
   document.getElementById("btn-agregar-duplicado").addEventListener("click", ()=>{
     document.getElementById("buscar-duplicado-fallidos").value = "";
-    document.getElementById("tabla-buscar-duplicado").innerHTML = `<tr><td colspan="6" class="sin-datos">Buscá un envío arriba.</td></tr>`;
+    document.getElementById("tabla-buscar-duplicado").innerHTML = `<tr><td colspan="9" class="sin-datos">Buscá un envío arriba.</td></tr>`;
     document.getElementById("modal-duplicado-fallidos").hidden = false;
   });
   document.getElementById("modal-duplicado-cerrar").addEventListener("click", ()=>{

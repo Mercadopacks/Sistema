@@ -4,12 +4,18 @@
 // Repartidores), no un modo/chip dentro de Fallidos y Cambios — el flujo
 // acá es "armar y entregar un documento", no "resolver un caso puntual",
 // así que tiene su propio estado, sin tocar stateFallidos.
+// Pedido 2026-12-05 (2da vuelta): el historial pasa a ser la vista
+// principal (antes eran 2 tarjetas fijas); "Generar remito" ahora abre un
+// modal propio con la selección de envíos, y un remito ya generado se
+// puede anular (revierte fallidos_seguimiento a 'recibido_planta').
 // Usa el global "lucide" cargado por CDN en index.html.
 import { sb } from "../core/supabase.js";
-import { tituloTexto, tituloNombre, formatearFecha, formatearFechaHora } from "../core/formato.js";
-import { mostrarAviso } from "../ui/dialogos.js";
-import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
+import { tituloTexto, formatearFechaHora } from "../core/formato.js";
+import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
+import { crearComboGenerico, crearPopoverGenerico, resetearCombo } from "../ui/combos.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
+import { direccionDe } from "./fallidos.js";
+import { stateSesion } from "../core/sesion.js";
 import { generarPdfRemito } from "../ui/remito-pdf.js";
 
 const stateRemitos = {
@@ -17,13 +23,18 @@ const stateRemitos = {
   search: "", tienda: "",
   seleccionados: new Set(), // id (bigint) de fallidos_seguimiento
   historial: [],
+  historialSearch: "", historialTienda: "", historialEstado: "",
 };
 
 // `fallidos_seguimiento.id_interno` referencia a `envios.id_interno` (FK
 // saliente desde esta tabla) — PostgREST devuelve el embed como un objeto
 // único por fila, no un array (ver mismo criterio documentado para
 // envios_contacto_destinatario en fallidos.js).
-const COLUMNAS_CANDIDATO_REMITO = "id,id_interno,fecha_cierre,motivo_cierre,duplicado,envios(tracking,cliente,localidad,cadete)";
+const COLUMNAS_CANDIDATO_REMITO = "id,id_interno,fecha_cierre,motivo_cierre,duplicado,envios(tracking,cliente,origen,estado,fecha_mercadopacks,envios_contacto_destinatario(direccion))";
+// Mismos campos que arriba, usados para "Ver detalle"/"Reimprimir" del
+// historial — se resuelven en vivo (join a envios), no desde un snapshot
+// guardado, porque "Último estado" es por definición algo que cambia.
+const COLUMNAS_DETALLE_REMITO = "id_interno,fallidos_seguimiento_id,envios(tracking,cliente,origen,estado,fecha_mercadopacks,envios_contacto_destinatario(direccion))";
 
 export async function cargarRemitos(){
   stateRemitos.seleccionados.clear();
@@ -36,6 +47,7 @@ export async function cargarRemitos(){
   stateRemitos.candidatos = (candidatos || []).filter(c => c.envios); // envío borrado/sin acceso: no se puede armar remito con eso
   stateRemitos.historial = historial || [];
   llenarFiltroTiendaRemitos();
+  llenarFiltroTiendaHistorialRemitos();
   renderCandidatosRemitos();
   renderHistorialRemitos();
 }
@@ -53,35 +65,63 @@ export async function cargarRemitos(){
 // crearComboGenerico solo engancha una vez, al crearse). El efecto es el
 // mismo trade-off aceptado en el plan: una tienda que aparece recién a
 // mitad de sesión no se ve en el filtro hasta reentrar a la pantalla.
+// Pedido 2026-12-05 (3ra vuelta): elegir tienda es un paso obligatorio
+// antes de ver el listado (no un filtro opcional sobre "Todas") — el <li>
+// por defecto pasa a ser un placeholder sin envíos propios.
 let remitosFiltroInicializado = false;
 function llenarFiltroTiendaRemitos(){
   if(remitosFiltroInicializado) return;
   const tiendas = [...new Set(stateRemitos.candidatos.map(c => c.envios.cliente).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   document.querySelector("#combo-tienda-remitos .combo-filtro-lista").innerHTML =
-    `<li data-valor="" aria-selected="true">Todas</li>` + tiendas.map(t => `<li data-valor="${t.replace(/"/g, "&quot;")}">${tituloTexto(t)}</li>`).join("");
-  crearPopoverGenerico("popover-filtros-remitos");
-  crearComboGenerico("combo-tienda-remitos", (valor)=>{ stateRemitos.tienda = valor; renderCandidatosRemitos(); });
+    `<li data-valor="" aria-selected="true">Elegí una tienda…</li>` + tiendas.map(t => `<li data-valor="${t.replace(/"/g, "&quot;")}">${tituloTexto(t)}</li>`).join("");
+  crearComboGenerico("combo-tienda-remitos", (valor)=>{ stateRemitos.tienda = valor; actualizarVisibilidadCandidatosRemitos(); renderCandidatosRemitos(); });
   remitosFiltroInicializado = true;
+}
+
+// Muestra el listado recién cuando se eligió una tienda — antes de eso
+// solo se ve el mensaje de "elegí una tienda" (pedido 2026-12-05, 3ra
+// vuelta: evita mostrar de entrada TODOS los envíos pendientes de TODAS
+// las tiendas mezclados, que además hacía al modal más alto de lo
+// necesario).
+function actualizarVisibilidadCandidatosRemitos(){
+  const hayTienda = !!stateRemitos.tienda;
+  document.getElementById("remitos-sin-tienda").hidden = hayTienda;
+  document.getElementById("remitos-candidatos-wrap").hidden = !hayTienda;
+  document.getElementById("buscar-remitos").disabled = !hayTienda;
+}
+
+// Mismo trade-off que arriba (una sola vez por entrada a la pantalla),
+// pero con las tiendas del HISTORIAL (no de los candidatos pendientes).
+let remitosFiltroHistorialInicializado = false;
+function llenarFiltroTiendaHistorialRemitos(){
+  if(remitosFiltroHistorialInicializado) return;
+  const tiendas = [...new Set(stateRemitos.historial.map(r => r.cliente).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  document.querySelector("#combo-tienda-remitos-historial .combo-filtro-lista").innerHTML =
+    `<li data-valor="" aria-selected="true">Todas</li>` + tiendas.map(t => `<li data-valor="${t.replace(/"/g, "&quot;")}">${tituloTexto(t)}</li>`).join("");
+  crearPopoverGenerico("popover-filtros-remitos-historial");
+  crearComboGenerico("combo-tienda-remitos-historial", (valor)=>{ stateRemitos.historialTienda = valor; renderHistorialRemitos(); });
+  crearComboGenerico("combo-estado-remitos-historial", (valor)=>{ stateRemitos.historialEstado = valor; renderHistorialRemitos(); });
+  remitosFiltroHistorialInicializado = true;
 }
 
 function claveCandidatoRemito(c){ return String(c.id); }
 
 function renderCandidatosRemitos(){
-  let filas = stateRemitos.candidatos;
-  if(stateRemitos.tienda) filas = filas.filter(c => c.envios.cliente === stateRemitos.tienda);
+  if(!stateRemitos.tienda){ actualizarToolbarSeleccionRemitos([]); return; }
+  let filas = stateRemitos.candidatos.filter(c => c.envios.cliente === stateRemitos.tienda);
   const q = stateRemitos.search;
   if(q){
     filas = filas.filter(c =>
       (c.envios.tracking || "").toLowerCase().includes(q) ||
       (c.envios.cliente || "").toLowerCase().includes(q) ||
-      (c.envios.localidad || "").toLowerCase().includes(q)
+      direccionDe(c.envios).toLowerCase().includes(q)
     );
   }
-  filas = [...filas].sort((a, b) => (a.fecha_cierre || "").localeCompare(b.fecha_cierre || ""));
+  filas = [...filas].sort((a, b) => (a.envios.fecha_mercadopacks || "").localeCompare(b.envios.fecha_mercadopacks || ""));
 
   const tbody = document.getElementById("tabla-remitos-candidatos");
   if(!filas.length){
-    tbody.innerHTML = `<tr><td colspan="7" class="sin-datos">No hay envíos recibidos en planta pendientes de devolver.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">No hay envíos recibidos en planta pendientes de devolver.</td></tr>`;
     actualizarToolbarSeleccionRemitos([]);
     return;
   }
@@ -90,12 +130,11 @@ function renderCandidatosRemitos(){
     return `
     <tr>
       <td style="text-align:center;"><input type="checkbox" class="check-fila-remito" data-clave="${clave}" ${stateRemitos.seleccionados.has(clave) ? "checked" : ""} /></td>
-      <td>${c.envios.tracking || "—"}</td>
-      <td>${tituloTexto(c.envios.cliente) || "—"}</td>
-      <td>${tituloTexto(c.envios.localidad) || "—"}</td>
-      <td>${tituloNombre(c.envios.cadete) || "—"}${c.duplicado ? ' <span class="badge gris">Duplicado</span>' : ""}</td>
-      <td>${c.fecha_cierre ? formatearFecha(c.fecha_cierre) : "—"}</td>
-      <td class="texto-muted">${c.motivo_cierre || "—"}</td>
+      <td>${tituloTexto(c.envios.origen) || "—"}</td>
+      <td>${c.envios.tracking || "—"}${c.duplicado ? ' <span class="badge gris">Duplicado</span>' : ""}</td>
+      <td>${formatearFechaHora(c.envios.fecha_mercadopacks)}</td>
+      <td>${direccionDe(c.envios)}</td>
+      <td>${tituloTexto(c.envios.estado) || "—"}</td>
     </tr>`;
   }).join("");
   actualizarToolbarSeleccionRemitos(filas.map(claveCandidatoRemito));
@@ -117,7 +156,7 @@ function actualizarToolbarSeleccionRemitos(claves){
     else claves.forEach(c => stateRemitos.seleccionados.delete(c));
     renderCandidatosRemitos();
   };
-  btn.hidden = seleccionadosEnVista.length === 0;
+  btn.disabled = seleccionadosEnVista.length === 0;
   count.textContent = seleccionadosEnVista.length;
 }
 
@@ -133,6 +172,25 @@ document.getElementById("tabla-remitos-candidatos").addEventListener("change", (
 
 document.getElementById("buscar-remitos").addEventListener("input", (e)=>{
   stateRemitos.search = e.target.value.trim().toLowerCase();
+  renderCandidatosRemitos();
+});
+
+// ----- Modal "Generar remito" (candidatos a devolver) -----
+// Pedido 2026-12-05 (3ra vuelta): arranca siempre sin tienda elegida (se
+// resetea el combo y la búsqueda), mismo criterio que "entro, filtro, me
+// voy y vuelvo" del resto de la app (resetearCombo) — no arrastra la
+// tienda de la última vez que se generó un remito.
+document.getElementById("btn-abrir-generar-remito").addEventListener("click", ()=>{
+  document.getElementById("modal-generar-remito").hidden = false;
+  stateRemitos.tienda = ""; stateRemitos.search = "";
+  document.getElementById("buscar-remitos").value = "";
+  resetearCombo("combo-tienda-remitos");
+  actualizarVisibilidadCandidatosRemitos();
+  renderCandidatosRemitos();
+});
+document.getElementById("modal-generar-remito-cerrar").addEventListener("click", ()=>{
+  document.getElementById("modal-generar-remito").hidden = true;
+  stateRemitos.seleccionados.clear();
   renderCandidatosRemitos();
 });
 
@@ -161,7 +219,7 @@ async function abrirConfirmacionRemito(){
     if(errRemito){ console.error("Error creando remito:", errRemito); await mostrarAviso("No se pudo generar el remito."); return false; }
 
     const { error: errDetalle } = await sb.from("remito_detalle")
-      .insert(elegidos.map(c => ({ remito_id: remito.id, id_interno: c.id_interno })));
+      .insert(elegidos.map(c => ({ remito_id: remito.id, id_interno: c.id_interno, fallidos_seguimiento_id: c.id })));
     if(errDetalle){ console.error("Error guardando detalle del remito:", errDetalle); await mostrarAviso("El remito se creó pero no se pudo guardar el detalle. Revisalo en el historial."); return; }
 
     const { error: errEstatus } = await sb.from("fallidos_seguimiento")
@@ -169,12 +227,10 @@ async function abrirConfirmacionRemito(){
       .in("id", elegidos.map(c => c.id));
     if(errEstatus) console.error("Error marcando devuelto a tienda:", errEstatus);
 
-    await generarPdfRemito({
-      remito,
-      filas: elegidos.map(c => ({ tracking: c.envios.tracking, localidad: c.envios.localidad, motivo_cierre: c.motivo_cierre })),
-    });
+    await generarPdfRemito({ remito, filas: elegidos.map(filaPdfDesdeCandidato) });
 
     stateRemitos.seleccionados.clear();
+    document.getElementById("modal-generar-remito").hidden = true;
     cargarRemitos();
   });
 
@@ -184,50 +240,119 @@ async function abrirConfirmacionRemito(){
   const cont = document.getElementById("modal-abm-campos");
   cont.insertAdjacentHTML("afterbegin", `
     <div class="campo-span-completo texto-muted" style="margin-bottom:14px; max-height:180px; overflow-y:auto; font-size:13px; line-height:1.6;">
-      ${elegidos.map(c => `${c.envios.tracking || "—"} · ${tituloTexto(c.envios.localidad) || "—"}`).join("<br>")}
+      ${elegidos.map(c => `${c.envios.tracking || "—"} · ${direccionDe(c.envios)}`).join("<br>")}
     </div>
   `);
 }
 document.getElementById("btn-generar-remito").addEventListener("click", abrirConfirmacionRemito);
 
+// Fila de la tabla del PDF — mismos 5 campos en todos lados (candidatos,
+// confirmación, detalle, reimpresión): Origen/Tracking/Fecha/Dirección/
+// Último estado (pedido 2026-12-05, 2da vuelta).
+function filaPdfDesdeCandidato(c){
+  return { origen: c.envios.origen, tracking: c.envios.tracking, fecha: c.envios.fecha_mercadopacks, direccion: direccionDe(c.envios), estado: c.envios.estado };
+}
+function filaPdfDesdeDetalle(d){
+  const envio = d.envios || {};
+  return { origen: envio.origen, tracking: envio.tracking, fecha: envio.fecha_mercadopacks, direccion: direccionDe(envio), estado: envio.estado };
+}
+
 function renderHistorialRemitos(){
+  let filas = stateRemitos.historial;
+  if(stateRemitos.historialTienda) filas = filas.filter(r => r.cliente === stateRemitos.historialTienda);
+  if(stateRemitos.historialEstado === "activo") filas = filas.filter(r => !r.anulado_en);
+  if(stateRemitos.historialEstado === "anulado") filas = filas.filter(r => r.anulado_en);
+  const q = stateRemitos.historialSearch;
+  if(q) filas = filas.filter(r => (r.cliente || "").toLowerCase().includes(q));
+
   const tbody = document.getElementById("tabla-remitos-historial");
-  if(!stateRemitos.historial.length){
-    tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Todavía no se generó ningún remito.</td></tr>`;
+  if(!filas.length){
+    tbody.innerHTML = `<tr><td colspan="5" class="sin-datos">Todavía no se generó ningún remito.</td></tr>`;
     return;
   }
-  tbody.innerHTML = stateRemitos.historial.map(r => `
-    <tr>
+  tbody.innerHTML = filas.map(r => `
+    <tr${r.anulado_en ? ' class="texto-muted"' : ""}>
       <td>${formatearFechaHora(r.creado_en)}</td>
       <td>${tituloTexto(r.cliente) || "—"}</td>
       <td>${r.cantidad_envios}</td>
+      <td>${r.anulado_en ? '<span class="badge gris">Anulado</span>' : '<span class="badge verde">Activo</span>'}</td>
       <td class="col-opciones">
         <button type="button" class="btn-icono-chico ver-remito" data-id="${r.id}" title="Ver detalle"><i data-lucide="eye"></i></button>
+        ${r.anulado_en ? "" : `
         <button type="button" class="btn-icono-chico reimprimir-remito" data-id="${r.id}" title="Reimprimir PDF"><i data-lucide="printer"></i></button>
+        <button type="button" class="btn-icono-chico anular-remito" data-id="${r.id}" title="Anular remito"><i data-lucide="x-circle"></i></button>`}
       </td>
     </tr>`).join("");
   lucide.createIcons();
 }
+document.getElementById("buscar-remitos-historial").addEventListener("input", (e)=>{
+  stateRemitos.historialSearch = e.target.value.trim().toLowerCase();
+  renderHistorialRemitos();
+});
 
 async function obtenerDetalleRemito(remitoId){
   const remito = stateRemitos.historial.find(r => r.id === remitoId);
   if(!remito) return null;
   const { data, error } = await sb.from("remito_detalle")
-    .select("id_interno,envios(tracking,cliente,localidad)")
+    .select(COLUMNAS_DETALLE_REMITO)
     .eq("remito_id", remitoId);
   if(error){ console.error("Error cargando detalle del remito:", error); await mostrarAviso("No se pudo cargar el detalle de ese remito."); return null; }
-  return { remito, filas: (data || []).map(d => ({ tracking: d.envios ? d.envios.tracking : null, localidad: d.envios ? d.envios.localidad : null })) };
+  return { remito, detalle: data || [] };
+}
+
+// Anula un remito ya generado: lo marca como anulado (no se borra, queda
+// disponible para consultar) y revierte el estatus de sus envíos a
+// 'recibido_planta', para que vuelvan a aparecer como candidatos.
+// `fallidos_seguimiento_id` es preciso (un id_interno puede tener más de
+// una fila, ej. duplicado); los remitos generados ANTES de este campo no
+// lo tienen, así que para esos se revierte por id_interno + estatus
+// 'devuelto_tienda' (fallback, documentado en la migración).
+async function anularRemito(remitoId){
+  const ok = await mostrarConfirmacion("¿Anular este remito? Los envíos que incluye van a volver a aparecer como pendientes de devolver a tienda.");
+  if(!ok) return;
+
+  const { data: detalle, error: errDetalle } = await sb.from("remito_detalle")
+    .select("id_interno,fallidos_seguimiento_id")
+    .eq("remito_id", remitoId);
+  if(errDetalle){ console.error("Error leyendo detalle para anular:", errDetalle); await mostrarAviso("No se pudo anular el remito."); return; }
+
+  const idsConFallidoId = (detalle || []).map(d => d.fallidos_seguimiento_id).filter(Boolean);
+  const idsInternoSinFallidoId = (detalle || []).filter(d => !d.fallidos_seguimiento_id).map(d => d.id_interno);
+
+  if(idsConFallidoId.length){
+    const { error } = await sb.from("fallidos_seguimiento").update({ estatus: "recibido_planta" }).in("id", idsConFallidoId);
+    if(error) console.error("Error revirtiendo fallidos_seguimiento por id:", error);
+  }
+  if(idsInternoSinFallidoId.length){
+    const { error } = await sb.from("fallidos_seguimiento").update({ estatus: "recibido_planta" })
+      .in("id_interno", idsInternoSinFallidoId).eq("estatus", "devuelto_tienda");
+    if(error) console.error("Error revirtiendo fallidos_seguimiento por id_interno:", error);
+  }
+
+  const anuladoPor = stateSesion.perfil ? stateSesion.perfil.auth_user_id : null;
+  const { error: errAnular } = await sb.from("remitos")
+    .update({ anulado_en: new Date().toISOString(), anulado_por: anuladoPor })
+    .eq("id", remitoId).is("anulado_en", null);
+  if(errAnular){ console.error("Error anulando remito:", errAnular); await mostrarAviso("No se pudo anular el remito."); return; }
+
+  await cargarRemitos();
 }
 
 document.getElementById("tabla-remitos-historial").addEventListener("click", async (e)=>{
   const btnVer = e.target.closest(".ver-remito");
   const btnReimprimir = e.target.closest(".reimprimir-remito");
-  if(!btnVer && !btnReimprimir) return;
-  const remitoId = Number((btnVer || btnReimprimir).dataset.id);
-  const detalle = await obtenerDetalleRemito(remitoId);
-  if(!detalle) return;
+  const btnAnular = e.target.closest(".anular-remito");
+  if(!btnVer && !btnReimprimir && !btnAnular) return;
+  const remitoId = Number((btnVer || btnReimprimir || btnAnular).dataset.id);
+
+  if(btnAnular){ await anularRemito(remitoId); return; }
+
+  const resultado = await obtenerDetalleRemito(remitoId);
+  if(!resultado) return;
+  const { remito, detalle } = resultado;
+
   if(btnReimprimir){
-    await generarPdfRemito({ remito: detalle.remito, filas: detalle.filas.map(f => ({ ...f, motivo_cierre: null })) });
+    await generarPdfRemito({ remito, filas: detalle.map(filaPdfDesdeDetalle) });
     return;
   }
   // abrirModalAbm no tiene un modo "solo lectura" (el botón "Guardar"
@@ -236,12 +361,12 @@ document.getElementById("tabla-remitos-historial").addEventListener("click", asy
   // restaurarlo, el botón quedaría oculto para cualquier otro modal del
   // sistema), se lo deja como un "Cerrar" de hecho: el onGuardar de este
   // modal no escribe nada.
-  abrirModalAbm(`Remito ${remitoId} — ${tituloTexto(detalle.remito.cliente)}`, [], {}, async ()=>{});
+  abrirModalAbm(`Remito ${remitoId} — ${tituloTexto(remito.cliente)}${remito.anulado_en ? " (Anulado)" : ""}`, [], {}, async ()=>{});
   const cont = document.getElementById("modal-abm-campos");
   cont.insertAdjacentHTML("afterbegin", `
     <div class="campo-span-completo texto-muted" style="font-size:13px; line-height:1.6;">
-      <div style="margin-bottom:8px;">${formatearFechaHora(detalle.remito.creado_en)} · ${detalle.filas.length} envío${detalle.filas.length === 1 ? "" : "s"}${detalle.remito.observaciones ? ` · ${detalle.remito.observaciones}` : ""}</div>
-      ${detalle.filas.map(f => `${f.tracking || "—"} · ${tituloTexto(f.localidad) || "—"}`).join("<br>")}
+      <div style="margin-bottom:8px;">${formatearFechaHora(remito.creado_en)} · ${detalle.length} envío${detalle.length === 1 ? "" : "s"}${remito.observaciones ? ` · ${remito.observaciones}` : ""}</div>
+      ${detalle.map(d => { const f = filaPdfDesdeDetalle(d); return `${f.tracking || "—"} · ${f.direccion}`; }).join("<br>")}
     </div>
   `);
 });

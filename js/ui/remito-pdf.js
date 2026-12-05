@@ -23,9 +23,9 @@ function cargarLogoPdf(){
 }
 
 // `remito`: { id, cliente, cantidad_envios, creado_en }.
-// `filas`: [{ tracking, localidad, motivo_cierre }] — ya resueltas por el
-// que llama (remitos.js), sea desde la selección recién hecha o desde el
-// historial (remito_detalle + envios).
+// `filas`: [{ origen, tracking, fecha, direccion, estado }] — ya resueltas
+// por el que llama (remitos.js), sea desde la selección recién hecha o
+// desde el historial (remito_detalle + envios, en vivo).
 export async function generarPdfRemito({ remito, filas }){
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
@@ -33,24 +33,27 @@ export async function generarPdfRemito({ remito, filas }){
   const altoPagina = doc.internal.pageSize.getHeight();
   const logo = await cargarLogoPdf();
 
+  // Pedido 2026-12-05 (2da vuelta): sin fondo negro en la cabecera — una
+  // línea horizontal debajo hace de separador en su lugar.
   function dibujarMarco(){
-    doc.setFillColor(...PDF_NEGRO);
-    doc.roundedRect(10, 8, anchoPagina - 20, 20, 2, 2, "F");
-    if(logo) doc.addImage(logo, "PNG", 14, 11.5, 13, 13);
-    doc.setTextColor(255, 255, 255);
+    if(logo) doc.addImage(logo, "PNG", 14, 9, 13, 13);
+    doc.setTextColor(...PDF_NEGRO);
     doc.setFont(undefined, "bold"); doc.setFontSize(13);
     doc.text("MERCADO", 31, 16.5);
     doc.setTextColor(...PDF_DORADO);
     doc.text("PACKS", 31 + doc.getTextWidth("MERCADO "), 16.5);
-    doc.setTextColor(200, 200, 200);
+    doc.setTextColor(...PDF_GRIS_TEXTO);
     doc.setFont(undefined, "normal"); doc.setFontSize(7);
     doc.text("Av. San Juan Bautista de la Salle 2262, CABA · (+54) 9 11 3305 1991", 31, 21.5);
 
     doc.setFont(undefined, "bold"); doc.setFontSize(10);
     doc.setTextColor(...PDF_DORADO);
     doc.text(`REMITO N° ${remito.id}`, anchoPagina - 14, 16, { align: "right" });
-    doc.setTextColor(200, 200, 200); doc.setFont(undefined, "normal"); doc.setFontSize(8);
+    doc.setTextColor(...PDF_GRIS_TEXTO); doc.setFont(undefined, "normal"); doc.setFontSize(8);
     doc.text(formatearFechaHora(remito.creado_en), anchoPagina - 14, 21.5, { align: "right" });
+
+    doc.setDrawColor(...PDF_GRIS_CLARO);
+    doc.line(10, 27, anchoPagina - 10, 27);
 
     const pagina = doc.internal.getNumberOfPages();
     doc.setFontSize(7.5); doc.setTextColor(...PDF_GRIS_TEXTO); doc.setFont(undefined, "normal");
@@ -70,8 +73,14 @@ export async function generarPdfRemito({ remito, filas }){
   doc.autoTable({
     startY: 48,
     margin: { top: 32, bottom: 30, left: 10, right: 10 },
-    head: [["Tracking", "Localidad", "Motivo"]],
-    body: filas.map(f => [f.tracking || "—", tituloTexto(f.localidad) || "—", f.motivo_cierre || "—"]),
+    head: [["Origen", "Tracking", "Fecha", "Dirección", "Último estado"]],
+    body: filas.map(f => [
+      tituloTexto(f.origen) || "—",
+      f.tracking || "—",
+      formatearFechaHora(f.fecha),
+      f.direccion || "—",
+      tituloTexto(f.estado) || "—",
+    ]),
     styles: { fontSize: 8.5, cellPadding: 2.5, textColor: PDF_NEGRO },
     headStyles: { fillColor: PDF_DORADO, textColor: PDF_NEGRO, fontStyle: "bold" },
     alternateRowStyles: { fillColor: PDF_GRIS_CLARO },
