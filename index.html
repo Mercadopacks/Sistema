@@ -1110,9 +1110,18 @@
       <button class="nav-item" data-vista="envios-listado">
         <i data-lucide="list"></i><span class="texto">Envíos</span>
       </button>
-      <button class="nav-item" data-vista="fallidos">
-        <i data-lucide="rotate-ccw"></i><span class="texto">Fallidos y Cambios</span>
-      </button>
+      <div class="nav-group">
+        <div class="nav-group-label" data-grupo="fallidos-cambios">
+          <i data-lucide="rotate-ccw"></i><span class="texto">Fallidos y Cambios</span>
+          <i data-lucide="chevron-down" class="chevron"></i>
+        </div>
+        <button class="nav-subitem" data-vista="fallidos">
+          <i data-lucide="rotate-ccw"></i><span class="texto">Fallidos y Cambios</span>
+        </button>
+        <button class="nav-subitem" data-vista="remitos">
+          <i data-lucide="file-text"></i><span class="texto">Remitos</span>
+        </button>
+      </div>
       <button class="nav-item" data-vista="picking-tamanos">
         <i data-lucide="scan-line"></i><span class="texto">Picking Tamaños</span>
       </button>
@@ -1780,6 +1789,60 @@
           </div>
           <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
             <button type="button" class="btn-secundario-modal" id="modal-duplicado-cerrar">Cerrar</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="vista-remitos" hidden>
+        <div class="card">
+          <h3 style="margin-top:0;">Generar remito</h3>
+          <p class="mini-sub">Envíos ya recibidos en planta, pendientes de volver a su tienda. Filtrá por tienda, tildá los que van en el mismo envío físico, y generá el remito.</p>
+          <div class="buscar-mas-filtrar">
+            <input id="buscar-remitos" class="buscador" placeholder="Buscar por tracking, tienda o localidad…" />
+            <div class="combo-filtro" id="popover-filtros-remitos">
+              <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">
+                <i data-lucide="sliders-horizontal"></i>Filtrar
+              </button>
+              <div class="panel-filtros-ruta" hidden>
+                <div class="panel-filtros-ruta-campo">Tienda
+                  <div class="combo-filtro" id="combo-tienda-remitos">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todas</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="btn-filtrar" id="btn-generar-remito" hidden><i data-lucide="file-text"></i>Generar remito (<span id="remitos-seleccionados-count">0</span>)</button>
+          </div>
+          <div class="tabla-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th style="text-align:center;"><input type="checkbox" id="check-todos-remitos" title="Seleccionar todos" /></th>
+                  <th>Tracking</th>
+                  <th>Tienda</th>
+                  <th>Localidad</th>
+                  <th>Repartidor</th>
+                  <th>Recibido el</th>
+                  <th>Motivo</th>
+                </tr>
+              </thead>
+              <tbody id="tabla-remitos-candidatos"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0;">Remitos generados</h3>
+          <div class="tabla-scroll">
+            <table>
+              <thead>
+                <tr><th>Fecha</th><th>Tienda</th><th>Cantidad</th><th class="col-opciones">Opciones</th></tr>
+              </thead>
+              <tbody id="tabla-remitos-historial"></tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -3033,6 +3096,8 @@ import { statePickingTamanos, cargarPickingTamanosGrid } from "./js/pantallas/pi
 import { cargarRuta } from "./js/pantallas/ruta.js";
 // Etapa 3b: Fallidos y Cambios (operativo) en js/.
 import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio, claveRepartidorAsistencia, tieneLogisticaInversaReal, cargarNombresPorLightdataId, nombreRepartidorFallido, direccionDe, cordonDe } from "./js/pantallas/fallidos.js";
+// Pedido 2026-12-05: Remitos (devolución a tienda), subsección de Fallidos y Cambios.
+import { cargarRemitos } from "./js/pantallas/remitos.js";
 // Etapa 3c: Asistencia de Repartidores + Operación en vivo en js/.
 import { cargarAsistencia, cargarOperacionVivo, desuscribirRealtimeAsistencia } from "./js/pantallas/asistencia.js";
 // Etapa 4a: Configuración > Repartidores, Umbrales de alerta y Fallidos (mapeo/umbrales) en js/.
@@ -3236,6 +3301,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     "envios": { titulo: "Dashboard de Envíos", icono: "package", el: document.getElementById("vista-envios") },
     "envios-listado": { titulo: "Envíos", icono: "list", el: document.getElementById("vista-envios-listado") },
     "fallidos": { titulo: "Fallidos y Cambios", icono: "rotate-ccw", el: document.getElementById("vista-fallidos") },
+    "remitos": { titulo: "Remitos", icono: "file-text", el: document.getElementById("vista-remitos") },
     "picking-tamanos": { titulo: "Picking Tamaños", icono: "scan-line", el: document.getElementById("vista-picking-tamanos") },
     "repa-ruta": { titulo: "Seguimiento en Ruta", icono: "map-pin", el: document.getElementById("vista-repa-ruta") },
     "repa-asistencia": { titulo: "Asistencia de Repartidores", icono: "clipboard-check", el: document.getElementById("vista-repa-asistencia") },
@@ -3291,6 +3357,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
 
   function seleccionarVista(v){
     document.querySelectorAll(".nav-item, .nav-subitem").forEach(b=>b.classList.toggle("activo", b.dataset.vista === v));
+    document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').classList.toggle("activo", v === "fallidos" || v === "remitos");
     document.querySelector('.nav-group-label[data-grupo="repartidores"]').classList.toggle("activo", v === "repa-ruta" || v === "repa-asistencia" || v === "repa-vivo");
     document.querySelector('.nav-group-label[data-grupo="liquidaciones"]').classList.toggle("activo", v === "mis-liquidaciones" || v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente" || v === "liquidacion-repartidores" || v === "liquidacion-consolidada" || v === "extras-liquidacion-clientes" || v === "extras-liquidacion-repartidores");
     document.querySelector('.nav-subitem[data-vista="liquidacion-clientes"]').classList.toggle("activo", v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente");
@@ -3320,6 +3387,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     if(v === "envios") cargarResumenEnvios();
     if(v === "envios-listado") inicializarFiltrosEnviosListado().then(()=> reiniciarFiltrosEnviosListado()).then(()=> cargarEnviosListado(true));
     if(v === "fallidos") cargarFallidos();
+    if(v === "remitos") cargarRemitos();
     if(v === "picking-tamanos"){
       // Pedido 2026-11-23: siempre debe estar posicionado en "hoy" al
       // entrar a la pantalla, aunque la vez anterior se haya quedado
@@ -3361,6 +3429,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     }
     grupo.closest(".nav-group").classList.toggle("abierto");
   }
+  document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
   document.querySelector('.nav-group-label[data-grupo="repartidores"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
   document.querySelector('.nav-group-label[data-grupo="liquidaciones"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
 

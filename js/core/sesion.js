@@ -46,6 +46,7 @@ import { primeraMayuscula } from "./formato.js";
     { clave: "envios", label: "Dashboard de Envíos" },
     { clave: "envios-listado", label: "Envíos" },
     { clave: "fallidos", label: "Fallidos y Cambios" },
+    { clave: "remitos", label: "Remitos" },
     { clave: "picking-tamanos", label: "Picking Tamaños" },
     { clave: "repa-ruta", label: "Seguimiento en Ruta" },
     { clave: "repa-asistencia", label: "Asistencia de Repartidores" },
