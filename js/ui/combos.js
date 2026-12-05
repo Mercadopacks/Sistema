@@ -210,8 +210,8 @@ export function resetearCombo(id){
 }
 
 // Popover genérico (botón "Filtrar" / "Columnas" + panel con controles
-// adentro, p.ej. #popover-filtros-ruta, #popover-filtros-asistencia,
-// #popover-columnas-asistencia) — mismo singleton que crearComboGenerico.
+// adentro, p.ej. #popover-filtros-ruta, #popover-columnas-asistencia) —
+// mismo singleton que crearComboGenerico.
 export function crearPopoverGenerico(contenedorId){
   const cont = document.getElementById(contenedorId);
   const btn = cont.querySelector(".btn-filtrar");
@@ -259,7 +259,12 @@ function agregarLimpiarFiltros(panel){
 // Campo de selección múltiple para el modal ABM (p.ej. "Localidades" de
 // un chofer: puede atender varias) — mismo singleton que los combos y
 // popovers, pero con checkboxes en vez de una lista de opción única.
-export function crearMultiSelectGenerico(contenedorId){
+// `onChange`/`textoVacio` son opcionales (pedido 2026-12-04: reusar esto
+// mismo para filtros de grilla que necesitan poder elegir más de un valor
+// a la vez, ej. Zona "CABA" + "Zona Norte" juntas, en vez de uno solo como
+// antes) — sin pasarlos, se comporta exactamente igual que siempre (el
+// modal ABM no los usa, solo lee `dataset.valorActual` al guardar).
+export function crearMultiSelectGenerico(contenedorId, { onChange, textoVacio = "Elegir…" } = {}){
   const cont = document.getElementById(contenedorId);
   const btn = cont.querySelector(".combo-filtro-btn");
   const panel = cont.querySelector(".panel-filtros-ruta");
@@ -269,7 +274,8 @@ export function crearMultiSelectGenerico(contenedorId){
   function actualizarTexto(){
     const marcados = Array.from(panel.querySelectorAll("input:checked")).map(i => i.value);
     cont.dataset.valorActual = marcados.join(", ");
-    btn.textContent = marcados.length ? marcados.join(", ") : "Elegir…";
+    btn.textContent = marcados.length ? marcados.join(", ") : textoVacio;
+    if(onChange) onChange(marcados);
   }
   function cerrar(){
     panel.hidden = true;
@@ -310,4 +316,15 @@ export function crearMultiSelectGenerico(contenedorId){
     buscador.addEventListener("input", (e) => filtrar(e.target.value));
     buscador.addEventListener("keydown", (e) => { if(e.key === "Escape"){ cerrar(); cerrarDeLaPila(panel); btn.focus(); } });
   }
+
+  // Mismo registro que crearComboGenerico (ver arriba) — sin esto, el
+  // botón "Limpiar filtros" de un popover que contenga uno de estos
+  // multiselect (ej. Zona/Vehículo/Estado en Asistencia) no lo tocaba.
+  registroCombos.set(contenedorId, {
+    estaEnDefault: () => !(cont.dataset.valorActual || "").trim(),
+    resetear: () => {
+      panel.querySelectorAll("input[type=checkbox]").forEach(i => { i.checked = false; });
+      actualizarTexto();
+    },
+  });
 }

@@ -5,7 +5,7 @@
 import { sb } from "../core/supabase.js";
 import { tituloNombre } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
-import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
+import { crearComboGenerico, crearPopoverGenerico, crearMultiSelectGenerico } from "../ui/combos.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
 import { abmVehiculos, abmZonas } from "../admin/abm-simple.js";
 import { abmTurnos } from "../admin/abm-turnos.js";
@@ -23,9 +23,30 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   // ======================================================================
 
   const TOLERANCIA_PUNTUALIDAD_MIN = 15;
+  // Pedido 2026-12-04: Zona/Vehículo/Estado dejan de ser de opción única
+  // ("Todas las zonas" o una sola) y pasan a ser multiselect (ej. elegir
+  // CABA + Zona Norte a la vez) — por eso son arrays acá, no strings;
+  // array vacío = sin filtro (se muestra todo), igual que antes "" vacío.
   const stateAsistencia = {
-    modoFecha: "hoy", fechaElegida: null, search: "", zona: "global", filas: [],
-    filtrosCol: { vehiculo: "", estado: "" }, sort: { key: null, dir: "asc" },
+    fecha: fechaART(0), search: "", zona: [], filas: [],
+    filtrosCol: {
+      vehiculo: [], estado: [],
+      asiste_soporte: "", pallet_listo_deposito: "", confirma_retiro_soporte: "",
+      llego_deposito: "", pallet_retirado_deposito: "",
+    },
+    sort: { key: null, dir: "asc" },
+  };
+  // Estado se filtra por LABEL legible (lo que ve el usuario en el
+  // checkbox, ej. "Retirado / en ruta") en vez del color interno (ej.
+  // "verde") -- ese color no es un dato amigable para mostrar tildado en
+  // el botón del multiselect ("verde, azul" diría poco). Este mapa
+  // traduce el label elegido al color que de verdad usa el filtro.
+  const ESTADO_FILTRO_COLOR_POR_LABEL = {
+    "Retirado / en ruta": "verde",
+    "En camino / pallet listo": "azul",
+    "Asistencia confirmada": "amarillo",
+    "Sin confirmar": "gris",
+    "Alerta": "rojo",
   };
 
   // Pedido 2026-12-03: pantalla colaborativa (Soporte/Depósito tildando
@@ -93,48 +114,59 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   }
 
   function fechaAsistenciaActual(){
-    if(stateAsistencia.modoFecha === "ayer") return fechaART(-1);
-    if(stateAsistencia.modoFecha === "elegir") return stateAsistencia.fechaElegida || fechaART(0);
-    return fechaART(0);
+    return stateAsistencia.fecha || fechaART(0);
   }
 
-  crearComboGenerico("combo-fecha-asistencia", (valor)=>{
-    stateAsistencia.modoFecha = valor;
-    const wrap = document.getElementById("fecha-asistencia-wrap");
-    if(valor === "elegir"){
-      wrap.hidden = false;
-      const input = document.getElementById("fecha-asistencia-input");
-      if(!input.value) input.value = fechaART(0);
-      stateAsistencia.fechaElegida = input.value;
-    } else {
-      wrap.hidden = true;
-    }
-    cargarAsistencia();
-  });
-  document.getElementById("fecha-asistencia-input").addEventListener("change", (e)=>{
-    stateAsistencia.fechaElegida = e.target.value;
+  // Pedido 2026-12-04: antes era un combo "Hoy/Ayer/Elegir fecha…" + un
+  // <input type="date"> que solo aparecía con "Elegir fecha" — se simplifica
+  // a un único campo de fecha, siempre visible, que arranca en el día de
+  // hoy (ART) y deja elegir cualquier otro directamente del calendario
+  // nativo del navegador (mismo widget que ya usa Picking Tamaños).
+  const inputFechaAsistencia = document.getElementById("fecha-asistencia-input");
+  inputFechaAsistencia.value = stateAsistencia.fecha;
+  inputFechaAsistencia.addEventListener("change", (e)=>{
+    stateAsistencia.fecha = e.target.value || fechaART(0);
     cargarAsistencia();
   });
   document.getElementById("buscar-asistencia").addEventListener("input", (e)=>{
     stateAsistencia.search = e.target.value.toLowerCase();
     renderAsistencia();
   });
-  crearComboGenerico("combo-zona-asistencia", (valor)=>{
-    stateAsistencia.zona = valor;
-    renderAsistencia();
+  // Multiselect (pedido 2026-12-04: poder elegir más de un valor a la vez,
+  // ej. Zona "CABA" + "Zona Norte") — mismo widget de checkboxes que ya usa
+  // el modal ABM para "Localidades", con onChange para filtrar en vivo.
+  crearMultiSelectGenerico("combo-zona-asistencia", {
+    onChange: (marcados) => { stateAsistencia.zona = marcados; renderAsistencia(); },
+    textoVacio: "Todas las zonas",
   });
-  crearComboGenerico("combo-vehiculo-asistencia", (valor)=>{
-    stateAsistencia.filtrosCol.vehiculo = valor.toLowerCase();
-    renderAsistencia();
+  crearMultiSelectGenerico("combo-vehiculo-asistencia", {
+    onChange: (marcados) => { stateAsistencia.filtrosCol.vehiculo = marcados.map(v => v.toLowerCase()); renderAsistencia(); },
+    textoVacio: "Todos",
   });
-  crearComboGenerico("combo-estado-asistencia", (valor)=>{
-    stateAsistencia.filtrosCol.estado = valor;
-    renderAsistencia();
+  crearMultiSelectGenerico("combo-estado-asistencia", {
+    onChange: (marcados) => {
+      stateAsistencia.filtrosCol.estado = marcados.map(l => ESTADO_FILTRO_COLOR_POR_LABEL[l]).filter(Boolean);
+      renderAsistencia();
+    },
+    textoVacio: "Todos",
+  });
+  // Pedido 2026-12-04: además de Zona/Vehículo/Estado, el popover "Filtrar"
+  // suma un combo Sí/No por cada paso booleano (Asiste, Pallet listo,
+  // Confirma retiro, Llegó a depósito, Pallet retirado) — mismo patrón que
+  // Vehículo/Estado de arriba, un combo fijo por campo.
+  [
+    "asiste_soporte", "pallet_listo_deposito", "confirma_retiro_soporte",
+    "llego_deposito", "pallet_retirado_deposito",
+  ].forEach(campo=>{
+    crearComboGenerico(`combo-${campo.replace(/_/g, "-")}-asistencia`, (valor)=>{
+      stateAsistencia.filtrosCol[campo] = valor;
+      renderAsistencia();
+    });
   });
 
-  // Popover "Filtrar" (Vehículo + Estado) de Asistencia — mismo singleton
-  // que el resto (crearPopoverGenerico), para que no se superponga con
-  // "Columnas" ni con ningún otro combo abierto.
+  // Popover "Filtrar" (Zona/Vehículo/Estado + los 5 pasos booleanos) de
+  // Asistencia — mismo singleton que el resto (crearPopoverGenerico), para
+  // que no se superponga con "Columnas" ni con ningún otro combo abierto.
   crearPopoverGenerico("popover-filtros-asistencia");
 
   document.querySelectorAll('#vista-repa-asistencia th.ordenable').forEach(th=>{
@@ -265,18 +297,32 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
 
   function renderAsistencia(){
     let filas = stateAsistencia.filas;
-    if(stateAsistencia.zona !== "global") filas = filas.filter(f => (f.zona || "") === stateAsistencia.zona);
+    if(stateAsistencia.zona.length) filas = filas.filter(f => stateAsistencia.zona.includes(f.zona || ""));
     if(stateAsistencia.search) filas = filas.filter(f => (f.nombre || "").toLowerCase().includes(stateAsistencia.search));
     const filtroVeh = stateAsistencia.filtrosCol.vehiculo;
-    if(filtroVeh) filas = filas.filter(f => (f.tipo_vehiculo || "").toLowerCase() === filtroVeh);
+    if(filtroVeh.length) filas = filas.filter(f => filtroVeh.includes((f.tipo_vehiculo || "").toLowerCase()));
     const filtroEstado = stateAsistencia.filtrosCol.estado;
-    if(filtroEstado) filas = filas.filter(f => calcularEstadoChofer(f).color === filtroEstado);
+    if(filtroEstado.length) filas = filas.filter(f => filtroEstado.includes(calcularEstadoChofer(f).color));
+    [
+      "asiste_soporte", "pallet_listo_deposito", "confirma_retiro_soporte",
+      "llego_deposito", "pallet_retirado_deposito",
+    ].forEach(campo=>{
+      const v = stateAsistencia.filtrosCol[campo];
+      if(v) filas = filas.filter(f => Boolean(f[campo]) === (v === "si"));
+    });
 
     const ORDEN_CAMPOS_ASISTENCIA = {
       nombre: f => (f.nombre || "").toLowerCase(),
       tipo_vehiculo: f => (f.tipo_vehiculo || "").toLowerCase(),
       turno: f => f.turno || "99:99",
       zona: f => (f.zona || "").toLowerCase(),
+      localidades: f => (f.localidades || "").toLowerCase(),
+      observaciones: f => (f.observaciones || "").toLowerCase(),
+      asiste_soporte: f => f.asiste_soporte ? 1 : 0,
+      pallet_listo_deposito: f => f.pallet_listo_deposito ? 1 : 0,
+      confirma_retiro_soporte: f => f.confirma_retiro_soporte ? 1 : 0,
+      llego_deposito: f => f.llego_deposito ? 1 : 0,
+      pallet_retirado_deposito: f => f.pallet_retirado_deposito ? 1 : 0,
       estado: f => calcularEstadoChofer(f).label,
     };
     const { key, dir } = stateAsistencia.sort;
@@ -624,12 +670,17 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   // ======================================================================
   export async function cargarOperacionVivo(){
     const fecha = fechaART(0);
-    const [{ data: filas, error }] = await Promise.all([
-      sb.from("asistencia_diaria").select("*").eq("fecha", fecha).order("zona"),
-      cargarFallidos(), // ver nota en cargarAsistencia()
-    ]);
+    // cargarFallidos() ya NO bloquea el primer pintado (mismo bug/fix que
+    // cargarAsistencia(), ver nota ahí) — antes se esperaba junto con
+    // asistencia_diaria en un Promise.all, y al ser la consulta más pesada
+    // la pantalla tardaba varios segundos en mostrar algo aunque los datos
+    // de asistencia ya estuvieran listos. Las alertas/pendientes de acá
+    // dependen de stateFallidos.filas, así que se repinta sola cuando
+    // termina para sumarlas.
+    const { data: filas, error } = await sb.from("asistencia_diaria").select("*").eq("fecha", fecha).order("zona");
     if(error){ console.error("Error cargando Operación en vivo:", error); return; }
     renderOperacionVivo(filas || []);
+    cargarFallidos().then(() => renderOperacionVivo(filas || []));
   }
 
   function renderOperacionVivo(filas){

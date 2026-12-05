@@ -1905,54 +1905,99 @@
         <div class="card">
           <div class="buscar-mas-filtrar">
             <input id="buscar-asistencia" class="buscador" placeholder="Buscar repartidor…" />
-            <div class="combo-filtro combo-ancho" id="combo-fecha-asistencia">
-              <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Hoy</button>
-              <ul class="combo-filtro-lista" role="listbox" hidden>
-                <li data-valor="hoy" aria-selected="true">Hoy</li>
-                <li data-valor="ayer">Ayer</li>
-                <li data-valor="elegir">Elegir fecha…</li>
-              </ul>
-            </div>
-            <span id="fecha-asistencia-wrap" hidden><input type="date" id="fecha-asistencia-input" /></span>
+            <input type="date" id="fecha-asistencia-input" />
             <div class="combo-filtro" id="popover-filtros-asistencia">
               <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">
                 <i data-lucide="sliders-horizontal"></i>Filtrar
               </button>
               <div class="panel-filtros-ruta" hidden>
                 <div class="panel-filtros-ruta-campo">Zona
-                  <div class="combo-filtro" id="combo-zona-asistencia">
-                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas las zonas</button>
-                    <ul class="combo-filtro-lista" role="listbox" hidden>
-                      <li data-valor="global" aria-selected="true">Todas las zonas</li>
-                      <li data-valor="CABA">CABA</li>
-                      <li data-valor="ZONA NORTE">Zona Norte</li>
-                      <li data-valor="ZONA NOROESTE">Zona Noroeste</li>
-                      <li data-valor="ZONA SUR">Zona Sur</li>
-                      <li data-valor="ZONA OESTE">Zona Oeste</li>
-                    </ul>
+                  <div class="combo-filtro" id="combo-zona-asistencia" data-valor-actual="">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Todas las zonas</button>
+                    <div class="panel-filtros-ruta panel-multiselect" hidden>
+                      <div class="lista-multiselect">
+                        <label class="check-columna" data-texto="caba"><input type="checkbox" value="CABA" /> CABA</label>
+                        <label class="check-columna" data-texto="zona norte"><input type="checkbox" value="ZONA NORTE" /> Zona Norte</label>
+                        <label class="check-columna" data-texto="zona noroeste"><input type="checkbox" value="ZONA NOROESTE" /> Zona Noroeste</label>
+                        <label class="check-columna" data-texto="zona sur"><input type="checkbox" value="ZONA SUR" /> Zona Sur</label>
+                        <label class="check-columna" data-texto="zona oeste"><input type="checkbox" value="ZONA OESTE" /> Zona Oeste</label>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 <div class="panel-filtros-ruta-campo">Vehículo
-                  <div class="combo-filtro" id="combo-vehiculo-asistencia">
-                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
-                    <ul class="combo-filtro-lista" role="listbox" hidden>
-                      <li data-valor="" aria-selected="true">Todos</li>
-                      <li data-valor="auto">Auto</li>
-                      <li data-valor="moto">Moto</li>
-                      <li data-valor="furgoneta">Furgoneta</li>
-                    </ul>
+                  <div class="combo-filtro" id="combo-vehiculo-asistencia" data-valor-actual="">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Todos</button>
+                    <div class="panel-filtros-ruta panel-multiselect" hidden>
+                      <div class="lista-multiselect">
+                        <label class="check-columna" data-texto="auto"><input type="checkbox" value="Auto" /> Auto</label>
+                        <label class="check-columna" data-texto="moto"><input type="checkbox" value="Moto" /> Moto</label>
+                        <label class="check-columna" data-texto="furgoneta"><input type="checkbox" value="Furgoneta" /> Furgoneta</label>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 <div class="panel-filtros-ruta-campo">Estado
-                  <div class="combo-filtro" id="combo-estado-asistencia">
+                  <div class="combo-filtro" id="combo-estado-asistencia" data-valor-actual="">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Todos</button>
+                    <div class="panel-filtros-ruta panel-multiselect" hidden>
+                      <div class="lista-multiselect">
+                        <label class="check-columna" data-texto="retirado / en ruta"><input type="checkbox" value="Retirado / en ruta" /> Retirado / en ruta</label>
+                        <label class="check-columna" data-texto="en camino / pallet listo"><input type="checkbox" value="En camino / pallet listo" /> En camino / pallet listo</label>
+                        <label class="check-columna" data-texto="asistencia confirmada"><input type="checkbox" value="Asistencia confirmada" /> Asistencia confirmada</label>
+                        <label class="check-columna" data-texto="sin confirmar"><input type="checkbox" value="Sin confirmar" /> Sin confirmar</label>
+                        <label class="check-columna" data-texto="alerta"><input type="checkbox" value="Alerta" /> Alerta</label>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Asiste
+                  <div class="combo-filtro" id="combo-asiste-soporte-asistencia">
                     <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
                     <ul class="combo-filtro-lista" role="listbox" hidden>
                       <li data-valor="" aria-selected="true">Todos</li>
-                      <li data-valor="verde">Retirado / en ruta</li>
-                      <li data-valor="azul">En camino / pallet listo</li>
-                      <li data-valor="amarillo">Asistencia confirmada</li>
-                      <li data-valor="gris">Sin confirmar</li>
-                      <li data-valor="rojo">Alerta</li>
+                      <li data-valor="si">Sí</li>
+                      <li data-valor="no">No</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Pallet listo
+                  <div class="combo-filtro" id="combo-pallet-listo-deposito-asistencia">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                      <li data-valor="si">Sí</li>
+                      <li data-valor="no">No</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Confirma retiro
+                  <div class="combo-filtro" id="combo-confirma-retiro-soporte-asistencia">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                      <li data-valor="si">Sí</li>
+                      <li data-valor="no">No</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Llegó a depósito
+                  <div class="combo-filtro" id="combo-llego-deposito-asistencia">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                      <li data-valor="si">Sí</li>
+                      <li data-valor="no">No</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Pallet retirado
+                  <div class="combo-filtro" id="combo-pallet-retirado-deposito-asistencia">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                      <li data-valor="si">Sí</li>
+                      <li data-valor="no">No</li>
                     </ul>
                   </div>
                 </div>
@@ -1989,13 +2034,13 @@
                   <th class="ordenable" data-col="tipo_vehiculo" data-sort="tipo_vehiculo">Vehículo<span class="flecha">↕</span></th>
                   <th class="ordenable" data-col="turno" data-sort="turno">Turno<span class="flecha">↕</span></th>
                   <th class="ordenable" data-col="zona" data-sort="zona">Zona<span class="flecha">↕</span></th>
-                  <th data-col="localidades">Localidades</th>
-                  <th data-col="observaciones">Observaciones</th>
-                  <th class="paso soporte" data-col="asiste_soporte">Asiste<span class="quien">Soporte</span></th>
-                  <th class="paso deposito" data-col="pallet_listo_deposito">Pallet<br>listo<span class="quien">Depósito</span></th>
-                  <th class="paso soporte" data-col="confirma_retiro_soporte">Confirma<br>retiro<span class="quien">Soporte</span></th>
-                  <th class="paso deposito" data-col="llego_deposito">Llegó a<br>depósito<span class="quien">Depósito</span></th>
-                  <th class="paso deposito" data-col="pallet_retirado_deposito">Pallet<br>retirado<span class="quien">Depósito</span></th>
+                  <th class="ordenable" data-col="localidades" data-sort="localidades">Localidades<span class="flecha">↕</span></th>
+                  <th class="ordenable" data-col="observaciones" data-sort="observaciones">Observaciones<span class="flecha">↕</span></th>
+                  <th class="ordenable paso soporte" data-col="asiste_soporte" data-sort="asiste_soporte">Asiste<span class="flecha">↕</span><span class="quien">Soporte</span></th>
+                  <th class="ordenable paso deposito" data-col="pallet_listo_deposito" data-sort="pallet_listo_deposito">Pallet<br>listo<span class="flecha">↕</span><span class="quien">Depósito</span></th>
+                  <th class="ordenable paso soporte" data-col="confirma_retiro_soporte" data-sort="confirma_retiro_soporte">Confirma<br>retiro<span class="flecha">↕</span><span class="quien">Soporte</span></th>
+                  <th class="ordenable paso deposito" data-col="llego_deposito" data-sort="llego_deposito">Llegó a<br>depósito<span class="flecha">↕</span><span class="quien">Depósito</span></th>
+                  <th class="ordenable paso deposito" data-col="pallet_retirado_deposito" data-sort="pallet_retirado_deposito">Pallet<br>retirado<span class="flecha">↕</span><span class="quien">Depósito</span></th>
                   <th class="ordenable col-estado-asist" data-sort="estado">
                     Estado<span class="flecha">↕</span>
                     <span class="mini-info" tabindex="0" role="img" data-tip="✅ Retirado / en ruta.&#10;📦 Pallet listo para retirar (ya llegó al depósito).&#10;🚪 Llegó al depósito, sin pallet todavía.&#10;🚚 En camino al depósito.&#10;📦 Pallet listo, esperando al repartidor.&#10;✔️ Asistencia confirmada (recién empieza el proceso).&#10;⚬ Sin confirmar / no asiste.&#10;⚠️ Alerta: no asiste con pallet armado, o tiene fallidos sin recibir."><i data-lucide="info"></i></span>
