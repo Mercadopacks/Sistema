@@ -613,16 +613,19 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     await imprimirAsignacionesDeRuta(pendientes);
   });
 
-  // "Cargar choferes de mañana": reemplaza prepararSiguienteDia() del
-  // Apps Script. A diferencia del Sheet, acá no hace falta archivar ni
-  // limpiar nada (cada fecha vive en su propia fila para siempre) — solo
-  // hay que sembrar mañana con el roster activo (y, si mañana es sábado,
-  // filtrado por "asiste sábado"). Usa upsert con ignoreDuplicates para
-  // poder tocar el botón de nuevo sin duplicar choferes ya cargados.
-  document.getElementById("btn-cargar-manana").addEventListener("click", async ()=>{
-    const manana = fechaART(1);
-    const diaSemana = diaDeSemanaAsistencia(manana);
-    if(diaSemana === 0){ await mostrarAviso("Mañana es domingo: no hay operación, no se carga nada."); return; }
+  // "Cargar repartidores": reemplaza prepararSiguienteDia() del Apps
+  // Script. Pedido 2026-12-05: antes solo sembraba MAÑANA (fecha fija);
+  // ahora actúa sobre la fecha que se esté mirando en ese momento
+  // (fechaAsistenciaActual()) — si es hoy, completa los que falten en la
+  // lista de hoy; si se eligió un día futuro en el calendario, siembra el
+  // roster para ESE día. Mismo mecanismo en los dos casos: upsert con
+  // ignoreDuplicates, así que tocar el botón de nuevo nunca duplica a
+  // quien ya esté cargado para esa fecha.
+  document.getElementById("btn-cargar-repartidores").addEventListener("click", async ()=>{
+    const fecha = fechaAsistenciaActual();
+    const fechaFmt = fecha.split("-").reverse().join("/");
+    const diaSemana = diaDeSemanaAsistencia(fecha);
+    if(diaSemana === 0){ await mostrarAviso(`El ${fechaFmt} es domingo: no hay operación, no se carga nada.`); return; }
 
     const query = sb.from("choferes_roster").select("nombre,tipo_vehiculo,turnos,zona,localidades,asiste_sabado,es_backup,lightdata_id").eq("activo", true);
     const { data: roster, error } = diaSemana === 6 ? await query.eq("asiste_sabado", true) : await query;
@@ -642,7 +645,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
       else turnos.forEach(t => filasExpandidas.push({ ...r, turno: t }));
     });
 
-    if(!(await mostrarConfirmacion(`¿Cargar ${filasExpandidas.length} fila(s) de repartidor/turno del roster para mañana (${manana.split("-").reverse().join("/")})? Las que ya estén cargadas para esa fecha no se duplican.`))) return;
+    if(!(await mostrarConfirmacion(`¿Cargar ${filasExpandidas.length} fila(s) de repartidor/turno del roster para el ${fechaFmt}? Las que ya estén cargadas para esa fecha no se duplican.`))) return;
 
     const filasNuevas = filasExpandidas
       .slice()
@@ -651,15 +654,16 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
         return (a.turno || "99:99").localeCompare(b.turno || "99:99");
       })
       .map(r => ({
-        fecha: manana, nombre: r.nombre, tipo_vehiculo: r.tipo_vehiculo,
+        fecha, nombre: r.nombre, tipo_vehiculo: r.tipo_vehiculo,
         turno: r.turno, zona: r.zona, localidades: r.localidades, lightdata_id: r.lightdata_id,
       }));
 
     const { error: errorInsert } = await sb.from("asistencia_diaria")
       .upsert(filasNuevas, { onConflict: "fecha,nombre,turno", ignoreDuplicates: true });
-    if(errorInsert){ console.error("Error cargando choferes de mañana:", errorInsert); await mostrarAviso("No se pudo cargar a los repartidores de mañana."); return; }
+    if(errorInsert){ console.error("Error cargando repartidores:", errorInsert); await mostrarAviso("No se pudo cargar a los repartidores."); return; }
 
-    await mostrarAviso(`Listo. Se cargaron los repartidores del roster para el ${manana.split("-").reverse().join("/")}. Cambiá la fecha de arriba a "Elegir fecha…" para verlos.`);
+    await mostrarAviso(`Listo. Se cargaron los repartidores del roster para el ${fechaFmt}.`);
+    cargarAsistencia(); // refresca la lista que se está mirando con lo recién cargado
   });
 
   // ======================================================================
