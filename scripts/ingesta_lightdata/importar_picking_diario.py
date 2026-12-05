@@ -88,6 +88,19 @@ def fecha_art_hoy():
     return (datetime.now(timezone.utc) + timedelta(hours=-3)).date()
 
 
+# "FECHA Y HORA" de la planilla es hora ART de pared, sin zona horaria.
+# Bug real 2026-12-04: filas_del_dia() devolvía ese datetime NAIVE tal cual
+# en "creado_en" -- psycopg2 lo manda a Postgres sin offset, y la columna
+# (timestamptz) lo interpreta con el TimeZone de la sesión (UTC), no como
+# ART. Resultado: toda fila importada por este script quedaba 3 horas
+# ADELANTADA en UTC, así que al mostrarla de vuelta en ART aparecía 3 horas
+# ANTES de la hora real (ej. un escaneo de las 8:00 ART se guardaba como si
+# fuera 8:00 UTC = 5:00 ART). El escaneo en vivo de la app NO tiene este
+# bug (usa `new Date().toISOString()`, siempre UTC real). Se adjunta acá el
+# offset fijo para que psycopg2 mande un timestamp CON zona explícita.
+ART = timezone(timedelta(hours=-3))
+
+
 def leer_filas_sheet():
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
@@ -117,7 +130,7 @@ def filas_del_dia(filas_crudas, fecha_objetivo):
         escaneo, fecha_str, tamano, id_norm = fila[0], fila[1], fila[2], fila[3]
         tipo = fila[4] if len(fila) > 4 else None
         try:
-            fecha = datetime.strptime(fecha_str, "%d/%m/%Y %H:%M:%S")
+            fecha = datetime.strptime(fecha_str, "%d/%m/%Y %H:%M:%S").replace(tzinfo=ART)
         except (ValueError, TypeError):
             continue
         if fecha.date() != fecha_objetivo:

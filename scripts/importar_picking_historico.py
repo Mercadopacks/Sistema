@@ -26,11 +26,19 @@ Necesita SUPABASE_DB_URL en el entorno (o scripts/.env).
 
 import argparse
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# La columna FECHA Y HORA del Excel es hora ART de pared (sin zona
+# horaria) -- openpyxl la devuelve como datetime NAIVE. Bug real
+# 2026-12-04: ese naive se mandaba tal cual a una columna timestamptz, que
+# Postgres interpreta con el TimeZone de la sesión (UTC), no ART -- cada
+# fila importada así quedaba 3 horas ANTES de la hora real al mostrarla de
+# vuelta en ART (ver mismo fix en ingesta_lightdata/importar_picking_diario.py).
+ART = timezone(timedelta(hours=-3))
 
 
 def normalizar_id(valor):
@@ -67,7 +75,7 @@ def main():
             "tamano": tamano,
             "id_normalizado": normalizar_id(id_norm) or "Revisar_Manual",
             "tipo_envio": tipo or "Desconocido",
-            "creado_en": fecha,
+            "creado_en": fecha.replace(tzinfo=ART),
         })
 
     print(f"Filas de {args.year}-{args.month:02d} en el archivo: {len(filas_del_mes)}")

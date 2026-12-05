@@ -1,7 +1,7 @@
 // Picking Tamaños: lectura de pistola GRA-/MED- contra envíos programados hoy.
 // Viene de index.html (Etapa 3a de migración a ES Modules, 2026-11-24).
 import { sb } from "../core/supabase.js";
-import { fechaART } from "../core/fechas.js";
+import { fechaART, limiteDiaART, diaSiguienteStr } from "../core/fechas.js";
 
   // ===================== Picking Tamaños =====================
   // Puerto de la lógica de Picking.txt/Codigo.txt (planilla vieja): la
@@ -79,10 +79,13 @@ import { fechaART } from "../core/fechas.js";
   export const statePickingTamanos = { busqueda: "", fecha: fechaART(0) };
 
   function construirQueryPickingTamanos(){
-    const desde = statePickingTamanos.fecha + "T00:00:00";
-    const fechaSiguiente = new Date(statePickingTamanos.fecha + "T00:00:00");
-    fechaSiguiente.setDate(fechaSiguiente.getDate() + 1);
-    const hasta = fechaSiguiente.toISOString().slice(0, 10) + "T00:00:00";
+    // Bug real 2026-12-04: el rango usaba "T00:00:00" sin zona horaria —
+    // Postgres interpreta eso con el TimeZone de la sesión (UTC), no ART,
+    // así que el filtro de "hoy" en realidad mostraba el día UTC (3 horas
+    // corrido) en vez del día ART. Mismo criterio que ya usa el resto del
+    // proyecto para esto (ver limiteDiaART/diaSiguienteStr, core/fechas.js).
+    const desde = limiteDiaART(statePickingTamanos.fecha);
+    const hasta = limiteDiaART(diaSiguienteStr(statePickingTamanos.fecha));
     let q = sb.from("picking_tamanos").select("*")
       .gte("creado_en", desde).lt("creado_en", hasta)
       .order("creado_en", { ascending: false });
