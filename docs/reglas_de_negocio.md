@@ -446,6 +446,78 @@ Reglas de negocio confirmadas con el usuario (2026-11-16):
   Function y frontend validan esto, además de la constraint `check` de
   la columna).
 
+### 4.1 Regla: una policy RLS gateada por vista pertenece a la TABLA, no a UN módulo
+
+**Origen (auditoría 2026-12-06)**: un cliente con la vista `envios-listado`
+habilitada veía todos los campos del envío EXCEPTO la dirección. Causa: la
+tabla `envios_contacto_destinatario` tenía una sola policy de lectura,
+`tiene_permiso_vista('fallidos')` — escrita cuando el único módulo que leía
+esa tabla era Fallidos y Cambios. Cuando `envios-listado.js` y después
+`remitos.js` empezaron a leer la misma tabla (vía el mismo embed
+`envios_contacto_destinatario(direccion)`), nadie volvió a tocar esa
+policy. Un `.select()` filtrado por RLS no tira error — simplemente
+devuelve la columna vacía/null — así que el bug pasó varias releases sin
+que ningún `console.error` lo delatara.
+
+La auditoría completa de esa fecha encontró el MISMO patrón, independiente,
+en otras 3 tablas (ver `scripts/migraciones/2026-12-06*_fix_*.sql` para el
+detalle de cada una):
+- `fallidos_seguimiento` (update): solo dejaba pasar `tiene_permiso_vista('fallidos')`,
+  pero `remitos.js` también actualiza `estatus` al generar/anular un remito.
+- `precios_cliente` (select): solo dejaba pasar `tiene_permiso_vista('admin')`,
+  pero `liquidacion-clientes.js` (vista separada a propósito de `admin`) lee
+  esta tabla directo.
+- `liquidacion_extras_clientes` (insert/update/delete): solo dejaba pasar
+  `tiene_permiso_vista('admin')`, pisando la vista `extras-liquidacion-clientes`
+  que existe específicamente para delegar ese permiso sin dar `admin`
+  completo.
+
+**Por qué pasa siempre igual**: cuando se crea una tabla nueva, la policy
+RLS se escribe pensando en el ÚNICO módulo que existe en ese momento — es
+natural, es el único caso real a mano. El problema es que ESA tabla, con el
+tiempo, deja de ser "de ese módulo": otra pantalla necesita el mismo dato
+(ej. una dirección, un estatus) y nadie vuelve atrás a revisar si la policy
+ya escrita la deja pasar. La policy queda acoplada a la pantalla que existía
+el día que se escribió, no a los datos que realmente protege.
+
+**Regla obligatoria — antes de dar por terminada CUALQUIER pantalla o
+feature que lea o escriba una tabla que YA EXISTE**:
+
+1. Preguntarse explícitamente: *"¿qué otras vistas, además de la mía, leen
+   o escriben esta misma tabla hoy?"* — buscar en `js/` (`grep -rl
+   "tabla_x" js/`, o el nombre del embed si es una relación anidada en un
+   `.select()`) antes de asumir que la policy existente te va a dejar
+   pasar.
+2. Si la tabla ya tiene una policy gateada por `tiene_permiso_vista('X')` y
+   tu pantalla vive bajo una vista DISTINTA de `X`, la policy hay que
+   AMPLIARLA (agregar tu vista con `or tiene_permiso_vista('tu-vista')`),
+   nunca duplicar lógica de permisos en el cliente ni asumir que "total ya
+   funciona en mis pruebas" (tus pruebas las corriste de admin o con un
+   usuario que YA tenía la vista vieja habilitada — el bug solo aparece con
+   un usuario que tiene SOLO la vista nueva).
+3. Agregar la tabla (y el comando: select/insert/update/delete) a
+   `MAPEO_TABLA_VISTAS` en `scripts/qa/qa_permisos_vista_vs_tablas.py` —
+   ese script es la regresión automática de esta clase de bug: corre contra
+   el catálogo real (`pg_policy`) y falla si alguna vista declarada como
+   necesaria no aparece en ninguna policy de esa tabla. Correrlo después de
+   cualquier migración que toque RLS, y antes de cerrar cualquier feature
+   que agregue una pantalla nueva sobre una tabla vieja.
+4. Nunca asumir que "es admin, va a andar" alcanza como prueba — admins
+   bypasean casi todas las policies por diseño (`tiene_permiso_vista()`
+   deja pasar a `es_admin=true` sin mirar la vista). Si la prueba real tiene
+   que ser con un usuario NO admin con exactamente la vista que la feature
+   dice necesitar, nada menos.
+5. Dos policies permissive para el mismo comando se combinan con OR — está
+   bien y es el patrón preferido para ampliar acceso (agregar una policy
+   nueva, más angosta, en vez de reescribir la vieja) cuando la tabla ya
+   tiene lógica de permiso compleja que no conviene tocar (ver
+   `2026-12-06c_fix_precios_cliente_select_liquidacion_clientes.sql`, que
+   agrega una policy de SELECT nueva en vez de editar la de escritura ya
+   existente). Las policies RESTRICTIVE, en cambio, se combinan con AND —
+   usarlas solo para una regla que debe aplicar SIEMPRE sin excepción (ej.
+   aislamiento por cliente, ver sección 2), nunca para controlar acceso por
+   vista/módulo.
+
 ---
 
 ## 5. Componentes de UI reutilizables (JS, dentro de `index.html`)
