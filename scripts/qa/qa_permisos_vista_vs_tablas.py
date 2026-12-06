@@ -68,6 +68,12 @@ MAPEO_TABLA_VISTAS = {
     "precios_cliente": [
         ("r", ["liquidacion-clientes"]),
     ],
+    "precios_cliente_envio": [
+        ("r", ["liquidacion-clientes"]),
+    ],
+    "precios_cliente_flete": [
+        ("r", ["liquidacion-clientes"]),
+    ],
     "liquidacion_extras_clientes": [
         ("a", ["extras-liquidacion-clientes"]),
         ("w", ["extras-liquidacion-clientes"]),
