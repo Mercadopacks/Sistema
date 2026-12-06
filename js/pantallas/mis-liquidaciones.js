@@ -16,7 +16,7 @@
 // Clientes (encabezado unificado, tarjetas de zona dinámicas + Extras,
 // detalle paginado, PDF) — ver js/ui/liquidacion-vista.js — montado SIN
 // `conAcciones` (ninguna escritura).
-import { sb, rpcTodasLasFilas } from "../core/supabase.js";
+import { sb, rpcTodasLasFilas, selectTodasLasFilas } from "../core/supabase.js";
 import { formatearFecha, formatearMoneda, tituloTexto } from "../core/formato.js";
 import { crearComboGenerico } from "../ui/combos.js";
 import { fechaART, lunesDeSemana } from "../core/fechas.js";
@@ -166,15 +166,37 @@ async function cargarPeriodoActual(){
   document.getElementById("mis-liq-fecha-inicio").textContent = formatearFecha(p.inicio);
   document.getElementById("mis-liq-fecha-fin").textContent = formatearFecha(p.fin);
 
-  const [{ data: liquidacion }, { data: resumen, error: errResumen }, { data: detalle, error: errDetalle }] = await Promise.all([
-    sb.from("liquidaciones_clientes").select("*").eq("did_cliente", did).eq("fecha_inicio", p.inicio).eq("fecha_fin", p.fin).maybeSingle(),
-    sb.rpc("resumen_matriz_liquidacion_cliente", { p_did_cliente: did, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
-    rpcTodasLasFilas("detalle_liquidacion_cliente", { p_did_cliente: did, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
-  ]);
-  if(errResumen) console.error("Error cargando resumen de Mis Liquidaciones:", errResumen);
-  if(errDetalle) console.error("Error cargando detalle de Mis Liquidaciones:", errDetalle);
+  const { data: liquidacion } = await sb.from("liquidaciones_clientes")
+    .select("*").eq("did_cliente", did).eq("fecha_inicio", p.inicio).eq("fecha_fin", p.fin).maybeSingle();
 
   const estado = liquidacion ? liquidacion.estado : "pendiente";
+  // Pedido 2026-12-06/07: igual que en Liquidación Clientes (admin), una
+  // vez generada (la única que realmente cuenta) el resumen Y el detalle
+  // itemizado quedan CONGELADOS desde ese momento -- nunca más se
+  // recalculan en vivo. "Borrador"/"pendiente"/"anulada" siguen en vivo
+  // (precio de hoy) -- una anulada no cuenta como liquidación real, y si
+  // se la vuelve a generar debe usar el precio vigente en ese momento, no
+  // el que tenía la primera vez.
+  let resumen, errResumen, detalle, errDetalle;
+  if(liquidacion && estado === "generada"){
+    [{ data: resumen, error: errResumen }, { data: detalle, error: errDetalle }] = await Promise.all([
+      sb.from("liquidacion_cliente_detalle")
+        .select("grupo,item,cantidad,precio,monto,orden")
+        .eq("liquidacion_cliente_id", liquidacion.id)
+        .order("orden"),
+      selectTodasLasFilas(() => sb.from("liquidacion_cliente_detalle_envio")
+        .select("tipo,fecha,cuenta,direccion,localidad,zona,tamano,monto,id_venta,id_interno,tamano_real")
+        .eq("liquidacion_cliente_id", liquidacion.id)
+        .order("id")),
+    ]);
+  } else {
+    [{ data: resumen, error: errResumen }, { data: detalle, error: errDetalle }] = await Promise.all([
+      sb.rpc("resumen_matriz_liquidacion_cliente", { p_did_cliente: did, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
+      rpcTodasLasFilas("detalle_liquidacion_cliente", { p_did_cliente: did, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
+    ]);
+  }
+  if(errResumen) console.error("Error cargando resumen de Mis Liquidaciones:", errResumen);
+  if(errDetalle) console.error("Error cargando detalle de Mis Liquidaciones:", errDetalle);
   const estadoCfg = labelEstadoLiquidacion(estado);
   document.getElementById("mis-liq-estado").innerHTML = `<span class="estado-icono-fila chico ${estadoCfg.clase}"></span> ${estadoCfg.texto}`;
 

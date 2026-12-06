@@ -54,7 +54,7 @@ import { nombreCliente } from "../core/catalogos.js";
     const [{ data, error }, { data: cuentas, error: errCuentas }, { data: cabeceras, error: errCab }] = await Promise.all([
       sb.from("lightdata_clientes").select("did,codigo,nombre_fantasia,razon_social,habilitado").order("nombre_fantasia"),
       sb.from("lightdata_cuentas").select("did_cliente"),
-      sb.from("precios_cliente").select("did_cliente,tipo_servicio,actualizado_en"),
+      sb.from("precios_cliente").select("did_cliente,tipo_servicio,actualizado_en").is("vigente_hasta", null),
     ]);
     if(error){ console.error("Error cargando lightdata_clientes:", error); return; }
     if(errCuentas) console.error("Error cargando lightdata_cuentas:", errCuentas);
@@ -361,7 +361,7 @@ import { nombreCliente } from "../core/catalogos.js";
       { texto: "Grandes", ids: [idPorNombreTamano["Mediano"], idPorNombreTamano["Grande"]].filter(v => v != null) },
     ];
 
-    const { data: cab } = await sb.from("precios_cliente").select("*").eq("did_cliente", did).maybeSingle();
+    const { data: cab } = await sb.from("precios_cliente").select("*").eq("did_cliente", did).is("vigente_hasta", null).maybeSingle();
     let envios = [], flete = [];
     if(cab){
       const [{ data: e }, { data: f }] = await Promise.all([
@@ -455,8 +455,25 @@ import { nombreCliente } from "../core/catalogos.js";
       const turbo = parsearMoneda(document.getElementById("modal-precios-cliente-turbo").value);
       const colecta = parsearMoneda(document.getElementById("modal-precios-cliente-colecta").value);
 
+      // Pedido 2026-12-06 (historial de precios): un precio nunca se pisa
+      // ni se borra -- cada guardado CIERRA la generación vigente
+      // (vigente_hasta=now()) y crea una fila nueva (nuevo id), con sus
+      // propias filas de precios_cliente_envio/flete atadas para siempre a
+      // ese id (nunca se actualizan ni se borran). Así cualquier cálculo
+      // sobre una fecha pasada (liquidaciones, reportes) puede reconstruir
+      // el precio que estaba vigente ese día, sin importar cuántas veces
+      // se haya tocado el ABM después. Ver plan en
+      // scripts/migraciones/2026-12-07_historial_precios_cliente.sql.
+      const { data: cabVieja } = await sb.from("precios_cliente")
+        .select("id").eq("did_cliente", did).is("vigente_hasta", null).maybeSingle();
+      if(cabVieja){
+        const { error: errCierre } = await sb.from("precios_cliente")
+          .update({ vigente_hasta: new Date().toISOString() }).eq("id", cabVieja.id);
+        if(errCierre){ console.error("Error cerrando la generación anterior de precios:", errCierre); await mostrarAviso("No se pudo guardar."); return; }
+      }
+
       const { data: cab, error: errCab } = await sb.from("precios_cliente")
-        .upsert({
+        .insert({
           did_cliente: did,
           tipo_servicio: tipoServicio,
           precio_deposito_pallet: deposito,
@@ -464,7 +481,7 @@ import { nombreCliente } from "../core/catalogos.js";
           precio_turbo_envio: turbo,
           precio_colecta: colecta,
           actualizado_en: new Date().toISOString(),
-        }, { onConflict: "did_cliente" })
+        })
         .select().single();
       if(errCab){ console.error("Error guardando precios_cliente:", errCab); await mostrarAviso("No se pudo guardar."); return; }
 
@@ -477,10 +494,6 @@ import { nombreCliente } from "../core/catalogos.js";
         .filter(x => x.precio != null)
         .map(x => ({ precios_cliente_id: cab.id, cordon_id: Number(x.inp.dataset.cordon), precio: x.precio }));
 
-      await Promise.all([
-        sb.from("precios_cliente_envio").delete().eq("precios_cliente_id", cab.id),
-        sb.from("precios_cliente_flete").delete().eq("precios_cliente_id", cab.id),
-      ]);
       if(filasEnvio.length){
         const { error } = await sb.from("precios_cliente_envio").insert(filasEnvio);
         if(error){ console.error("Error guardando precios_cliente_envio:", error); await mostrarAviso("Se guardó la cabecera pero no toda la matriz de envíos."); }

@@ -62,6 +62,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vincular_choferes_envios import (  # noqa: E402
     FILTROS_DEFAULT, COLUMNAS_DEFAULT, LIGHTDATA_URL, LIGHTDATA_ENDPOINT_ENVIOS,
     TIMEOUT_MS, texto_estado, texto_o_none, entero_o_none,
+    # Pedido 2026-12-07: estas 5 se movieron a vincular_choferes_envios.py
+    # (que ahora también las necesita, para corregir fecha_estado en vivo
+    # en vez de esperar al backfill diario) -- única fuente, se importan
+    # de ahí en vez de duplicarlas acá.
+    LIGHTDATA_ENDPOINT_DETALLE, ESTADOS_FINALES_EXACTOS, ESTADOS_FINALES,
+    _parsear_fecha_historial, obtener_fecha_estado_real,
 )
 from sincronizar_lightdata import _jquery_param, con_reintentos  # noqa: E402
 
@@ -70,26 +76,12 @@ from backfill_estado_fallidos_viejos import consultar_tracking  # noqa: E402
 
 load_dotenv()
 
-LIGHTDATA_ENDPOINT_DETALLE = LIGHTDATA_URL + "modules/envios/alta/controlador.php"
 LOTE_RPC = 500
 
 # Mismo valor que RANGO_DIAS_LIVE (default) de vincular_choferes_envios.py
 # -- ese script ya refresca en vivo, cada 10 min, todo lo que caiga en esta
 # ventana (por fecha_mercadopacks, "Fecha MercadoPacks" en Lightdata).
 RANGO_DIAS_LIVE_REFERENCIA = 3
-
-# "Cerrado" en la terminología de Lightdata (ver lightdata_api_envios.md
-# §4.1) + Cancelado/Rechazado -- una vez acá, no tiene sentido seguir
-# re-chequeando el envío todos los días. Grafía EXACTA tal como está en
-# los datos reales (verificado contra producción 2026-11-30) -- a
-# diferencia del resto del script, acá no se puede comparar por
-# `upper()` porque este filtro va server-side (PostgREST `.not_.in_`
-# compara el texto tal cual, sin normalizar mayúsculas).
-ESTADOS_FINALES_EXACTOS = [
-    "Entregado", "Entregado 2DA visita", "Cancelado",
-    "Devuelto al cliente", "Rechazado por el comprador",
-]
-ESTADOS_FINALES = {e.upper() for e in ESTADOS_FINALES_EXACTOS}
 
 # Bug real 2026-11-30 (encontrado armando este mismo script): PostgREST
 # tiene un tope de 1000 filas por request (`db-max-rows`) -- sin paginar,
@@ -181,49 +173,6 @@ def obtener_candidatos(sb):
         if fila.get("tracking"):
             candidatos[fila["id_interno"]] = fila["tracking"]
     return candidatos
-
-
-def _parsear_fecha_historial(fecha_str):
-    """Formato real de `historial[].fecha`: 'dd/mm/yyyy HH:MM' (ver
-    ejemplo relevado 2026-11-30). Mismo criterio de offset ART fijo
-    (-03:00) que el resto del proyecto."""
-    if not fecha_str:
-        return None
-    try:
-        dt = datetime.strptime(fecha_str.strip(), "%d/%m/%Y %H:%M")
-    except ValueError:
-        return None
-    return dt.isoformat() + "-03:00"
-
-
-def obtener_fecha_estado_real(page, id_interno, codigo_estado_actual):
-    """Pide el detalle del envío (trae `historial`, cada cambio de estado
-    con su fecha real) y devuelve la fecha del cambio MÁS RECIENTE al
-    estado actual -- no la primera vez que pasó por ese estado (un envío
-    puede entrar y salir de "Entregado" más de una vez, ej. corrección
-    manual)."""
-    resp = page.request.post(
-        LIGHTDATA_ENDPOINT_DETALLE,
-        data=f"operador=get&did={id_interno}",
-        headers={
-            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-            "X-Requested-With": "XMLHttpRequest",
-        },
-        timeout=60_000,
-    )
-    if not resp.ok:
-        return None
-    cuerpo = resp.json()
-    historial = cuerpo.get("historial") or []
-    candidatas = [h for h in historial if texto_o_none(h.get("estado")) == str(codigo_estado_actual)]
-    if not candidatas:
-        return None
-    mas_reciente = None
-    for h in candidatas:
-        fecha = _parsear_fecha_historial(h.get("fecha"))
-        if fecha and (mas_reciente is None or fecha > mas_reciente):
-            mas_reciente = fecha
-    return mas_reciente
 
 
 def main():

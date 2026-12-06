@@ -203,10 +203,17 @@ function renderDetalle(prefijo, estado){
   const desde = estado.pagina * tam;
   const pagina = estado.filtradas.slice(desde, desde + tam);
   const ordenZonas = [...new Set(estado.filas.map(f => f.zona).filter(Boolean))];
-  const colspan = 10 + (estado.conEdicion ? 1 : 0);
+  // Pedido 2026-12-07: una liquidación ya GENERADA es de solo lectura y no
+  // tiene nada para hacer en esa columna (ni un botón deshabilitado) -- la
+  // columna "Opciones" entera (encabezado incluido) se oculta, no solo el
+  // botón.
+  const conColumnaOpciones = estado.conEdicion && !estado.soloLectura;
+  const thOpciones = document.getElementById(`${prefijo}-th-opciones`);
+  if(thOpciones) thOpciones.hidden = !conColumnaOpciones;
+  const colspan = 10 + (conColumnaOpciones ? 1 : 0);
   // Solo Envío/Turbo tienen un envío real detrás para corregir -- las
   // filas de Extras (Adicionales/Descuentos/Colectas) no.
-  const puedeEditarFila = f => estado.conEdicion && (f.tipo === "Envío" || f.tipo === "Turbo");
+  const puedeEditarFila = f => conColumnaOpciones && (f.tipo === "Envío" || f.tipo === "Turbo");
   tbody.innerHTML = !pagina.length
     ? `<tr><td colspan="${colspan}" class="sin-datos">${total ? "Sin resultados para el filtro." : "Sin envíos ni extras en este período."}</td></tr>`
     : pagina.map((f, i) => `
@@ -221,8 +228,8 @@ function renderDetalle(prefijo, estado){
           <td>${f.zona ? `<span class="badge-zona-detalle ${colorZona(f.zona, ordenZonas)}">${f.zona}</span>` : "—"}</td>
           <td>${f.tamano || "—"}</td>
           <td class="col-num">${formatearMoneda(f.monto)}</td>
-          ${estado.conEdicion ? `<td class="col-num">${puedeEditarFila(f) ? `
-            <button type="button" class="btn-icono-chico editar" data-id-interno="${f.id_interno || ""}" ${estado.soloLectura ? "disabled" : ""} title="Corregir cordón/tamaño"><i data-lucide="pencil"></i></button>
+          ${conColumnaOpciones ? `<td class="col-num">${puedeEditarFila(f) ? `
+            <button type="button" class="btn-icono-chico editar" data-id-interno="${f.id_interno || ""}" title="Corregir cordón/tamaño"><i data-lucide="pencil"></i></button>
           ` : ""}</td>` : ""}
         </tr>
       `).join("");
@@ -421,7 +428,7 @@ export function montarVistaLiquidacion(contenedorId, prefijo, opciones){
       </div>
       <div class="tabla-scroll">
         <table class="tabla-detalle-liquidacion">
-          <thead><tr>${COLUMNAS_DETALLE.map((c, i) => `<th${i === 0 || i === COLUMNAS_DETALLE.length - 1 ? ' class="col-num"' : ""}>${c}</th>`).join("")}${opciones.conAcciones ? '<th class="col-num">Opciones</th>' : ""}</tr></thead>
+          <thead><tr>${COLUMNAS_DETALLE.map((c, i) => `<th${i === 0 || i === COLUMNAS_DETALLE.length - 1 ? ' class="col-num"' : ""}>${c}</th>`).join("")}${opciones.conAcciones ? `<th class="col-num" id="${prefijo}-th-opciones">Opciones</th>` : ""}</tr></thead>
           <tbody id="${prefijo}-tabla-detalle"></tbody>
         </table>
       </div>

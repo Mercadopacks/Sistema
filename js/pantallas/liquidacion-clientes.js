@@ -1,7 +1,7 @@
 // Liquidación Clientes (períodos, resumen matriz, detalle itemizado,
 // guardar/confirmar/anular) — sacado de index.html en la Etapa 7b de
 // migración a ES Modules (2026-11-25).
-import { sb, rpcTodasLasFilas } from "../core/supabase.js";
+import { sb, rpcTodasLasFilas, selectTodasLasFilas } from "../core/supabase.js";
 import { formatearFecha, formatearMoneda, tituloTexto } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
@@ -153,17 +153,24 @@ async function cargarLiquidacionClientes(){
   // quedaba igual y parecía que no pasaba nada al cambiar de período).
   document.getElementById("tabla-liquidacion-clientes").innerHTML = `<tr><td colspan="5" class="sin-datos">Cargando…</td></tr>`;
 
-  const { data: clientesServicio, error: errCli } = await sb.from("precios_cliente")
-    .select("did_cliente,lightdata_clientes(nombre_fantasia,codigo)")
-    .eq("tipo_servicio", stateLiquidacionClientes.servicio)
-    .eq("activo", true);
-  if(errCli){ console.error("Error cargando clientes del servicio:", errCli); return; }
-
+  // Pedido 2026-12-07: las 3 consultas son independientes entre sí (ninguna
+  // necesita el resultado de otra) -- antes se esperaba precios_cliente
+  // SOLO, y recién después se lanzaban las otras 2 en paralelo, sumando un
+  // ida-y-vuelta de red entero. Lanzando las 3 juntas se ahorra esa espera.
   const p = periodoActual();
-  const [{ data: liquidaciones, error: errLiq }, { data: resumen, error: errResumen }] = await Promise.all([
+  const [
+    { data: clientesServicio, error: errCli },
+    { data: liquidaciones, error: errLiq },
+    { data: resumen, error: errResumen },
+  ] = await Promise.all([
+    sb.from("precios_cliente")
+      .select("did_cliente,lightdata_clientes(nombre_fantasia,codigo)")
+      .eq("tipo_servicio", stateLiquidacionClientes.servicio)
+      .eq("activo", true).is("vigente_hasta", null),
     sb.from("liquidaciones_clientes").select("*").eq("fecha_inicio", p.inicio).eq("fecha_fin", p.fin),
     sb.rpc("resumen_liquidacion_clientes", { p_tipo_servicio: stateLiquidacionClientes.servicio, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
   ]);
+  if(errCli){ console.error("Error cargando clientes del servicio:", errCli); return; }
   if(errLiq){ console.error("Error cargando liquidaciones del período:", errLiq); return; }
   if(errResumen){ console.error("Error cargando resumen de liquidación:", errResumen); return; }
   const liquidacionesPorCliente = {};
@@ -230,7 +237,6 @@ function renderLiquidacionClientes(){
         <button type="button" class="btn-icono-chico borrar" data-did="${f.did_cliente}" data-accion="anular" title="Anular"><i data-lucide="ban"></i></button>
       `
       : `
-        <button type="button" class="btn-icono-chico" data-did="${f.did_cliente}" data-accion="ver" title="Ver"><i data-lucide="eye"></i></button>
         <button type="button" class="btn-icono-chico editar" data-did="${f.did_cliente}" data-accion="editar" title="Editar"><i data-lucide="pencil"></i></button>
         <button type="button" class="btn-icono-chico" data-did="${f.did_cliente}" data-accion="liquidar" title="Liquidar"><i data-lucide="check-check"></i></button>
       `;
@@ -301,25 +307,19 @@ document.getElementById("tabla-liquidacion-clientes").addEventListener("click", 
     }
     if(!(await mostrarConfirmacion("¿Confirmar esta liquidación? No se puede deshacer."))) return;
     const pallets = periodo.tipo_servicio === "fulfillment" ? fila.registro.cantidad_pallets : null;
-    const [{ data: matrizFilas, error: errMatriz }, { data: precios, error: errPrecios }] = await Promise.all([
-      sb.rpc("resumen_matriz_liquidacion_cliente", { p_did_cliente: did, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
-      sb.from("precios_cliente").select("precio_despacho_envio,precio_deposito_pallet").eq("did_cliente", did).eq("activo", true).maybeSingle(),
-    ]);
-    if(errMatriz || errPrecios){ console.error("Error calculando totales de liquidación:", errMatriz || errPrecios); await mostrarAviso("No se pudo calcular la liquidación."); return; }
-    const t = totalesDesdeMatriz(matrizFilas);
-    periodo.pallets = pallets || 0;
-    // Pedido 2026-11-27: precio siempre el configurado (ya no editable
-    // por liquidación); cantidadCorreo viene del borrador ya cargado
-    // (mismo criterio que pallets -- para Fulfillment hace falta haber
-    // pasado por "Editar" al menos una vez).
-    periodo.cantidadCorreo = (fila.registro && fila.registro.cantidad_despacho_correo) || 0;
-    periodo.precioDespacho = precios?.precio_despacho_envio || 0;
-    periodo.precioDeposito = precios?.precio_deposito_pallet || 0;
-    const montoDespachoCalc = ((t.cantidad_envios || 0) + (t.cantidad_turbo || 0) + periodo.cantidadCorreo) * periodo.precioDespacho;
-    const montoDepositoCalc = periodo.pallets * periodo.precioDeposito;
-    periodo.montoTotalCalculado = matrizFilas.reduce((acc, f) => acc + (Number(f.monto) || 0), 0) + montoDepositoCalc + montoDespachoCalc;
-    const ok = await guardarTotalesLiquidacionCliente(periodo, t, "generada");
-    if(ok) cargarLiquidacionClientes();
+    const cantidadCorreo = (fila.registro && fila.registro.cantidad_despacho_correo) || 0;
+    // Pedido 2026-12-07: generar ya NO trae resumen/precios/detalle acá
+    // para después volver a subirlos -- una sola función en la base hace
+    // todo el cálculo y el congelado en una transacción (antes, un cliente
+    // grande como Mix Store tardaba 8+ segundos solo trayendo el detalle
+    // paginado; ahora es una sola ida y vuelta).
+    const { error } = await sb.rpc("generar_liquidacion_cliente", {
+      p_did_cliente: did, p_tipo_servicio: periodo.tipo_servicio,
+      p_fecha_inicio: p.inicio, p_fecha_fin: p.fin,
+      p_pallets: pallets || 0, p_cantidad_correo: cantidadCorreo,
+    });
+    if(error){ console.error("Error generando la liquidación:", error); await mostrarAviso("No se pudo generar la liquidación."); return; }
+    cargarLiquidacionClientes();
     return;
   }
 
@@ -355,14 +355,22 @@ async function asegurarVistaLiqClienteMontada(){
   });
   document.getElementById("liq-cliente-btn-confirmar").addEventListener("click", async ()=>{
     if(!(await mostrarConfirmacion("¿Confirmar esta liquidación? No se puede deshacer."))) return;
+    const periodo = liquidacionClienteAbriendo;
+    if(!periodo) return;
     const btn = document.getElementById("liq-cliente-btn-confirmar");
     btn.disabled = true;
-    const ok = await guardarLiquidacionCliente("generada");
+    // Pedido 2026-12-07: mismo RPC atómico que la acción rápida "Liquidar"
+    // de la grilla (ver más arriba) -- una sola ida y vuelta, sin traer el
+    // detalle para volver a subirlo.
+    const { error } = await sb.rpc("generar_liquidacion_cliente", {
+      p_did_cliente: periodo.did_cliente, p_tipo_servicio: periodo.tipo_servicio,
+      p_fecha_inicio: periodo.fecha_inicio, p_fecha_fin: periodo.fecha_fin,
+      p_pallets: periodo.pallets || 0, p_cantidad_correo: periodo.cantidadCorreo || 0,
+    });
     btn.disabled = false;
-    if(ok){
-      navegarA("liquidacion-clientes");
-      cargarLiquidacionClientes();
-    }
+    if(error){ console.error("Error generando la liquidación:", error); await mostrarAviso("No se pudo generar la liquidación."); return; }
+    navegarA("liquidacion-clientes");
+    cargarLiquidacionClientes();
   });
 }
 
@@ -404,6 +412,20 @@ async function abrirPantallaLiquidacionCliente(periodo){
   // pendiente/borrador, nunca sobre una liquidación ya "generada" (eso ya
   // es un monto congelado -- ver nota en renderResumenMatrizLiquidacion).
   estadoDetalleLiqCliente.soloLectura = !!periodo.soloLectura;
+  // Pedido 2026-12-07 (seguimiento): togglear esto acá, no solo dentro de
+  // renderDetalle() -- si se espera a que termine de cargar el detalle
+  // itemizado (puede tardar con miles de filas) para recién ahí ocultar/
+  // mostrar la columna, queda un parpadeo con el estado del período
+  // anterior hasta que la carga termina.
+  const thOpciones = document.getElementById("liq-cliente-th-opciones");
+  if(thOpciones) thOpciones.hidden = !(estadoDetalleLiqCliente.conEdicion && !estadoDetalleLiqCliente.soloLectura);
+  // Pedido 2026-12-07 (seguimiento): esta pantalla es compartida entre
+  // períodos -- sin esto, mientras cargan los datos del período nuevo
+  // (puede tardar con miles de filas) quedan a la vista las tarjetas/filas
+  // del período anterior, incluida su columna de edición, hasta que el
+  // fetch termina y recién ahí las reemplaza.
+  document.getElementById("liq-cliente-tarjetas").innerHTML = "";
+  document.getElementById("liq-cliente-tabla-detalle").innerHTML = `<tr><td colspan="11" class="sin-datos">Cargando…</td></tr>`;
 
   const reg = periodo.registroExistente;
   periodo.pallets = reg ? (reg.cantidad_pallets || 0) : 0;
@@ -425,6 +447,23 @@ async function abrirPantallaLiquidacionCliente(periodo){
 
 async function cargarDetalleItemizadoLiquidacion(){
   const periodo = liquidacionClienteAbriendo;
+  const reg = periodo.registroExistente;
+  // Pedido 2026-12-07 (seguimiento): mismo congelado que
+  // cargarResumenMatrizLiquidacion -- SOLO una "generada" lee el detalle
+  // itemizado congelado (liquidacion_cliente_detalle_envio); cualquier
+  // otro estado (borrador/pendiente/anulada) sigue en vivo.
+  if(reg && reg.estado === "generada"){
+    // Bug real 2026-11-26 (seguimiento 2026-12-07): mismo corte en 1000
+    // filas de PostgREST, ahora acá -- Mix Store solo tiene +5000.
+    const { data, error } = await selectTodasLasFilas(() => sb.from("liquidacion_cliente_detalle_envio")
+      .select("tipo,fecha,cuenta,direccion,localidad,zona,tamano,monto,id_venta,id_interno,tamano_real")
+      .eq("liquidacion_cliente_id", reg.id)
+      .order("id"));
+    if(error){ console.error("Error cargando el detalle itemizado congelado:", error); periodo.detalleFilas = []; }
+    else periodo.detalleFilas = data || [];
+    cargarFilasDetalle("liq-cliente", estadoDetalleLiqCliente, periodo.detalleFilas);
+    return;
+  }
   const { data, error } = await rpcTodasLasFilas("detalle_liquidacion_cliente", {
     p_did_cliente: periodo.did_cliente, p_fecha_inicio: periodo.fecha_inicio, p_fecha_fin: periodo.fecha_fin,
   });
@@ -479,6 +518,24 @@ async function abrirModalCorregirEnvio(fila){
 
 async function cargarResumenMatrizLiquidacion(){
   const periodo = liquidacionClienteAbriendo;
+  const reg = periodo.registroExistente;
+  // Pedido 2026-12-07 (corregido): SOLO una liquidación "generada" (la que
+  // realmente cuenta) tiene su desglose CONGELADO -- nunca más se
+  // recalcula en vivo, ni siquiera si cambió el precio del cliente después
+  // (ver guardarTotalesLiquidacionCliente). Una "anulada" vuelve a
+  // calcularse EN VIVO (con el precio de hoy) al verla, igual que un
+  // borrador/pendiente -- si se la vuelve a generar, usa el precio vigente
+  // en ese momento, no el que tenía cuando se generó por primera vez.
+  if(reg && reg.estado === "generada"){
+    const { data, error } = await sb.from("liquidacion_cliente_detalle")
+      .select("grupo,item,cantidad,precio,monto,orden")
+      .eq("liquidacion_cliente_id", reg.id)
+      .order("orden");
+    if(error){ console.error("Error cargando el detalle congelado de la liquidación:", error); return; }
+    periodo.matrizFilas = data || [];
+    renderResumenMatrizLiquidacion();
+    return;
+  }
   const { data, error } = await sb.rpc("resumen_matriz_liquidacion_cliente", {
     p_did_cliente: periodo.did_cliente, p_fecha_inicio: periodo.fecha_inicio, p_fecha_fin: periodo.fecha_fin,
   });
@@ -578,17 +635,16 @@ function renderResumenMatrizLiquidacion(){
   // tarjetas — así el header NUNCA puede mostrar un número distinto al
   // que da sumar lo que está en pantalla, por construcción.
   //
-  // Excepción: una liquidación YA GENERADA (soloLectura) muestra el monto
-  // CONGELADO que se guardó al confirmarla (liquidaciones_clientes.
-  // monto_a_pagar), no uno recalculado contra el estado actual de los
-  // envíos — que pudo cambiar desde que se generó (ej. un envío
-  // reclasificado después). Pendiente conocido: las TARJETAS de abajo sí
-  // siguen mostrando datos en vivo incluso para una ya generada (resumen_
-  // matriz_liquidacion_cliente() no tiene un snapshot congelado como las
-  // tablas de Liquidación Consolidada) — si cambió algo después de
-  // generar, el header (correcto, histórico) puede no coincidir con las
-  // tarjetas (en vivo) hasta que se le arme un snapshot propio.
-  const montoTotal = (soloLectura && periodo.registroExistente)
+  // Excepción: una liquidación YA GENERADA (la única que realmente cuenta)
+  // muestra el monto CONGELADO que se guardó al confirmarla
+  // (liquidaciones_clientes.monto_a_pagar) — y las tarjetas de abajo
+  // también leen su propio congelado (liquidacion_cliente_detalle, ver
+  // cargarResumenMatrizLiquidacion), así que header y tarjetas siempre
+  // coinciden para una generada, pase lo que pase después con los precios.
+  // Una ANULADA no tiene esta excepción — se recalcula en vivo (precio de
+  // hoy), igual que un borrador, porque no cuenta como liquidación real y
+  // si se la vuelve a generar debe tomar el precio vigente en ese momento.
+  const montoTotal = (soloLectura && periodo.registroExistente && periodo.registroExistente.estado === "generada")
     ? (periodo.registroExistente.monto_a_pagar || 0)
     : periodo.matrizFilas.reduce((acc, f) => acc + (Number(f.monto) || 0), 0) + subtotalFulfillment;
   document.getElementById("liq-cliente-total-paquetes").textContent = cantidadPaquetesEnvios;
@@ -620,17 +676,20 @@ async function cargarConfigPreciosLiquidacion(){
   if(!periodo || periodo.tipo_servicio !== "fulfillment") return;
   const { data, error } = await sb.from("precios_cliente")
     .select("precio_despacho_envio,precio_deposito_pallet")
-    .eq("did_cliente", periodo.did_cliente).eq("activo", true).maybeSingle();
+    .eq("did_cliente", periodo.did_cliente).eq("activo", true).is("vigente_hasta", null).maybeSingle();
   if(error){ console.error("Error cargando precios de Fulfillment:", error); return; }
   periodo.precioDespachoConfigurado = data?.precio_despacho_envio || 0;
   periodo.precioDepositoConfigurado = data?.precio_deposito_pallet || 0;
 }
 
+// Pedido 2026-12-07: esta función quedó para "borrador" únicamente -- el
+// camino de "generada" (congela desglose + detalle itemizado) pasó a
+// resolverse del lado de la base, en una sola transacción, con la RPC
+// `generar_liquidacion_cliente` (ver botón Confirmar y acción rápida
+// "Liquidar" de la grilla) -- mucho más rápido para clientes con miles de
+// envíos, que antes implicaba traer y volver a subir el detalle entero por
+// la red.
 async function guardarTotalesLiquidacionCliente(periodo, t, estado){
-  // precio_despacho_periodo/precio_deposito_periodo: ya no son editables
-  // (siempre el precio configurado), pero se siguen guardando como foto
-  // histórica del precio vigente al momento de generar -- útil si el
-  // precio configurado cambia más adelante.
   const payload = {
     did_cliente: periodo.did_cliente, tipo_servicio: periodo.tipo_servicio,
     fecha_inicio: periodo.fecha_inicio, fecha_fin: periodo.fecha_fin,
@@ -644,10 +703,8 @@ async function guardarTotalesLiquidacionCliente(periodo, t, estado){
     total_despacho: ((t.cantidad_envios || 0) + (t.cantidad_turbo || 0) + (periodo.cantidadCorreo || 0)) * periodo.precioDespacho,
     monto_a_pagar: periodo.montoTotalCalculado,
   };
-  if(estado === "generada") payload.generado_en = new Date().toISOString();
   // Upsert por (did_cliente,fecha_inicio,fecha_fin): cubre crear de cero
-  // y pisar un borrador/anulada existente (continuar/regenerar) en el
-  // mismo camino.
+  // y pisar un borrador existente (continuar) en el mismo camino.
   const { error } = await sb.from("liquidaciones_clientes").upsert(payload, { onConflict: "did_cliente,fecha_inicio,fecha_fin" });
   if(error){ console.error("Error guardando liquidación:", error); await mostrarAviso("No se pudo guardar."); return false; }
   return true;

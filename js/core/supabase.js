@@ -65,3 +65,20 @@ export async function rpcTodasLasFilas(nombreFn, args, tamPagina = 1000){
   }
   return { data: todas, error: null };
 }
+
+// Mismo bug/fix que rpcTodasLasFilas pero para un `.from(tabla).select(...)`
+// en vez de un RPC -- `construirQuery` es una función que arma el query
+// DESDE CERO en cada llamada (un query builder de supabase-js no se puede
+// reusar/re-ejecutar), para poder pedirle página por página con `.range()`.
+export async function selectTodasLasFilas(construirQuery, tamPagina = 1000){
+  let todas = [];
+  let desde = 0;
+  for(;;){
+    const { data, error } = await construirQuery().range(desde, desde + tamPagina - 1);
+    if(error) return { data: todas.length ? todas : null, error };
+    todas = todas.concat(data || []);
+    if(!data || data.length < tamPagina) break;
+    desde += tamPagina;
+  }
+  return { data: todas, error: null };
+}

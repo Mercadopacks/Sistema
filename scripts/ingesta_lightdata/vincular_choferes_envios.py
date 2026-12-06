@@ -179,6 +179,67 @@ def _fecha_art_hoy():
     return (datetime.now(timezone.utc) + timedelta(hours=-3)).date()
 
 
+# Pedido 2026-12-07: estas 2 constantes y las 2 funciones de abajo vivían
+# en backfill_fecha_estado_viejos.py (el cron diario) -- se mueven acá
+# (el módulo "base" que los otros 2 scripts de este mismo bug ya importan)
+# porque ahora este script TAMBIÉN las necesita, y backfill_fecha_estado_
+# viejos.py YA importa de acá -- importar al revés sería un ciclo.
+# backfill_fecha_estado_viejos.py pasa a importarlas de acá.
+#
+# "Cerrado" en la terminología de Lightdata (ver lightdata_api_envios.md
+# §4.1) + Cancelado/Rechazado. Grafía EXACTA tal como está en los datos
+# reales (verificado contra producción 2026-11-30).
+ESTADOS_FINALES_EXACTOS = [
+    "Entregado", "Entregado 2DA visita", "Cancelado",
+    "Devuelto al cliente", "Rechazado por el comprador",
+]
+ESTADOS_FINALES = {e.upper() for e in ESTADOS_FINALES_EXACTOS}
+
+LIGHTDATA_ENDPOINT_DETALLE = LIGHTDATA_URL + "modules/envios/alta/controlador.php"
+
+
+def _parsear_fecha_historial(fecha_str):
+    """Formato real de `historial[].fecha`: 'dd/mm/yyyy HH:MM'. Mismo
+    criterio de offset ART fijo (-03:00) que el resto del proyecto."""
+    if not fecha_str:
+        return None
+    try:
+        dt = datetime.strptime(fecha_str.strip(), "%d/%m/%Y %H:%M")
+    except ValueError:
+        return None
+    return dt.isoformat() + "-03:00"
+
+
+def obtener_fecha_estado_real(page, id_interno, codigo_estado_actual):
+    """Pide el detalle del envío (trae `historial`, cada cambio de estado
+    con su fecha real) y devuelve la fecha del cambio MÁS RECIENTE al
+    estado actual -- no la primera vez que pasó por ese estado (un envío
+    puede entrar y salir de "Entregado" más de una vez, ej. corrección
+    manual)."""
+    resp = page.request.post(
+        LIGHTDATA_ENDPOINT_DETALLE,
+        data=f"operador=get&did={id_interno}",
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+            "X-Requested-With": "XMLHttpRequest",
+        },
+        timeout=60_000,
+    )
+    if not resp.ok:
+        return None
+    cuerpo = resp.json()
+    historial = cuerpo.get("historial") or []
+    candidatas = [h for h in historial if texto_o_none(h.get("estado")) == str(codigo_estado_actual)]
+    if not candidatas:
+        return None
+    mas_reciente = None
+    for h in candidatas:
+        fecha = _parsear_fecha_historial(h.get("fecha"))
+        if fecha and (mas_reciente is None or fecha > mas_reciente):
+            mas_reciente = fecha
+    return mas_reciente
+
+
 def _pedir_todas_las_paginas(page, filtros):
     filas = []
     pagina = 1
@@ -224,16 +285,31 @@ def _pedir_todas_las_paginas(page, filtros):
     return filas
 
 
-def obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_ddmmyyyy):
+def obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_ddmmyyyy, sb):
     """
     Pagina el endpoint de envíos para un rango de fechas (fecha_desde puede
     ser distinto de fecha_hasta — ver bug real 2026-11-19 parte 3 en el
     docstring del módulo: antes era siempre un solo día, lo que dejaba sin
     refrescar el estado de cualquier caso de Fallidos con más de un día de
-    antigüedad). Devuelve (filas_todas, dids_con_logistica_inversa_real) —
-    la segunda consulta (mismo login, filtros.logisticaInversa="1") es la
-    única forma confiable de saber si un envío tiene logística inversa de
-    verdad, ver docstring del módulo.
+    antigüedad). Devuelve (filas_todas, dids_con_logistica_inversa_real,
+    fecha_real_por_id) — la segunda consulta (mismo login,
+    filtros.logisticaInversa="1") es la única forma confiable de saber si
+    un envío tiene logística inversa de verdad, ver docstring del módulo.
+
+    `fecha_real_por_id`: bug real 2026-12-07 -- este script actualiza
+    `estado` cada 10 min pero nunca tocaba `fecha_estado`, así que un
+    envío que se resuelve (Entregado/Cancelado/etc.) dentro de sus
+    primeros `RANGO_DIAS_LIVE` días (el caso normal, no el de borde)
+    quedaba con `fecha_estado` congelada en el día que se lo vio por
+    primera vez, nunca en el día real de entrega -- rompe cualquier
+    cálculo por semana (Liquidación Clientes) que dependa de esa fecha.
+    Acá, DENTRO de esta misma sesión ya logueada (evita un segundo login),
+    se compara el estado nuevo contra el que ya teníamos en la base y,
+    SOLO para los que recién ahora pasaron a un estado final (antes no lo
+    eran), se pide el detalle/historial real -- mismo criterio y mismas
+    funciones que ya usa el backfill diario (`obtener_fecha_estado_real`),
+    aplicado en el momento en que realmente importa en vez de hasta 1 día
+    después.
     """
     from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
@@ -263,7 +339,48 @@ def obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_d
             filas_con_logistica = _pedir_todas_las_paginas(page, filtros_logistica)
             dids_con_logistica = {str(int(float(f["did"]))) for f in filas_con_logistica if f.get("did")}
 
-            return filas, dids_con_logistica
+            # Candidatos a "recién pasó a estado final": el texto nuevo
+            # (de Lightdata, esta corrida) es final Y lo que ya teníamos
+            # guardado en la base NO lo era (o no existe fila todavía).
+            codigo_y_texto_por_id = {}
+            for fila in filas:
+                did = fila.get("did")
+                if not did:
+                    continue
+                id_interno = str(int(float(did)))
+                codigo_y_texto_por_id[id_interno] = (
+                    texto_o_none(fila.get("estado_envio")), texto_estado(fila.get("estado_envio")),
+                )
+            ids_finales_nuevos = [
+                id_interno for id_interno, (_, texto) in codigo_y_texto_por_id.items()
+                if (texto or "").strip().upper() in ESTADOS_FINALES
+            ]
+
+            estado_actual_por_id = {}
+            for i in range(0, len(ids_finales_nuevos), LOTE):
+                lote_ids = ids_finales_nuevos[i:i + LOTE]
+                data = sb.table("envios").select("id_interno,estado").in_("id_interno", lote_ids).execute().data
+                for fila_db in data:
+                    estado_actual_por_id[fila_db["id_interno"]] = fila_db.get("estado")
+
+            ids_recien_finales = [
+                id_interno for id_interno in ids_finales_nuevos
+                if (estado_actual_por_id.get(id_interno) or "").strip().upper() not in ESTADOS_FINALES
+            ]
+
+            fecha_real_por_id = {}
+            if ids_recien_finales:
+                print(f"  {len(ids_recien_finales)} envío/s recién pasaron a estado final -- "
+                      f"pidiendo su fecha real de historial...")
+            for id_interno in ids_recien_finales:
+                codigo, _ = codigo_y_texto_por_id[id_interno]
+                if not codigo:
+                    continue
+                fecha_real = obtener_fecha_estado_real(page, id_interno, codigo)
+                if fecha_real:
+                    fecha_real_por_id[id_interno] = fecha_real
+
+            return filas, dids_con_logistica, fecha_real_por_id
         finally:
             context.close()
             browser.close()
@@ -289,12 +406,23 @@ def main():
     fecha_desde_ddmmyyyy = fecha_desde.strftime("%d/%m/%Y")
     fecha_hasta_ddmmyyyy = fecha_hasta.strftime("%d/%m/%Y")
 
+    # Pedido 2026-12-07: `sb` se arma ACÁ (antes se armaba más abajo, solo
+    # para el camino de escritura real) porque obtener_envios_del_rango ya
+    # lo necesita para comparar contra el estado actual y resolver
+    # fecha_estado dentro de la misma sesión logueada -- incluido en
+    # --dry-run, a propósito (mismo criterio que el resto del proyecto:
+    # dry-run muestra qué pasaría, no se salta la parte de lectura).
+    url = os.environ["SUPABASE_URL"]
+    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+    sb = create_client(url, key)
+
     print(f"Lightdata: pidiendo envíos del {fecha_desde_ddmmyyyy} al {fecha_hasta_ddmmyyyy} (login por Playwright)...")
     inicio = time.monotonic()
-    filas, dids_con_logistica = con_reintentos(
-        lambda: obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_ddmmyyyy)
+    filas, dids_con_logistica, fecha_real_por_id = con_reintentos(
+        lambda: obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_ddmmyyyy, sb)
     )
     print(f"{len(filas)} envíos en el rango. {len(dids_con_logistica)} con logística inversa real (Lightdata). "
+          f"{len(fecha_real_por_id)} con fecha_estado recién corregida (transición a estado final detectada). "
           f"({time.monotonic() - inicio:.1f}s pidiendo a Lightdata)")
 
     actualizaciones = []
@@ -312,6 +440,11 @@ def main():
             "estado": texto_estado(fila.get("estado_envio")),
             "estado_ml": texto_o_none(fila.get("estadoml")),
             "did_cliente": entero_o_none(fila.get("didCliente")),
+            # None cuando no hubo transición a estado final en esta corrida
+            # -- actualizar_envio_lightdata_historico_lote() hace
+            # coalesce(x.fecha_estado, e.fecha_estado), así que un None acá
+            # deja la columna tal como estaba, nunca la pisa.
+            "fecha_estado": fecha_real_por_id.get(id_interno),
         }
 
         didcadete = fila.get("didcadete")
@@ -333,10 +466,6 @@ def main():
         print("Nada para actualizar.")
         return
 
-    url = os.environ["SUPABASE_URL"]
-    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
-    sb = create_client(url, key)
-
     # Algunos envíos del día pueden no estar publicados todavía (llegaron
     # después del último ciclo de publicar_supabase.py) — un update a
     # ciegas no rompe nada (un UPDATE sobre un id_interno que no existe
@@ -357,11 +486,16 @@ def main():
     # parcial (solo algunas columnas, sin el resto de columnas NOT NULL)
     # le erraba al ON CONFLICT y terminaba intentando INSERTAR una fila
     # incompleta — bug real, no una corrida con suerte. Este RPC hace un
-    # UPDATE de verdad, nunca inserta, y actualiza las 4 columnas en un
-    # solo viaje por lote (antes eran 2 RPC separados).
+    # UPDATE de verdad, nunca inserta, y actualiza las columnas en un solo
+    # viaje por lote.
+    # Pedido 2026-12-07: pasa de `actualizar_envio_lightdata_vivo_lote` a
+    # `actualizar_envio_lightdata_historico_lote` -- misma función salvo
+    # que esta también admite `fecha_estado` (coalesce-safe: si viene None,
+    # no la toca), ya existente y usada por el backfill diario/retroactivo
+    # -- no hizo falta ninguna migración nueva para este fix.
     for i in range(0, len(actualizaciones), LOTE):
         lote = actualizaciones[i:i + LOTE]
-        sb.rpc("actualizar_envio_lightdata_vivo_lote", {"filas": lote}).execute()
+        sb.rpc("actualizar_envio_lightdata_historico_lote", {"filas": lote}).execute()
         print(f"  actualizados {min(i + LOTE, len(actualizaciones))}/{len(actualizaciones)}")
 
     print("Listo.")
