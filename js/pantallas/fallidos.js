@@ -315,9 +315,21 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     };
     const qDPromise = traerTodasLasPaginas(construirQD);
 
-    let qB = sb.from("fallidos_seguimiento").select("*");
-    if(cutoff) qB = qB.gte("created_at", cutoff + "T00:00:00Z");
-    const qBPromise = qB;
+    // Bug real 2026-12-10: esto era un simple .select("*") sin paginar --
+    // PostgREST corta en 1000 filas por default. Mientras la tabla tuvo
+    // menos de 1000 filas nunca se notó; al pasar ese umbral (ej. un
+    // cierre masivo de casos viejos), el navegador empezó a traer solo
+    // una porción PARCIAL y, sin ORDER BY explícito, ARBITRARIA de los
+    // casos ya cerrados -- cualquiera que quedara afuera de esa porción
+    // volvía a aparecer como "pendiente" aunque estuviera cerrado en la
+    // base (y el número cambiaba en cada recarga, porque la porción
+    // devuelta no es estable sin orden). Mismo patrón que ya usa Query D.
+    const construirQB = () => {
+      let q = sb.from("fallidos_seguimiento").select("*");
+      if(cutoff) q = q.gte("created_at", cutoff + "T00:00:00Z");
+      return q;
+    };
+    const qBPromise = traerTodasLasPaginas(construirQB);
 
     await mapeoPromise;
     medir.marcar("mapeo resuelto");
@@ -332,14 +344,21 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     // Query A: candidatos por Estado (fallidos clásicos) — recién puede
     // armarse ahora que el mapeo está resuelto, pero dispara ya: no espera
     // a D/B/umbrales/nombres, que siguen en vuelo desde arriba.
-    let qA = sb.from("envios").select(COLUMNAS_ENVIO_FALLIDOS).in("estado", estados);
-    if(cutoff) qA = qA.gte("fecha_mercadopacks", cutoff);
+    // Mismo bug de paginación que Query B (ver arriba) -- también sin
+    // paginar hasta ahora, con el mismo riesgo si los envíos en estado
+    // fallido superan las 1000 filas.
+    const construirQA = () => {
+      let q = sb.from("envios").select(COLUMNAS_ENVIO_FALLIDOS).in("estado", estados);
+      if(cutoff) q = q.gte("fecha_mercadopacks", cutoff);
+      return q;
+    };
+    const qAPromise = traerTodasLasPaginas(construirQA);
 
     const [
       { data: enviosA, error: errA },
       { data: enviosD, error: errD },
       { data: seguimiento, error: errB },
-    ] = await Promise.all([qA, qDPromise, qBPromise]);
+    ] = await Promise.all([qAPromise, qDPromise, qBPromise]);
     medir.marcar(`A+D+B resueltos (A=${(enviosA||[]).length}, D=${(enviosD||[]).length}, B=${(seguimiento||[]).length})`);
 
     if(errA){ console.error("Error cargando envíos fallidos:", errA); stateFallidos.filas = []; renderFallidos(); medir.imprimir(); return; }
@@ -417,14 +436,22 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     // primer render, se agrega y se vuelve a renderizar si aparece algo.
     const idsFaltantes = [...new Set(seguimientoRows.map(s => s.id_interno))].filter(id => !enviosById[id]);
     if(idsFaltantes.length){
-      const { data: enviosC, error: errC } = await sb.from("envios")
-        .select(COLUMNAS_ENVIO_FALLIDOS)
-        .in("id_interno", idsFaltantes);
+      // En tandas de 500 ids por .in() -- evita tanto una URL gigante como
+      // (mismo bug de arriba) tocar el límite de 1000 filas de PostgREST.
+      const enviosC = [];
+      let errC = null;
+      for(let i = 0; i < idsFaltantes.length && !errC; i += 500){
+        const { data, error } = await sb.from("envios")
+          .select(COLUMNAS_ENVIO_FALLIDOS)
+          .in("id_interno", idsFaltantes.slice(i, i + 500));
+        if(error) errC = error;
+        else enviosC.push(...(data || []));
+      }
       if(errC){ console.error("Error cargando envíos de casos cerrados sin match en A/D:", errC); return; }
-      (enviosC || []).forEach(e => { enviosById[e.id_interno] = e; });
+      enviosC.forEach(e => { enviosById[e.id_interno] = e; });
       stateFallidos.filas = construirFilas();
       renderFallidos();
-      medir.marcar(`casos cerrados sin match agregados (+${(enviosC||[]).length})`);
+      medir.marcar(`casos cerrados sin match agregados (+${enviosC.length})`);
       medir.imprimir();
     }
   }
