@@ -3,7 +3,7 @@
 // Viene de index.html (Etapa 4a de migración a ES Modules, 2026-11-25).
 // Usa el global "lucide" cargado por CDN en index.html.
 import { sb } from "../core/supabase.js";
-import { tituloNombre } from "../core/formato.js";
+import { tituloNombre, tituloTexto } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { crearComboGenerico, crearPopoverGenerico, crearMultiSelectGenerico } from "../ui/combos.js";
 import { abmVehiculos, abmZonas } from "./abm-simple.js";
@@ -128,7 +128,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     const lista = turnosDe(f.id);
     if(!lista.length) return "—";
     if(lista.length === 1) return lista[0].turno;
-    const tip = lista.map(t => `${t.turno} (${t.zona || "sin zona"})`).join(", ");
+    const tip = lista.map(t => `${t.turno} (${t.zona ? tituloTexto(t.zona) : "sin zona"})`).join(", ");
     return `<span data-tip="${tip}">Múltiple</span>`;
   }
 
@@ -154,7 +154,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       <tr class="${f.activo ? "" : "fila-inactiva"} ${f.pendiente_completar ? "fila-pendiente-completar" : ""}" data-id="${f.id}">
         <td>${f.pendiente_completar ? `<span class="punto-pendiente" tabindex="0" role="img" data-tip="Pendiente de completar: se dio de alta automáticamente desde Lightdata, todavía le falta vehículo/zona/turno/localidad."></span>` : ""}${tituloNombre(f.nombre)}${f.es_backup ? ' <span class="texto-muted">(backup)</span>' : ""}</td>
         <td>${adminChoferesLightdataUsuarios[f.lightdata_id] || "—"}</td>
-        <td>${f.tipo_vehiculo || "—"}</td>
+        <td>${f.tipo_vehiculo ? tituloTexto(f.tipo_vehiculo) : "—"}</td>
         <td>${turnosEnGrilla(f)}</td>
         <td>${f.activo ? "Sí" : "No"}</td>
         <td>${f.asiste_sabado ? "Sí" : "No"}</td>
@@ -179,7 +179,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     const campos = [
       { icono: "hash", label: "ID Lightdata", valor: f.lightdata_id ?? "—" },
       { icono: "at-sign", label: "Usuario (Lightdata)", valor: adminChoferesLightdataUsuarios[f.lightdata_id] || "—" },
-      { icono: "car", label: "Vehículo", valor: f.tipo_vehiculo || "—" },
+      { icono: "car", label: "Vehículo", valor: f.tipo_vehiculo ? tituloTexto(f.tipo_vehiculo) : "—" },
       { icono: "repeat", label: "Es backup", valor: f.es_backup ? "Sí" : "No" },
       { icono: "check-circle-2", label: "Activo", valor: f.activo ? "Sí" : "No" },
       { icono: "calendar", label: "Asiste sábado", valor: f.asiste_sabado ? "Sí" : "No" },
@@ -187,7 +187,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       {
         icono: "clock", label: "Turnos (turno — zona — localidades)",
         valor: turnosDe(f.id).length
-          ? turnosDe(f.id).map(t => `${t.turno} — ${t.zona || "sin zona"} — ${t.localidades || "sin localidades"}`).join("<br>")
+          ? turnosDe(f.id).map(t => `${t.turno} — ${t.zona ? tituloTexto(t.zona) : "sin zona"} — ${t.localidades ? tituloTexto(t.localidades) : "sin localidades"}`).join("<br>")
           : "Sin turnos cargados",
         span: true,
       },
@@ -304,8 +304,8 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     tbody.innerHTML = turnosModalChofer.map(t => `
       <tr data-id="${t.id}">
         <td>${t.turno}</td>
-        <td>${t.zona || "—"}</td>
-        <td>${t.localidades || "—"}</td>
+        <td>${t.zona ? tituloTexto(t.zona) : "—"}</td>
+        <td>${t.localidades ? tituloTexto(t.localidades) : "—"}</td>
         <td class="col-opciones">
           <span class="opciones-fila">
             <button type="button" class="btn-icono-chico editar-turno" data-id="${t.id}" title="Editar"><i data-lucide="pencil"></i></button>
