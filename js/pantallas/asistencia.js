@@ -802,14 +802,37 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
         turno: r.turno, zona: r.zona, localidades: r.localidades, lightdata_id: r.lightdata_id,
       }));
 
-    // Upsert SIN ignoreDuplicates: el payload no incluye ningún campo de
-    // check (asiste_soporte, hora_*, etc.), así que para una fila que ya
-    // existe esto actualiza SOLO vehículo/zona/localidades/lightdata_id,
-    // sin tocar nada de lo ya tildado — esto es lo que soluciona el bug
-    // de datos desactualizados.
-    const { error: errorUpsert } = await sb.from("asistencia_diaria")
-      .upsert(filasNuevas, { onConflict: "fecha,nombre,turno" });
-    if(errorUpsert){ console.error("Error cargando repartidores:", errorUpsert); await mostrarAviso("No se pudo cargar a los repartidores."); return; }
+    // Bug real 2026-12-10: un `upsert` con `onConflict: "fecha,nombre,turno"`
+    // NUNCA detecta un conflicto contra una fila existente con turno=NULL
+    // (un repartidor sin ningún turno cargado en choferes_roster_turno) --
+    // en SQL, NULL no es igual a NULL ni siquiera para un constraint único
+    // (`unique (fecha,nombre,turno)` permite cualquier cantidad de filas
+    // con turno NULL repetido). Cada click de este botón insertaba una
+    // fila NUEVA en vez de actualizar la existente (duplicados reales
+    // encontrados en producción: hasta 9 filas vacías para un mismo
+    // repartidor). Se resuelve haciendo el match a mano, en JS, contra
+    // `filasDelDia` (ya cargado arriba para la poda) en vez de confiarle a
+    // Postgres un ON CONFLICT que no puede funcionar con NULL -- UPDATE
+    // por id para lo que ya existe, INSERT solo para lo que falta de
+    // verdad.
+    const idPorClave = new Map((filasDelDia || []).map(f => [`${f.nombre}::${f.turno || ""}`, f.id]));
+    const paraActualizar = [];
+    const paraInsertar = [];
+    filasNuevas.forEach(r => {
+      const id = idPorClave.get(`${r.nombre}::${r.turno || ""}`);
+      if(id != null) paraActualizar.push({ id, ...r });
+      else paraInsertar.push(r);
+    });
+
+    for(const r of paraActualizar){
+      const { id, fecha: _f, nombre: _n, turno: _t, ...cambios } = r;
+      const { error: errorUpd } = await sb.from("asistencia_diaria").update(cambios).eq("id", id);
+      if(errorUpd){ console.error("Error actualizando repartidor:", errorUpd, r); await mostrarAviso("No se pudo actualizar a todos los repartidores."); return; }
+    }
+    if(paraInsertar.length){
+      const { error: errorIns } = await sb.from("asistencia_diaria").insert(paraInsertar);
+      if(errorIns){ console.error("Error agregando repartidores:", errorIns); await mostrarAviso("No se pudo agregar a todos los repartidores."); return; }
+    }
 
     if(aBorrar.length){
       const { error: errorBorrar } = await sb.from("asistencia_diaria").delete().in("id", aBorrar);
