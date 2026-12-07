@@ -3132,6 +3132,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./js/adm
 // Etapa 3a: fechas/porcentajes compartidos + Dashboard de Envíos, Picking Tamaños y Seguimiento en ruta en js/.
 import { fechaART, limiteDiaART, diaSiguienteStr, fechaArtDeIso, lunesDeSemana } from "./js/core/fechas.js";
 import { registrarNavegador } from "./js/core/navegacion.js";
+import { iniciarChequeoVersion } from "./js/ui/banner-actualizacion.js";
 import { _pct, _fmtPct } from "./js/core/porcentajes.js";
 import { cargarResumenEnvios } from "./js/pantallas/dashboard-envios.js";
 import { statePickingTamanos, cargarPickingTamanosGrid } from "./js/pantallas/picking-tamanos.js";
@@ -3449,6 +3450,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     if(v === "admin") seleccionarModoAdmin(modoAdminActual);
   }
   registrarNavegador(seleccionarVista);
+  iniciarChequeoVersion();
 
   document.querySelectorAll(".nav-item, .nav-subitem").forEach(btn=>{
     btn.addEventListener("click", ()=> seleccionarVista(btn.dataset.vista));
