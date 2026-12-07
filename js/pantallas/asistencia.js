@@ -187,6 +187,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   // Asistencia — mismo singleton que el resto (crearPopoverGenerico), para
   // que no se superponga con "Columnas" ni con ningún otro combo abierto.
   crearPopoverGenerico("popover-filtros-asistencia");
+  crearPopoverGenerico("popover-imprimir-asistencia");
 
   document.querySelectorAll('#vista-repa-asistencia th.ordenable').forEach(th=>{
     th.addEventListener("click", ()=>{
@@ -443,6 +444,13 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
         flecha.classList.remove("activa");
       }
     });
+
+    const totalCargados = stateAsistencia.filas.length;
+    document.getElementById("asistencia-resumen").textContent = totalCargados
+      ? (filas.length === totalCargados
+        ? `Mostrando ${totalCargados} repartidor(es).`
+        : `Mostrando ${filas.length} de ${totalCargados} repartidor(es).`)
+      : "";
 
     const tbody = document.getElementById("tabla-asistencia");
     if(!filas.length){
@@ -722,11 +730,97 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     ventana.onload = () => { ventana.focus(); ventana.print(); };
   }
 
-  document.getElementById("btn-imprimir-rutas").addEventListener("click", async ()=>{
+  // Pedido 2026-12-07: "Imprimir" pasa de una sola acción fija a un menú
+  // con 2 opciones (hojas de ruta pendientes, ya existía, + el nuevo
+  // listado de asistencia confirmada por turno/zona) — se cierra el
+  // popover a mano al elegir una opción, mismo criterio que un combo.
+  function cerrarPopoverImprimirAsistencia(){
+    const panel = document.querySelector("#popover-imprimir-asistencia .panel-filtros-ruta");
+    const btn = document.querySelector("#popover-imprimir-asistencia .btn-filtrar");
+    if(panel) panel.hidden = true;
+    if(btn) btn.setAttribute("aria-expanded", "false");
+  }
+
+  document.getElementById("btn-imprimir-rutas-pendientes").addEventListener("click", async ()=>{
+    cerrarPopoverImprimirAsistencia();
     const pendientes = stateAsistencia.filas.filter(f => f.asiste_soporte && !f.impreso);
     if(!pendientes.length){ await mostrarAviso("No hay asignaciones de ruta pendientes de imprimir (todos los repartidores que asisten ya tienen la suya impresa — podés reimprimir una puntual desde su ícono de Detalle)."); return; }
     if(!(await mostrarConfirmacion(`¿Imprimir las ${pendientes.length} asignación(es) de ruta pendientes? Al terminar de imprimir se marcan automáticamente como "Impreso".`))) return;
     await imprimirAsignacionesDeRuta(pendientes);
+  });
+
+  // Listado de asistencia confirmada, agrupado por turno y zona — pedido
+  // explícito 2026-12-07 (no es una hoja por repartidor como la de rutas,
+  // es una sola planilla para repartir en depósito/soporte).
+  function construirHtmlListadoConfirmados(filas, fechaHoja){
+    const porTurno = new Map();
+    filas.forEach(f => {
+      const turno = f.turno ? f.turno.slice(0, 5) : "Sin turno";
+      if(!porTurno.has(turno)) porTurno.set(turno, new Map());
+      const porZona = porTurno.get(turno);
+      const zona = f.zona ? tituloTexto(f.zona) : "Sin zona";
+      if(!porZona.has(zona)) porZona.set(zona, []);
+      porZona.get(zona).push(f);
+    });
+    const turnosOrdenados = [...porTurno.keys()].sort((a, b) => {
+      if(a === "Sin turno") return 1;
+      if(b === "Sin turno") return -1;
+      return a.localeCompare(b);
+    });
+    const secciones = turnosOrdenados.map(turno => {
+      const porZona = porTurno.get(turno);
+      const zonasHtml = [...porZona.keys()].sort().map(zona => {
+        const choferes = porZona.get(zona);
+        const filasHtml = choferes.map(f => `
+          <tr>
+            <td>${tituloNombre(f.nombre) || "—"}</td>
+            <td>${f.tipo_vehiculo ? tituloTexto(f.tipo_vehiculo) : "—"}</td>
+            <td>${f.localidades ? tituloTexto(f.localidades) : "—"}</td>
+          </tr>
+        `).join("");
+        return `
+          <h3>${zona} <span class="cant">(${choferes.length})</span></h3>
+          <table>
+            <thead><tr><th>Repartidor</th><th>Vehículo</th><th>Localidades</th></tr></thead>
+            <tbody>${filasHtml}</tbody>
+          </table>
+        `;
+      }).join("");
+      return `<section class="turno-seccion"><h2>Turno ${turno}</h2>${zonasHtml}</section>`;
+    }).join("");
+    return `
+      <!doctype html><html><head><meta charset="utf-8"><title>Asistencia confirmada</title>
+      <style>
+        body{font-family:"Nunito",Arial,sans-serif; color:#1a1710; margin:0; padding:36px;}
+        .marca{font-size:15px; font-weight:800; margin-bottom:6px;}
+        .marca-mercado{color:#1a1710;} .marca-packs{color:#F5B106;}
+        h1{font-size:19px; border-bottom:3px solid #F5B106; padding-bottom:12px; margin:0 0 20px;}
+        h2{font-size:16px; margin:26px 0 10px;}
+        h3{font-size:13px; margin:16px 0 6px; color:#555; text-transform:uppercase; letter-spacing:.03em;}
+        h3 .cant{color:#999; font-weight:400; text-transform:none;}
+        table{width:100%; border-collapse:collapse; margin-bottom:6px;}
+        th, td{text-align:left; padding:6px 8px; font-size:13px; border-bottom:1px solid #e3e0d6;}
+        th{color:#777; font-size:11px; text-transform:uppercase; letter-spacing:.03em;}
+        .turno-seccion{page-break-inside:avoid;}
+      </style>
+      </head><body>
+        <div class="marca"><span class="marca-mercado">Mercado</span><span class="marca-packs">Packs</span></div>
+        <h1>Asistencia confirmada por turno y zona — ${fechaHoja.split("-").reverse().join("/")}</h1>
+        ${secciones || "<p>No hay repartidores con asistencia confirmada para esta fecha.</p>"}
+      </body></html>
+    `;
+  }
+
+  document.getElementById("btn-imprimir-listado-confirmados").addEventListener("click", async ()=>{
+    cerrarPopoverImprimirAsistencia();
+    const confirmados = stateAsistencia.filas.filter(f => f.asiste_soporte);
+    if(!confirmados.length){ await mostrarAviso("No hay repartidores con asistencia confirmada para esta fecha."); return; }
+    const ventana = window.open("", "_blank");
+    if(!ventana){ await mostrarAviso("El navegador bloqueó la ventana de impresión. Habilitá los pop-ups para este sitio e intentá de nuevo."); return; }
+    ventana.document.open();
+    ventana.document.write(construirHtmlListadoConfirmados(confirmados, fechaAsistenciaActual()));
+    ventana.document.close();
+    ventana.onload = () => { ventana.focus(); ventana.print(); };
   });
 
   function filaAsistenciaVacia(f){
@@ -753,8 +847,31 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   //      o turno que ya no está en su configuración) se elimina -- pero
   //      solo si está completamente vacía. Si tiene algo cargado, se deja
   //      intacta y se avisa para revisarla a mano.
-  document.getElementById("btn-cargar-repartidores").addEventListener("click", async ()=>{
-    const fecha = fechaAsistenciaActual();
+  // Pedido 2026-12-07: antes había que primero cambiar el campo de fecha
+  // DE ARRIBA (de toda la pantalla) y después tocar este botón — reporte
+  // real: "el usuario no la entiende" (no es obvio que un campo de fecha
+  // ajeno al botón vaya a afectarlo). Se pide el día directamente en un
+  // modal propio del botón, precargado con el día que se está mirando —
+  // si se deja igual, carga/actualiza ese mismo día exactamente como
+  // siempre; si se elige otro, al terminar la pantalla salta a mostrar
+  // ese día (para no dejar un resultado invisible).
+  document.getElementById("btn-cargar-repartidores").addEventListener("click", ()=>{
+    document.getElementById("modal-cargar-repartidores-fecha").value = fechaAsistenciaActual();
+    document.getElementById("modal-cargar-repartidores").hidden = false;
+  });
+  document.getElementById("modal-cargar-repartidores-cancelar").addEventListener("click", ()=>{
+    document.getElementById("modal-cargar-repartidores").hidden = true;
+  });
+  document.getElementById("modal-cargar-repartidores").addEventListener("click", (e)=>{
+    if(e.target.id === "modal-cargar-repartidores") document.getElementById("modal-cargar-repartidores").hidden = true;
+  });
+  document.getElementById("modal-cargar-repartidores-confirmar").addEventListener("click", async ()=>{
+    const fecha = document.getElementById("modal-cargar-repartidores-fecha").value || fechaAsistenciaActual();
+    document.getElementById("modal-cargar-repartidores").hidden = true;
+    await ejecutarCargaRepartidores(fecha);
+  });
+
+  async function ejecutarCargaRepartidores(fecha){
     const fechaFmt = fecha.split("-").reverse().join("/");
     const diaSemana = diaDeSemanaAsistencia(fecha);
     if(diaSemana === 0){ await mostrarAviso(`El ${fechaFmt} es domingo: no hay operación, no se carga nada.`); return; }
@@ -864,8 +981,13 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     if(aBorrar.length) mensaje += ` Se eliminaron ${aBorrar.length} fila(s) vacía(s) que ya no correspondían.`;
     if(obsoletasConDatos.length) mensaje += ` Ojo: ${obsoletasConDatos.join(", ")} ya no corresponde(n), pero tienen datos cargados — revisalos a mano.`;
     await mostrarAviso(mensaje);
-    cargarAsistencia(); // refresca la lista que se está mirando con lo recién cargado
-  });
+    // Si se cargó un día distinto al que se estaba mirando, la pantalla
+    // salta a mostrarlo — si no, el resultado de la carga quedaría
+    // invisible (seguiría viéndose el día de antes, sin nada nuevo).
+    stateAsistencia.fecha = fecha;
+    inputFechaAsistencia.value = fecha;
+    cargarAsistencia();
+  }
 
   // ======================================================================
   // Operación en vivo — pantalla de CONSULTA (no se edita acá, los checks

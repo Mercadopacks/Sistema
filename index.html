@@ -651,6 +651,19 @@
      (border-radius:20px) es exclusiva de los chips seleccionables, nunca de
      un campo donde se escribe o se elige un valor. */
   #rango-envios, #fecha-ruta-wrap, .rango-fechas-envios-listado{display:inline-flex; align-items:center; gap:8px;}
+  /* Pedido 2026-12-07: el botón para limpiar el filtro de "un día
+     específico" de Fallidos queda DENTRO del mismo campo (no al lado, como
+     un botón separado), para que se perciba como un solo selector. */
+  .campo-fecha-con-limpiar{position:relative; display:inline-flex; align-items:center;}
+  .campo-fecha-con-limpiar input[type="date"]{padding-right:28px;}
+  .campo-fecha-con-limpiar button{
+    position:absolute; right:4px; top:50%; transform:translateY(-50%);
+    display:flex; align-items:center; justify-content:center;
+    width:22px; height:22px; border:none; background:transparent; border-radius:6px;
+    color:#999; cursor:pointer; padding:0;
+  }
+  .campo-fecha-con-limpiar button:hover{background:var(--fondo); color:var(--negro);}
+  .campo-fecha-con-limpiar button svg{width:14px; height:14px;}
   /* Pedido 2026-11-21: títulos de columna centrados en la grilla de
      "Envíos" (no cambia las demás tablas del sistema, que siguen
      alineadas a la izquierda por default). */
@@ -864,8 +877,20 @@
     margin-left:3px; width:13px; height:13px;
   }
   #tabla-asistencia-el th.col-estado-asist .mini-info svg{width:8px; height:8px;}
-  .card-header-acciones{display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-bottom:14px;}
+  .card-header-acciones{display:flex; align-items:stretch; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-bottom:14px;}
   .card-header-acciones .chips{margin-bottom:0;}
+  /* Pedido 2026-12-07 (Fallidos y Cambios): el selector de vista (Por
+     repartidor/Por Envíos) queda a la IZQUIERDA de las tarjetas de
+     totales, como una tarjeta más (título arriba, selector abajo, misma
+     altura/estilo que las demás — reusa .kpi-ruta) — y las tarjetas de
+     totales pasan de 4 a 3 columnas reales (eran 3 tarjetas en una grilla
+     pensada para 4, dejando un hueco vacío) para que entre todo sin
+     espacio en blanco sobrante.*/
+  .card-header-acciones .mini-kpis{margin-bottom:0; flex:1;}
+  #mini-kpis-fallidos{grid-template-columns:repeat(3, 1fr);}
+  .kpi-vista-fallidos{min-width:200px; flex-shrink:0; display:flex; flex-direction:column; justify-content:center;}
+  .kpi-vista-fallidos .label svg{width:13px; height:13px;}
+  .kpi-vista-fallidos .combo-filtro{margin-top:2px;}
   .acciones-icono{display:flex; gap:4px;}
   .acciones-icono .btn-icono-chico{
     border:1px solid var(--borde); border-radius:8px; padding:8px;
@@ -1073,6 +1098,34 @@
   }
   .btn-limpiar-filtros:hover{color:var(--negro);}
   .btn-limpiar-filtros svg{width:13px; height:13px;}
+  /* Popover "Imprimir" de Asistencia de Repartidores (pedido 2026-12-07):
+     menú de 2 opciones en vez de un solo botón con una sola acción fija. */
+  .panel-acciones-imprimir{width:250px; padding:6px; gap:2px;}
+  .btn-accion-popover{
+    display:flex; align-items:center; gap:8px; width:100%; text-align:left;
+    background:transparent; border:none; border-radius:6px; padding:9px 10px;
+    font-size:13px; font-weight:600; color:var(--negro); cursor:pointer;
+  }
+  .btn-accion-popover:hover{background:var(--fondo);}
+  .btn-accion-popover svg{width:15px; height:15px; flex-shrink:0; color:#666;}
+  #modal-cargar-repartidores label svg{width:14px; height:14px;}
+  /* Escaneo por pistola en "Por Envíos" de Fallidos y Cambios (pedido
+     2026-12-07) — mismo look que la fila de escaneo del modal de detalle
+     por repartidor (ver #modal-detalle-fallidos). */
+  .fallidos-scan-todos-wrap{display:flex; align-items:center; gap:8px; margin-left:auto; flex-shrink:0;}
+  .fallidos-scan-todos-wrap svg{width:16px; height:16px; color:#777; flex-shrink:0;}
+  .fallidos-scan-todos-wrap input{max-width:260px; margin-bottom:0;}
+  .fallidos-scan-todos-wrap span{font-size:13px; font-weight:700; white-space:nowrap;}
+  /* Pedido 2026-12-07: "Por Envíos" (y el mismo detalle por repartidor,
+     que comparte renderTablaFallidos) se veía con mucha separación entre
+     columnas -- sin ancho explícito, el navegador reparte el espacio
+     sobrante de forma pareja entre TODAS las columnas, dándole lo mismo a
+     "Tipo"/"Estatus" (una palabra corta) que a "Observaciones" (texto
+     libre largo). `width:1% + white-space:nowrap` es el truco estándar de
+     tablas HTML para que una columna se encoja a su contenido real,
+     dejando el espacio sobrante para las columnas de texto libre (Cliente/
+     Localidad/Dirección/Observaciones), que sí lo necesitan. */
+  .tabla-fallidos-compacta th.col-compacta, .tabla-fallidos-compacta td.col-compacta{width:1%; white-space:nowrap;}
   .btn-pendientes.sin-resolver{background:#fdecea; color:#c0392b;}
   .btn-pendientes.gestionado{background:#f0efe9; color:#777;}
   .ruta-alerta-fila{
@@ -1664,10 +1717,18 @@
       </div>
 
       <div id="vista-fallidos" hidden>
-        <div class="mini-kpis" id="mini-kpis-fallidos"></div>
-        <div class="chips" id="modo-fallidos">
-          <button class="chip activo" data-modo-fallidos="repartidor">Por repartidor</button>
-          <button class="chip" data-modo-fallidos="todos">Por Envíos</button>
+        <div class="card-header-acciones">
+          <div class="kpi-ruta kpi-vista-fallidos">
+            <div class="label"><i data-lucide="layout-list"></i>Vista</div>
+            <div class="combo-filtro" id="combo-modo-fallidos">
+              <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Por repartidor</button>
+              <ul class="combo-filtro-lista" role="listbox" hidden>
+                <li data-valor="repartidor" aria-selected="true">Por repartidor</li>
+                <li data-valor="todos">Por Envíos</li>
+              </ul>
+            </div>
+          </div>
+          <div class="mini-kpis" id="mini-kpis-fallidos"></div>
         </div>
 
         <!-- Modo "Por repartidor" (default) — pantalla principal pedida
@@ -1712,9 +1773,13 @@
           </div>
         </div>
 
-        <div class="card" id="fallidos-card-principal">
+        <div class="card" id="fallidos-card-principal" hidden>
           <div class="buscar-mas-filtrar" id="fallidos-buscar-wrap">
             <input id="buscar-fallidos" class="buscador" placeholder="Buscar por repartidor, cliente, localidad o tracking…" />
+            <span class="campo-fecha-con-limpiar">
+              <input type="date" id="fallidos-dia" title="Filtrar por un día específico (Fecha Mercadopacks). Vacío = traer todo." />
+              <button type="button" id="btn-fallidos-dia-limpiar" title="Quitar filtro de día (traer todo)" hidden><i data-lucide="x"></i></button>
+            </span>
             <div class="combo-filtro" id="popover-filtros-fallidos">
               <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">
                 <i data-lucide="sliders-horizontal"></i>Filtrar
@@ -1750,38 +1815,38 @@
                     </ul>
                   </div>
                 </div>
-                <div class="panel-filtros-ruta-campo">Antigüedad
-                  <div class="combo-filtro" id="combo-rango-fallidos">
-                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Últimos 30 días</button>
-                    <ul class="combo-filtro-lista" role="listbox" hidden>
-                      <li data-valor="30" aria-selected="true">Últimos 30 días</li>
-                      <li data-valor="90">Últimos 90 días</li>
-                      <li data-valor="0">Todo el historial</li>
-                    </ul>
-                  </div>
-                </div>
               </div>
             </div>
             <button type="button" class="btn-filtrar" id="btn-cerrar-seleccionados-fallidos" hidden><i data-lucide="check-check"></i>Cerrar seleccionados (<span id="fallidos-seleccionados-count">0</span>)</button>
             <button type="button" class="btn-filtrar" id="btn-agregar-duplicado"><i data-lucide="copy-plus"></i>Marcar duplicado</button>
+            <!-- Pedido 2026-12-07: mismo escaneo por pistola que ya existía
+                 adentro del detalle de un repartidor, acá acotado a TODOS
+                 los pendientes -- útil cuando no se sabe de entrada quién
+                 es el repartidor del paquete. Misma línea que los demás
+                 botones, empujado a la derecha. -->
+            <div class="fallidos-scan-todos-wrap">
+              <i data-lucide="scan-line"></i>
+              <input type="text" id="fallidos-scan-todos-input" class="buscador" placeholder="Escanear código del paquete (pistola)…" autocomplete="off" />
+              <span id="fallidos-scan-todos-feedback"></span>
+            </div>
           </div>
-          <div class="tabla-scroll" id="tabla-fallidos-scroll">
+          <div class="tabla-scroll tabla-fallidos-compacta" id="tabla-fallidos-scroll">
             <table>
               <thead>
                 <tr>
-                  <th style="text-align:center;"><input type="checkbox" id="check-todos-fallidos" title="Seleccionar todos" /></th>
-                  <th>Antigüedad</th>
-                  <th>Fecha MercadoPacks</th>
-                  <th>Tracking</th>
+                  <th class="col-compacta" style="text-align:center;"><input type="checkbox" id="check-todos-fallidos" title="Seleccionar todos" /></th>
+                  <th class="col-compacta">Antigüedad</th>
+                  <th class="col-compacta">Fecha MercadoPacks</th>
+                  <th class="col-compacta">Tracking</th>
                   <th>Cliente</th>
                   <th>Localidad</th>
                   <th>Dirección</th>
                   <th>Repartidor</th>
-                  <th>Origen</th>
+                  <th class="col-compacta">Origen</th>
                   <th>Estado</th>
-                  <th>Tipo</th>
-                  <th>Destino</th>
-                  <th>Estatus</th>
+                  <th class="col-compacta">Tipo</th>
+                  <th class="col-compacta">Destino</th>
+                  <th class="col-compacta">Estatus</th>
                   <th>Observaciones</th>
                   <th class="col-opciones">Opciones</th>
                 </tr>
@@ -2129,10 +2194,19 @@
             </div>
             <div class="acciones-icono">
               <button type="button" class="btn-icono-chico" id="btn-cargar-repartidores" title="Cargar repartidores"><i data-lucide="calendar-plus"></i></button>
-              <button type="button" class="btn-icono-chico" id="btn-imprimir-rutas" title="Imprimir hojas de ruta pendientes"><i data-lucide="printer"></i></button>
+              <div class="combo-filtro" id="popover-imprimir-asistencia">
+                <button type="button" class="btn-icono-chico btn-filtrar" aria-haspopup="true" aria-expanded="false" title="Imprimir">
+                  <i data-lucide="printer"></i>
+                </button>
+                <div class="panel-filtros-ruta panel-acciones-imprimir" hidden>
+                  <button type="button" class="btn-accion-popover" id="btn-imprimir-rutas-pendientes"><i data-lucide="route"></i>Hojas de ruta pendientes</button>
+                  <button type="button" class="btn-accion-popover" id="btn-imprimir-listado-confirmados"><i data-lucide="list-checks"></i>Listado de asistencia confirmada</button>
+                </div>
+              </div>
               <button type="button" class="btn-icono-chico" id="btn-agregar-chofer" title="Agregar repartidor"><i data-lucide="plus"></i></button>
             </div>
           </div>
+          <div class="texto-muted" id="asistencia-resumen" style="margin-bottom:8px;"></div>
           <div class="tabla-scroll tabla-scroll-asistencia">
             <table id="tabla-asistencia-el">
               <thead>
@@ -3010,6 +3084,19 @@
   </div>
 </div>
 
+<div class="modal-overlay" id="modal-cargar-repartidores" hidden style="z-index:1100;">
+  <div class="modal-card" style="max-width:380px; text-align:left;">
+    <h3 style="margin:0 0 14px;">Cargar repartidores</h3>
+    <p style="margin:0 0 14px; font-size:13px; color:#666; line-height:1.5;">Elegí el día a cargar. Si tiene repartidores cargados, se actualizan (se agregan los nuevos, se corrigen los datos y se sacan los que ya no correspondan) — no se duplica nada.</p>
+    <label class="label-con-icono" style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:#555; margin-bottom:6px;"><i data-lucide="calendar"></i>Día a cargar</label>
+    <input type="date" id="modal-cargar-repartidores-fecha" style="width:100%; margin-bottom:18px;" />
+    <div style="display:flex; justify-content:flex-end; gap:10px;">
+      <button type="button" class="btn-secundario-modal" id="modal-cargar-repartidores-cancelar">Cancelar</button>
+      <button type="button" class="btn-primario" id="modal-cargar-repartidores-confirmar">Cargar</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-aviso" hidden style="z-index:1100;">
   <div class="modal-card" style="max-width:380px; text-align:left;">
     <p id="modal-aviso-texto" style="margin:0 0 20px; font-size:14px; color:var(--negro); line-height:1.5;"></p>
@@ -3032,22 +3119,22 @@
       <span id="fallidos-scan-feedback" style="font-size:13px; font-weight:700;"></span>
       <button type="button" class="btn-filtrar" id="btn-cerrar-seleccionados-fallidos-detalle" hidden><i data-lucide="check-check"></i>Cerrar seleccionados (<span id="fallidos-detalle-seleccionados-count">0</span>)</button>
     </div>
-    <div class="tabla-scroll">
+    <div class="tabla-scroll tabla-fallidos-compacta">
       <table>
         <thead>
           <tr>
-            <th style="text-align:center;"><input type="checkbox" id="check-todos-fallidos-detalle" title="Seleccionar todos" /></th>
-            <th>Antigüedad</th>
-            <th>Fecha MercadoPacks</th>
-            <th>Tracking</th>
+            <th class="col-compacta" style="text-align:center;"><input type="checkbox" id="check-todos-fallidos-detalle" title="Seleccionar todos" /></th>
+            <th class="col-compacta">Antigüedad</th>
+            <th class="col-compacta">Fecha MercadoPacks</th>
+            <th class="col-compacta">Tracking</th>
             <th>Cliente</th>
             <th>Localidad</th>
             <th>Dirección</th>
-            <th>Origen</th>
+            <th class="col-compacta">Origen</th>
             <th>Estado</th>
-            <th>Tipo</th>
-            <th>Destino</th>
-            <th>Estatus</th>
+            <th class="col-compacta">Tipo</th>
+            <th class="col-compacta">Destino</th>
+            <th class="col-compacta">Estatus</th>
             <th>Observaciones</th>
             <th class="col-opciones">Opciones</th>
           </tr>

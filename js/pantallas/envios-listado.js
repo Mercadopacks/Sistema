@@ -8,7 +8,7 @@ import { crearComboGenerico, crearPopoverGenerico, agregarOpcionesCombo } from "
 import { abmCordones } from "../admin/abm-simple.js";
 import { abmLocalidades } from "../admin/abm-localidades.js";
 import { fechaART, limiteDiaART, diaSiguienteStr, lunesDeSemana } from "../core/fechas.js";
-import { stateFallidos, tieneLogisticaInversaReal, cargarNombresPorLightdataId, nombreRepartidorFallido, direccionDe, cordonDe } from "./fallidos.js";
+import { stateFallidos, esCambioEnvio, cargarNombresPorLightdataId, nombreRepartidorFallido, direccionDe, cordonDe } from "./fallidos.js";
 import { catalogos, nombreCliente } from "../core/catalogos.js";
 import { stateSesion } from "../core/sesion.js";
 
@@ -149,8 +149,7 @@ import { stateSesion } from "../core/sesion.js";
     const e = stateEnviosListado.filas.find(x => String(x.id_interno) === String(id));
     if(!e) return;
     document.getElementById("modal-detalle-envio-titulo").textContent = `Envío — ${e.tracking || e.id_interno}`;
-    const esCambio = e.logistica_inversa_real === true
-      || (e.logistica_inversa_real == null && tieneLogisticaInversaReal(e.logistica_inversa));
+    const esCambio = esCambioEnvio(e);
     const campos = [
       { icono: "hash", label: "Tracking", valor: e.tracking || "—" },
       { icono: "shopping-cart", label: "ID de venta", valor: e.id_venta_ml || "—" },

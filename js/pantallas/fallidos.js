@@ -7,7 +7,7 @@ import { formatearFechaHora, tituloTexto, tituloNombre } from "../core/formato.j
 import { mostrarAviso } from "../ui/dialogos.js";
 import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
-import { fechaART, fechaArtDeIso } from "../core/fechas.js";
+import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/fechas.js";
 
   // ======================================================================
   // Fallidos y Cambios — reemplaza la planilla "Seguimiento Fallidos y
@@ -48,7 +48,13 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     // plano de siempre, con los chips Fallido/Cambio para filtrar.
     modo: "repartidor", choferSeleccionado: null, choferSeleccionadoNombre: null, searchRepartidor: "", tipoRepartidor: "todos",
     sortChofer: { key: "diasMax", dir: "desc" },
-    tipo: "todos", destino: "", estatus: "pendiente", rangoDias: 30, search: "",
+    // Pedido 2026-12-07 (2da vuelta): ni el combo de presets ("Antigüedad":
+    // Últimos 30/90 días/Todo) ni el rango Desde/Hasta funcionaban como se
+    // esperaba -- el usuario pidió algo más simple: por default TRAE TODO
+    // (sin recorte de fecha) y, si hace falta, se filtra por UN DÍA
+    // puntual (no un rango) -- `diaEspecifico` vacío = sin filtro de
+    // fecha, traer todo el historial.
+    tipo: "todos", destino: "", estatus: "pendiente", diaEspecifico: "", search: "",
     mapeo: {}, umbrales: { pedir: 2, prioridad: 3, revisar: 5 }, filas: [],
     nombresPorLightdataId: {}, // lightdata_id -> nombre (choferes_roster), ver cargarNombresPorLightdataId()
     lightdataIdPorNombre: {}, // nombre normalizado -> lightdata_id (mapa inverso, mismo origen)
@@ -185,18 +191,42 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     return v !== "" && v !== "no" && v !== "n/a" && v !== "na";
   }
 
+  // Distinto de tieneLogisticaInversaReal(): acá importa solo el caso
+  // explícito ("No"/"N/A"), no el vacío/null (que no es una señal, es
+  // simplemente dato faltante y tiene que seguir cayendo en Observaciones
+  // como mejor esfuerzo).
+  function logisticaInversaDiceNoExplicito(valor){
+    const v = (valor || "").trim().toLowerCase();
+    return v === "no" || v === "n/a" || v === "na";
+  }
+
   // `envio.logistica_inversa_real` (booleano, completado por
   // vincular_choferes_envios.py contra el filtro real de Lightdata —
   // 0=No/1=Sí/2=Todos, confirmado confiable 2026-11-19, ver
-  // lightdata_api_envios.md) es la fuente de verdad. Null = todavía no se
-  // procesó ese envío con el fix nuevo (histórico o recién publicado) —
-  // ahí cae al texto libre como mejor esfuerzo, ya corregido para no
-  // contar "No" como señal.
-  function determinarTipoDestinoFallido(envio){
-    const esCambio = envio.logistica_inversa_real === true
+  // lightdata_api_envios.md) normalmente pesa más que el texto libre. Null
+  // = todavía no se procesó ese envío con el fix nuevo (histórico o
+  // recién publicado) — ahí cae al texto libre como mejor esfuerzo, ya
+  // corregido para no contar "No" como señal.
+  //
+  // Bug real 2026-12-07 (reportado con el tracking 3067, Flia HDC Group):
+  // un caso real tenía logistica_inversa_real=true (el filtro de Lightdata
+  // lo marcó) pero el campo crudo "Logistica Inversa" decía "No" explícito
+  // -- y confirmado con el usuario que NO era un cambio real. Pedido
+  // explícito: un "No"/"N/A" EXPLÍCITO en el campo crudo gana siempre,
+  // por encima de logistica_inversa_real y de la palabra suelta en
+  // Observaciones -- nunca se clasifica como Cambio en ese caso. Exportada
+  // (no solo usada acá) porque envios-listado.js arma su propio badge
+  // "Logística inversa: Sí/No" en el detalle de un envío con la misma
+  // cuenta — tiene que coincidir siempre con lo que dice esta pantalla.
+  export function esCambioEnvio(envio){
+    if(logisticaInversaDiceNoExplicito(envio.logistica_inversa)) return false;
+    return envio.logistica_inversa_real === true
       || (envio.logistica_inversa_real == null && tieneLogisticaInversaReal(envio.logistica_inversa))
       || /cambio/i.test(envio.observaciones || "");
-    if(esCambio) return { tipo: "Cambio", destino: "Devolver a tienda" };
+  }
+
+  function determinarTipoDestinoFallido(envio){
+    if(esCambioEnvio(envio)) return { tipo: "Cambio", destino: "Devolver a tienda" };
     return stateFallidos.mapeo[envio.estado] || null;
   }
 
@@ -209,17 +239,35 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     return { label: "Normal", color: "verde" };
   }
 
+  // Pedido 2026-12-07 ("no puede ser que tarde tanto"): `parametros_fallidos_mapeo`
+  // y `parametros_alertas_fallidos` son 2 tablas chicas, de configuración,
+  // que casi no cambian -- pero `cargarMapeoFallidos()` estaba en el
+  // camino CRÍTICO y SERIAL de cada entrada a la pantalla (Query A no
+  // puede armarse sin conocer los `estados` del mapeo). Se cachean en
+  // memoria durante la sesión: a partir de la 2da vez que se entra a la
+  // pantalla, esa ida y vuelta a la red desaparece del camino crítico por
+  // completo. Se invalidan solas apenas se guarda algo en Configuración →
+  // Fallidos (ver invalidarCache*() más abajo, usadas desde fallidos-config.js).
+  let mapeoCacheValido = false;
+  let umbralesCacheValido = false;
+  export function invalidarCacheMapeoFallidos(){ mapeoCacheValido = false; }
+  export function invalidarCacheUmbralesFallidos(){ umbralesCacheValido = false; }
+
   async function cargarMapeoFallidos(){
+    if(mapeoCacheValido) return;
     const { data, error } = await sb.from("parametros_fallidos_mapeo").select("estado,tipo,destino");
     if(error){ console.error("Error cargando parametros_fallidos_mapeo:", error); stateFallidos.mapeo = {}; return; }
     stateFallidos.mapeo = {};
     (data || []).forEach(m => { stateFallidos.mapeo[m.estado] = { tipo: m.tipo, destino: m.destino }; });
+    mapeoCacheValido = true;
   }
 
   async function cargarUmbralesFallidos(){
+    if(umbralesCacheValido) return;
     const { data, error } = await sb.from("parametros_alertas_fallidos").select("clave,valor_dias");
     if(error){ console.error("Error cargando parametros_alertas_fallidos:", error); return; }
     (data || []).forEach(u => { if(u.clave in stateFallidos.umbrales) stateFallidos.umbrales[u.clave] = u.valor_dias; });
+    umbralesCacheValido = true;
   }
 
   // Bug real 2026-11-19: `envios.chofer_lightdata_id` se completa en vivo
@@ -284,7 +332,17 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
   export async function cargarFallidos(){
     const medir = medidorTiempos();
     stateFallidos.seleccionados.clear(); // datos frescos: las filas viejas ya no son válidas
-    const cutoff = stateFallidos.rangoDias ? fechaART(-stateFallidos.rangoDias) : null;
+    // Pedido 2026-12-07 (2da vuelta): sin día elegido, SIN filtro de fecha
+    // -- trae todo el historial. Con un día elegido, se filtra ESE día
+    // completo (medianoche ART a medianoche ART del día siguiente, mismo
+    // patrón que ya usa Envíos con limiteDiaART/diaSiguienteStr) -- nunca
+    // un `.lte()` contra una fecha pelada, que Postgres interpreta como
+    // medianoche UTC (3hs antes que ART) y cortaba datos del día elegido.
+    const dia = stateFallidos.diaEspecifico || null;
+    const desde = dia ? limiteDiaART(dia) : null;
+    const hasta = dia ? limiteDiaART(diaSiguienteStr(dia)) : null;
+    const desdeCreatedAt = dia ? dia + "T00:00:00Z" : null;
+    const hastaCreatedAt = dia ? diaSiguienteStr(dia) + "T00:00:00Z" : null;
 
     // mapeo/umbrales/nombres NO se esperan los 3 juntos antes de recién
     // empezar a armar D/B (como antes) — eso los hacía esperar de más sin
@@ -310,7 +368,8 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     const construirQD = () => {
       let q = sb.from("envios").select(COLUMNAS_ENVIO_FALLIDOS)
         .or("logistica_inversa_real.eq.true,and(logistica_inversa.not.is.null,logistica_inversa.not.ilike.no),observaciones.ilike.%cambio%");
-      if(cutoff) q = q.gte("fecha_mercadopacks", cutoff);
+      if(desde) q = q.gte("fecha_mercadopacks", desde);
+      if(hasta) q = q.lt("fecha_mercadopacks", hasta);
       return q;
     };
     const qDPromise = traerTodasLasPaginas(construirQD);
@@ -326,7 +385,8 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     // devuelta no es estable sin orden). Mismo patrón que ya usa Query D.
     const construirQB = () => {
       let q = sb.from("fallidos_seguimiento").select("*");
-      if(cutoff) q = q.gte("created_at", cutoff + "T00:00:00Z");
+      if(desdeCreatedAt) q = q.gte("created_at", desdeCreatedAt);
+      if(hastaCreatedAt) q = q.lt("created_at", hastaCreatedAt);
       return q;
     };
     const qBPromise = traerTodasLasPaginas(construirQB);
@@ -349,7 +409,8 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     // fallido superan las 1000 filas.
     const construirQA = () => {
       let q = sb.from("envios").select(COLUMNAS_ENVIO_FALLIDOS).in("estado", estados);
-      if(cutoff) q = q.gte("fecha_mercadopacks", cutoff);
+      if(desde) q = q.gte("fecha_mercadopacks", desde);
+      if(hasta) q = q.lt("fecha_mercadopacks", hasta);
       return q;
     };
     const qAPromise = traerTodasLasPaginas(construirQA);
@@ -424,10 +485,9 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     // vacío -> nombreRepartidorFallido() cae al texto crudo de "cadete")
     // alcanzan para un primer render correcto. Se re-renderiza solo una vez
     // que ya están, para que los nombres/alertas terminen de acomodarse.
-    Promise.all([umbralesPromise, nombresPromise]).then(()=>{
+    const umbralesNombresPromise = Promise.all([umbralesPromise, nombresPromise]).then(()=>{
       renderFallidos();
       medir.marcar("umbrales+nombres resueltos (re-render)");
-      medir.imprimir();
     });
 
     // Casos cerrados cuyo envío ya no aparece en A ni en D (ej. "descontar"
@@ -447,13 +507,18 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
         if(error) errC = error;
         else enviosC.push(...(data || []));
       }
-      if(errC){ console.error("Error cargando envíos de casos cerrados sin match en A/D:", errC); return; }
+      if(errC){ console.error("Error cargando envíos de casos cerrados sin match en A/D:", errC); await umbralesNombresPromise; return; }
       enviosC.forEach(e => { enviosById[e.id_interno] = e; });
       stateFallidos.filas = construirFilas();
       renderFallidos();
       medir.marcar(`casos cerrados sin match agregados (+${enviosC.length})`);
-      medir.imprimir();
     }
+
+    // Se espera también esto antes de imprimir el resumen de tiempos (antes
+    // quedaba colgado, sin await) -- no bloquea nada de arriba, que sigue
+    // disparado en paralelo desde el principio.
+    await umbralesNombresPromise;
+    medir.imprimir();
   }
 
   function renderKpisFallidos(filas){
@@ -581,21 +646,26 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     return null;
   }
 
-  async function procesarEscaneoFallido(raw){
-    const feedback = document.getElementById("fallidos-scan-feedback");
+  // Pedido 2026-12-07: el mismo escaneo que ya existía adentro del detalle
+  // de un repartidor (acotado a SUS pendientes) hacía falta también en
+  // "Por Envíos" (acotado a TODOS los pendientes) — a veces no se sabe de
+  // entrada quién es el repartidor y es más rápido escanear el paquete que
+  // buscarlo a mano. `pendientes`/`feedbackId`/`inputId`/`sinMatchMensaje`
+  // generalizan la función para que ambos lugares compartan la misma
+  // lógica (extracción de código, guardado optimista, reconciliación) sin
+  // duplicarla.
+  async function procesarEscaneoFallido(raw, { pendientes, feedbackId, inputId, sinMatchMensaje }){
+    const feedback = document.getElementById(feedbackId);
     const extraido = extraerIdDeCodigoEscaneado(raw);
     if(!extraido){
       feedback.style.color = "#c0392b";
       feedback.textContent = `Código no reconocido: "${raw.slice(0, 40)}"`;
       return;
     }
-    const pendientesRepa = stateFallidos.filas.filter(f =>
-      claveRepartidorEnvio(f.envio) === stateFallidos.choferSeleccionado && f.estatus === "pendiente"
-    );
-    const fila = pendientesRepa.find(f => String(f.envio[extraido.campo] || "").trim() === extraido.valor);
+    const fila = pendientes.find(f => String(f.envio[extraido.campo] || "").trim() === extraido.valor);
     if(!fila){
       feedback.style.color = "#c0392b";
-      feedback.textContent = `No se encontró "${extraido.valor}" entre los pendientes de este repartidor.`;
+      feedback.textContent = sinMatchMensaje(extraido.valor);
       return;
     }
     const payload = {
@@ -643,7 +713,7 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     feedback.style.color = "#1e7e3c";
     feedback.textContent = `✓ ${fila.envio.tracking || fila.envio.id_interno} → Recibido en planta.`;
     cargarFallidos(); // reconciliación en segundo plano, no bloquea el feedback
-    document.getElementById("fallidos-scan-input").focus();
+    document.getElementById(inputId).focus();
   }
 
   document.getElementById("fallidos-scan-input").addEventListener("keydown", (e)=>{
@@ -652,7 +722,26 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     const valor = e.target.value.trim();
     e.target.value = "";
     if(!valor) return;
-    procesarEscaneoFallido(valor);
+    const pendientesRepa = stateFallidos.filas.filter(f =>
+      claveRepartidorEnvio(f.envio) === stateFallidos.choferSeleccionado && f.estatus === "pendiente"
+    );
+    procesarEscaneoFallido(valor, {
+      pendientes: pendientesRepa, feedbackId: "fallidos-scan-feedback", inputId: "fallidos-scan-input",
+      sinMatchMensaje: (v) => `No se encontró "${v}" entre los pendientes de este repartidor.`,
+    });
+  });
+
+  document.getElementById("fallidos-scan-todos-input").addEventListener("keydown", (e)=>{
+    if(e.key !== "Enter") return;
+    e.preventDefault();
+    const valor = e.target.value.trim();
+    e.target.value = "";
+    if(!valor) return;
+    const pendientes = stateFallidos.filas.filter(f => f.estatus === "pendiente");
+    procesarEscaneoFallido(valor, {
+      pendientes, feedbackId: "fallidos-scan-todos-feedback", inputId: "fallidos-scan-todos-input",
+      sinMatchMensaje: (v) => `No se encontró "${v}" entre los pendientes.`,
+    });
   });
 
   // La dirección vive en envios_contacto_destinatario (separada de envios
@@ -700,19 +789,19 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
       const clave = claveSeleccionFallido(f);
       return `
       <tr>
-        <td style="text-align:center;"><input type="checkbox" class="check-fila-fallido" data-clave="${clave}" ${stateFallidos.seleccionados.has(clave) ? "checked" : ""} /></td>
-        <td><span class="badge ${alerta.color}">${f.dias === null ? "—" : f.dias + " d"} · ${alerta.label}</span></td>
-        <td>${formatearFechaHora(f.envio.fecha_mercadopacks)}</td>
-        <td>${f.envio.tracking || "—"}</td>
+        <td class="col-compacta" style="text-align:center;"><input type="checkbox" class="check-fila-fallido" data-clave="${clave}" ${stateFallidos.seleccionados.has(clave) ? "checked" : ""} /></td>
+        <td class="col-compacta"><span class="badge ${alerta.color}">${f.dias === null ? "—" : f.dias + " d"} · ${alerta.label}</span></td>
+        <td class="col-compacta">${formatearFechaHora(f.envio.fecha_mercadopacks)}</td>
+        <td class="col-compacta">${f.envio.tracking || "—"}</td>
         <td>${tituloTexto(f.envio.cliente) || "—"}</td>
         <td>${tituloTexto(f.envio.localidad) || "—"}</td>
         <td class="texto-muted">${direccionDe(f.envio)}</td>
         ${incluirRepartidor ? `<td>${tituloNombre(nombreRepartidorFallido(f.envio))}</td>` : ""}
-        <td>${tituloTexto(origen)}</td>
+        <td class="col-compacta">${tituloTexto(origen)}</td>
         <td>${tituloTexto(f.envio.estado) || "—"}${f.duplicado ? ' <span class="badge gris">Duplicado</span>' : ""}</td>
-        <td>${f.tipo}</td>
-        <td>${f.destino}</td>
-        <td><span class="badge ${f.estatus === "pendiente" ? "amarillo" : "verde"}">${ESTATUS_LABEL_FALLIDOS[f.estatus]}</span></td>
+        <td class="col-compacta">${f.tipo}</td>
+        <td class="col-compacta">${f.destino}</td>
+        <td class="col-compacta"><span class="badge ${f.estatus === "pendiente" ? "amarillo" : "verde"}">${ESTATUS_LABEL_FALLIDOS[f.estatus]}</span></td>
         <td class="texto-muted">${(f.seguimiento && f.seguimiento.observaciones) || "—"}</td>
         <td class="col-opciones">
           <button type="button" class="btn-icono-chico editar" data-id-interno="${idInterno}" data-id-seg="${idSeg}" title="Cambiar estatus"><i data-lucide="pencil"></i></button>
@@ -861,14 +950,15 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
     renderTablaFallidos(filas, "tabla-fallidos", { incluirRepartidor: true, colspanVacio: 15, checkTodosId: "check-todos-fallidos", btnCerrarId: "btn-cerrar-seleccionados-fallidos", countId: "fallidos-seleccionados-count" });
   }
 
-  document.querySelectorAll("#modo-fallidos .chip").forEach(btn=>{
-    btn.addEventListener("click", ()=>{
-      document.querySelectorAll("#modo-fallidos .chip").forEach(b=>b.classList.toggle("activo", b===btn));
-      stateFallidos.modo = btn.dataset.modoFallidos;
-      stateFallidos.choferSeleccionado = null;
-      aplicarModoFallidos();
-      renderFallidos();
-    });
+  // Pedido 2026-12-07: los chips "Por repartidor"/"Por Envíos" (que vivían
+  // sueltos arriba de las tarjetas de totales) pasan a un combo único, en
+  // la misma línea que las tarjetas — mismo singleton que el resto
+  // (crearComboGenerico), reemplaza el toggle manual de clase ".activo".
+  crearComboGenerico("combo-modo-fallidos", (valor)=>{
+    stateFallidos.modo = valor;
+    stateFallidos.choferSeleccionado = null;
+    aplicarModoFallidos();
+    renderFallidos();
   });
   document.getElementById("buscar-fallidos-repartidor").addEventListener("input", (e)=>{
     stateFallidos.searchRepartidor = e.target.value.trim().toLowerCase();
@@ -900,7 +990,25 @@ import { fechaART, fechaArtDeIso } from "../core/fechas.js";
   crearComboGenerico("combo-tipo-fallidos", (valor)=>{ stateFallidos.tipo = valor; renderFallidos(); });
   crearComboGenerico("combo-destino-fallidos", (valor)=>{ stateFallidos.destino = valor; renderFallidos(); });
   crearComboGenerico("combo-estatus-fallidos", (valor)=>{ stateFallidos.estatus = valor; renderFallidos(); });
-  crearComboGenerico("combo-rango-fallidos", (valor)=>{ stateFallidos.rangoDias = Number(valor); cargarFallidos(); });
+  // Pedido 2026-12-07 (2da vuelta): reemplaza el rango Desde/Hasta (traía
+  // datos cortados por el límite de "hasta") por un único campo de día
+  // específico sobre Fecha Mercadopacks, en la misma línea que los demás
+  // botones. Vacío = sin filtro de fecha, trae todo el historial.
+  const inputFallidosDia = document.getElementById("fallidos-dia");
+  const btnFallidosDiaLimpiar = document.getElementById("btn-fallidos-dia-limpiar");
+  inputFallidosDia.value = stateFallidos.diaEspecifico;
+  btnFallidosDiaLimpiar.hidden = !stateFallidos.diaEspecifico;
+  inputFallidosDia.addEventListener("change", (e)=>{
+    stateFallidos.diaEspecifico = e.target.value || "";
+    btnFallidosDiaLimpiar.hidden = !stateFallidos.diaEspecifico;
+    cargarFallidos();
+  });
+  btnFallidosDiaLimpiar.addEventListener("click", ()=>{
+    stateFallidos.diaEspecifico = "";
+    inputFallidosDia.value = "";
+    btnFallidosDiaLimpiar.hidden = true;
+    cargarFallidos();
+  });
 
   function abrirEdicionFallido(idInterno, idSeg){
     const fila = stateFallidos.filas.find(f =>

@@ -6,6 +6,7 @@ import { sb } from "../core/supabase.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
 import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
+import { invalidarCacheMapeoFallidos, invalidarCacheUmbralesFallidos } from "../pantallas/fallidos.js";
 
   // ----- Administración: mapeo Estado->Tipo/Destino y umbrales de días -----
   let adminFallidosMapeoData = [];
@@ -63,6 +64,7 @@ import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
       const { data, error } = await sb.from("parametros_fallidos_mapeo").insert(vals).select().single();
       if(error){ await mostrarAviso("No se pudo guardar (¿ese estado ya está mapeado?)."); return false; }
       adminFallidosMapeoData.push(data);
+      invalidarCacheMapeoFallidos();
       renderAdminFallidosMapeo();
     });
   });
@@ -76,6 +78,7 @@ import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
         const { error } = await sb.from("parametros_fallidos_mapeo").update(vals).eq("id", id);
         if(error){ await mostrarAviso("No se pudo guardar."); return false; }
         Object.assign(fila, vals);
+        invalidarCacheMapeoFallidos();
         renderAdminFallidosMapeo();
       });
     }
@@ -85,6 +88,7 @@ import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
       const { error } = await sb.from("parametros_fallidos_mapeo").delete().eq("id", id);
       if(error){ await mostrarAviso("No se pudo borrar."); return; }
       adminFallidosMapeoData = adminFallidosMapeoData.filter(f => f.id !== id);
+      invalidarCacheMapeoFallidos();
       renderAdminFallidosMapeo();
     }
   });
@@ -125,6 +129,7 @@ import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
       const { error } = await sb.from("parametros_alertas_fallidos").update({ valor_dias: valor }).eq("clave", clave);
       if(error){ await mostrarAviso("No se pudo guardar."); return false; }
       fila.valor_dias = valor;
+      invalidarCacheUmbralesFallidos();
       renderAdminFallidosAlertas();
     });
   });
