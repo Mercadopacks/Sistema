@@ -746,7 +746,11 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     const diaSemana = diaDeSemanaAsistencia(fecha);
     if(diaSemana === 0){ await mostrarAviso(`El ${fechaFmt} es domingo: no hay operación, no se carga nada.`); return; }
 
-    const query = sb.from("choferes_roster").select("id,nombre,tipo_vehiculo,asiste_sabado,es_backup,lightdata_id").eq("convocar", true);
+    // Pedido 2026-12-10: "convocar" decide A QUIÉN de los repartidores
+    // ACTIVOS se llama hoy -- un repartidor inactivo (ya no trabaja acá)
+    // nunca debe aparecer, sin importar lo que diga "convocar" (quedó en
+    // true por default para todos al migrar la columna).
+    const query = sb.from("choferes_roster").select("id,nombre,tipo_vehiculo,asiste_sabado,es_backup,lightdata_id").eq("activo", true).eq("convocar", true);
     const { data: roster, error } = diaSemana === 6 ? await query.eq("asiste_sabado", true) : await query;
     if(error){ console.error("Error cargando choferes_roster:", error); await mostrarAviso("No se pudo cargar el roster."); return; }
     if(!roster || !roster.length){ await mostrarAviso("No hay repartidores convocados en el roster para cargar."); return; }
@@ -962,6 +966,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   document.getElementById("btn-agregar-chofer").addEventListener("click", async ()=>{
     const { data: roster, error: errorRoster } = await sb.from("choferes_roster")
       .select("id,nombre,tipo_vehiculo,lightdata_id")
+      .eq("activo", true)
       .eq("convocar", true)
       .order("nombre");
     if(errorRoster){ console.error("Error cargando choferes_roster:", errorRoster); await mostrarAviso("No se pudo cargar el roster."); return; }
