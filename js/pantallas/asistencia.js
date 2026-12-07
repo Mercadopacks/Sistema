@@ -837,10 +837,18 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
       else paraInsertar.push(r);
     });
 
-    for(const r of paraActualizar){
-      const { id, fecha: _f, nombre: _n, turno: _t, ...cambios } = r;
-      const { error: errorUpd } = await sb.from("asistencia_diaria").update(cambios).eq("id", id);
-      if(errorUpd){ console.error("Error actualizando repartidor:", errorUpd, r); await mostrarAviso("No se pudo actualizar a todos los repartidores."); return; }
+    // Bug real 2026-12-10 (reportado: "se queda cargando mucho tiempo y no
+    // borra nada"): actualizar de a UNA fila por vez, esperando cada ida y
+    // vuelta a la red antes de seguir con la siguiente, es impracticable
+    // con 200+ repartidores (varios minutos, y si cualquiera fallaba --
+    // ej. el bug de formato de turno de arriba -- la función cortaba ahí
+    // mismo y nunca llegaba a la poda, por eso tampoco borraba nada). Un
+    // solo `upsert` por `id` (la clave primaria real, sin ambigüedad de
+    // formato posible) actualiza TODAS las filas existentes en un único
+    // pedido a la base.
+    if(paraActualizar.length){
+      const { error: errorUpd } = await sb.from("asistencia_diaria").upsert(paraActualizar, { onConflict: "id" });
+      if(errorUpd){ console.error("Error actualizando repartidores:", errorUpd); await mostrarAviso("No se pudo actualizar a todos los repartidores."); return; }
     }
     if(paraInsertar.length){
       const { error: errorIns } = await sb.from("asistencia_diaria").insert(paraInsertar);
