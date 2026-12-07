@@ -149,6 +149,21 @@ def main():
     if fecha_desde > fecha_hasta:
         sys.exit("--desde no puede ser posterior a --hasta.")
 
+    # Etapa 2 (2026-12-08, plan Fase 0.2, punto 4 de concurrencia): este
+    # script NUNCA procesa el día de hoy (calendario de Argentina) -- es
+    # la única franja sin protección contra pisarse con el refresco en
+    # vivo de cada 10 min (vincular_choferes_envios.py), que sí lo tiene
+    # cubierto. No es un lock -- es que este script, corrido a mano,
+    # directamente no toca lo que ya es responsabilidad de otro proceso.
+    hoy_art = _fecha_art_hoy()
+    if fecha_hasta >= hoy_art:
+        recortada = hoy_art - timedelta(days=1)
+        print(f"Aviso: se pidió incluir hoy ({hoy_art}) -- se recorta el rango a hasta {recortada} "
+              f"(hoy ya lo cubre el refresco en vivo, no este script).")
+        fecha_hasta = recortada
+        if fecha_desde > fecha_hasta:
+            sys.exit("Nada para procesar: el rango quedó vacío después de recortar.")
+
     usuario = os.environ.get("LIGHTDATA_USER")
     clave = os.environ.get("LIGHTDATA_PASS")
     if not usuario or not clave:
@@ -224,6 +239,8 @@ def main():
                 total_corregidos = 0
                 no_encontrados = []
                 sin_cambio = []
+                marcados_pendientes = 0
+                corregidos_fecha_real = 0
 
                 def _volcar_pendientes():
                     nonlocal pendiente_escribir, total_corregidos
@@ -253,7 +270,22 @@ def main():
                     codigo = texto_o_none(fila.get("estado_envio"))
                     fecha_real = obtener_fecha_estado_real(page, id_interno, codigo) if codigo else None
                     if not fecha_real:
-                        sin_cambio.append(id_interno)
+                        # Etapa 2: sigue sin resolverse -- se marca para
+                        # que el refresco en vivo/el backfill diario lo
+                        # vuelva a intentar después, en vez de perder la
+                        # oportunidad silenciosamente. No cuenta como
+                        # "corrección" real (no se obtuvo la fecha), se
+                        # reporta aparte.
+                        pendiente_escribir.append({
+                            "id_interno": id_interno,
+                            "logistica_inversa_real": tiene_logistica,
+                            "estado": estado_texto,
+                            "estado_ml": texto_o_none(fila.get("estadoml")),
+                            "did_cliente": entero_o_none(fila.get("didCliente")),
+                            "fecha_estado": None,
+                            "fecha_estado_pendiente_verificar": True,
+                        })
+                        marcados_pendientes += 1
                         continue
                     pendiente_escribir.append({
                         "id_interno": id_interno,
@@ -262,20 +294,24 @@ def main():
                         "estado_ml": texto_o_none(fila.get("estadoml")),
                         "did_cliente": entero_o_none(fila.get("didCliente")),
                         "fecha_estado": fecha_real,
+                        "fecha_estado_pendiente_verificar": False,
                     })
+                    corregidos_fecha_real += 1
                     if len(pendiente_escribir) >= LOTE_ESCRITURA:
                         _volcar_pendientes()
                     if i % 25 == 0:
-                        print(f"  procesados {i}/{len(a_corregir)} ({total_corregidos + len(pendiente_escribir)} corregidos hasta ahora)")
+                        print(f"  procesados {i}/{len(a_corregir)} ({total_corregidos + len(pendiente_escribir)} escritos, "
+                              f"{corregidos_fecha_real} con fecha real hasta ahora)")
                 _volcar_pendientes()
-                return total_corregidos, no_encontrados, sin_cambio
+                return total_corregidos, no_encontrados, sin_cambio, corregidos_fecha_real, marcados_pendientes
             finally:
                 context.close()
                 browser.close()
 
     inicio = time.monotonic()
-    total_corregidos, no_encontrados, sin_cambio = con_reintentos(hacer_login)
-    print(f"\nListo en {time.monotonic() - inicio:.1f}s. {total_corregidos} correcciones, "
+    total_corregidos, no_encontrados, sin_cambio, corregidos_fecha_real, marcados_pendientes = con_reintentos(hacer_login)
+    print(f"\nListo en {time.monotonic() - inicio:.1f}s. {corregidos_fecha_real} con fecha real corregida, "
+          f"{marcados_pendientes} marcados para reintentar después (Lightdata no dio la fecha todavía), "
           f"{len(no_encontrados)} no encontrados, {len(sin_cambio)} sin cambio real.")
     if args.dry_run:
         print("(--dry-run: no se escribió nada en Supabase)")

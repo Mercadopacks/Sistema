@@ -292,9 +292,10 @@ def obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_d
     docstring del módulo: antes era siempre un solo día, lo que dejaba sin
     refrescar el estado de cualquier caso de Fallidos con más de un día de
     antigüedad). Devuelve (filas_todas, dids_con_logistica_inversa_real,
-    fecha_real_por_id) — la segunda consulta (mismo login,
-    filtros.logisticaInversa="1") es la única forma confiable de saber si
-    un envío tiene logística inversa de verdad, ver docstring del módulo.
+    fecha_real_por_id, pendiente_verificar_por_id) — la segunda consulta
+    (mismo login, filtros.logisticaInversa="1") es la única forma confiable
+    de saber si un envío tiene logística inversa de verdad, ver docstring
+    del módulo.
 
     `fecha_real_por_id`: bug real 2026-12-07 -- este script actualiza
     `estado` cada 10 min pero nunca tocaba `fecha_estado`, así que un
@@ -310,6 +311,19 @@ def obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_d
     funciones que ya usa el backfill diario (`obtener_fecha_estado_real`),
     aplicado en el momento en que realmente importa en vez de hasta 1 día
     después.
+
+    `pendiente_verificar_por_id`: Etapa 2 (seguimiento 2026-12-08) -- si la
+    consulta de detalle de arriba falla (Lightdata no responde, o no trae
+    el evento del historial), hoy `estado` igual queda en "Entregado" pero
+    `fecha_estado` nunca se corrige, y la corrida siguiente ya NO vuelve a
+    considerarlo candidato (el `estado` en la base ya es final) -- se
+    pierde la oportunidad para siempre. Para no perderla, se marca
+    `envios.fecha_estado_pendiente_verificar = true` y esta misma función
+    también reintenta, cada corrida, cualquier id de la ventana de 3 días
+    que ya esté marcado así (`ids_pendientes_de_antes` más abajo) -- hasta
+    que se confirme la fecha real, nunca se sobreescribe una fecha ya
+    confirmada con un reintento fallido (eso solo pasa cuando `fecha_real`
+    viene con valor).
     """
     from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
@@ -356,31 +370,57 @@ def obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_d
                 if (texto or "").strip().upper() in ESTADOS_FINALES
             ]
 
+            # Pedido 2026-12-08 (Etapa 2, reintento de historial): además
+            # de "quién recién pasó a final", se consulta para TODOS los
+            # ids de esta corrida si ya quedaron marcados `fecha_estado_
+            # pendiente_verificar` en una corrida anterior (la consulta de
+            # detalle falló la primera vez) -- esos entran al mismo
+            # reintento, aunque su `estado` en la base YA diga final desde
+            # antes (si no se hiciera así, nunca más se los volvería a
+            # mirar, ver docstring de obtener_envios_del_rango).
             estado_actual_por_id = {}
-            for i in range(0, len(ids_finales_nuevos), LOTE):
-                lote_ids = ids_finales_nuevos[i:i + LOTE]
-                data = sb.table("envios").select("id_interno,estado").in_("id_interno", lote_ids).execute().data
+            pendiente_verificar_por_id_db = {}
+            todos_los_ids = list(codigo_y_texto_por_id.keys())
+            for i in range(0, len(todos_los_ids), LOTE):
+                lote_ids = todos_los_ids[i:i + LOTE]
+                data = sb.table("envios").select("id_interno,estado,fecha_estado_pendiente_verificar").in_("id_interno", lote_ids).execute().data
                 for fila_db in data:
                     estado_actual_por_id[fila_db["id_interno"]] = fila_db.get("estado")
+                    pendiente_verificar_por_id_db[fila_db["id_interno"]] = fila_db.get("fecha_estado_pendiente_verificar")
 
             ids_recien_finales = [
                 id_interno for id_interno in ids_finales_nuevos
                 if (estado_actual_por_id.get(id_interno) or "").strip().upper() not in ESTADOS_FINALES
             ]
+            ids_pendientes_de_antes = [
+                id_interno for id_interno in ids_finales_nuevos
+                if pendiente_verificar_por_id_db.get(id_interno) is True and id_interno not in ids_recien_finales
+            ]
+            ids_a_reintentar = ids_recien_finales + ids_pendientes_de_antes
 
             fecha_real_por_id = {}
-            if ids_recien_finales:
-                print(f"  {len(ids_recien_finales)} envío/s recién pasaron a estado final -- "
-                      f"pidiendo su fecha real de historial...")
-            for id_interno in ids_recien_finales:
+            pendiente_verificar_por_id = {}
+            if ids_a_reintentar:
+                print(f"  {len(ids_recien_finales)} envío/s recién pasaron a estado final, "
+                      f"{len(ids_pendientes_de_antes)} reintento/s de una corrida anterior -- "
+                      f"pidiendo fecha real de historial...")
+            for id_interno in ids_a_reintentar:
                 codigo, _ = codigo_y_texto_por_id[id_interno]
                 if not codigo:
                     continue
                 fecha_real = obtener_fecha_estado_real(page, id_interno, codigo)
                 if fecha_real:
                     fecha_real_por_id[id_interno] = fecha_real
+                    pendiente_verificar_por_id[id_interno] = False
+                else:
+                    # Sigue sin resolverse -- se marca (o se deja marcado)
+                    # para que la próxima corrida (acá o en el backfill
+                    # diario) lo vuelva a intentar, sin perder la
+                    # oportunidad. NUNCA se toca fecha_estado acá (no hay
+                    # fecha real que confirmar).
+                    pendiente_verificar_por_id[id_interno] = True
 
-            return filas, dids_con_logistica, fecha_real_por_id
+            return filas, dids_con_logistica, fecha_real_por_id, pendiente_verificar_por_id
         finally:
             context.close()
             browser.close()
@@ -418,11 +458,13 @@ def main():
 
     print(f"Lightdata: pidiendo envíos del {fecha_desde_ddmmyyyy} al {fecha_hasta_ddmmyyyy} (login por Playwright)...")
     inicio = time.monotonic()
-    filas, dids_con_logistica, fecha_real_por_id = con_reintentos(
+    filas, dids_con_logistica, fecha_real_por_id, pendiente_verificar_por_id = con_reintentos(
         lambda: obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_ddmmyyyy, sb)
     )
+    pendientes_sin_resolver = sum(1 for v in pendiente_verificar_por_id.values() if v)
     print(f"{len(filas)} envíos en el rango. {len(dids_con_logistica)} con logística inversa real (Lightdata). "
           f"{len(fecha_real_por_id)} con fecha_estado recién corregida (transición a estado final detectada). "
+          f"{pendientes_sin_resolver} siguen pendientes de verificar (se reintentan en la próxima corrida). "
           f"({time.monotonic() - inicio:.1f}s pidiendo a Lightdata)")
 
     actualizaciones = []
@@ -443,8 +485,10 @@ def main():
             # None cuando no hubo transición a estado final en esta corrida
             # -- actualizar_envio_lightdata_historico_lote() hace
             # coalesce(x.fecha_estado, e.fecha_estado), así que un None acá
-            # deja la columna tal como estaba, nunca la pisa.
+            # deja la columna tal como estaba, nunca la pisa. Mismo
+            # criterio para fecha_estado_pendiente_verificar (Etapa 2).
             "fecha_estado": fecha_real_por_id.get(id_interno),
+            "fecha_estado_pendiente_verificar": pendiente_verificar_por_id.get(id_interno),
         }
 
         didcadete = fila.get("didcadete")

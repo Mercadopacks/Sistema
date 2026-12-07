@@ -167,9 +167,18 @@ def obtener_candidatos(sb):
         .lt("fecha_mercadopacks", _medianoche_art(dia_borde))
         .not_.in_("estado", ESTADOS_FINALES_EXACTOS)
     ))
+    # Etapa 2 (2026-12-08): tercer conjunto, "reintentos pendientes" -- un
+    # envío que vincular_choferes_envios.py (o esta misma corrida, día
+    # anterior) marcó `fecha_estado_pendiente_verificar` porque la consulta
+    # de detalle falló. Sin importar su fecha_mercadopacks -- puede haber
+    # salido de la ventana de 3 días hace rato y seguir sin resolverse.
+    filas_pendientes_verificar = _paginar(sb, lambda sb: (
+        sb.table("envios").select("id_interno,tracking,estado")
+        .eq("fecha_estado_pendiente_verificar", True)
+    ))
 
     candidatos = {}
-    for fila in filas_borde + filas_pendientes:
+    for fila in filas_borde + filas_pendientes + filas_pendientes_verificar:
         if fila.get("tracking"):
             candidatos[fila["id_interno"]] = fila["tracking"]
     return candidatos
@@ -231,6 +240,7 @@ def main():
                         "estado_ml": texto_o_none(fila.get("estadoml")),
                         "did_cliente": entero_o_none(fila.get("didCliente")),
                         "fecha_estado": None,
+                        "fecha_estado_pendiente_verificar": None,
                     }
                     didcadete = fila.get("didcadete")
                     if didcadete and str(didcadete) != "0":
@@ -240,7 +250,14 @@ def main():
                         fecha_real = obtener_fecha_estado_real(page, id_interno, codigo) if codigo else None
                         if fecha_real:
                             actualizacion["fecha_estado"] = fecha_real
+                            actualizacion["fecha_estado_pendiente_verificar"] = False
                             corregidos_fecha += 1
+                        else:
+                            # Etapa 2: sigue sin resolverse -- se marca (o
+                            # se deja marcado) para el próximo reintento,
+                            # acá o en vincular_choferes_envios.py si
+                            # vuelve a entrar en la ventana de 3 días.
+                            actualizacion["fecha_estado_pendiente_verificar"] = True
                     actualizaciones.append(actualizacion)
                     if i % 25 == 0:
                         print(f"  consultados {i}/{len(candidatos)}")

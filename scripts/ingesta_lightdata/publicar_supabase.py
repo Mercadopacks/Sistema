@@ -18,11 +18,19 @@ Uso: python publicar_supabase.py <archivo_crudo.xls>
 """
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
 from dotenv import load_dotenv
 from supabase import create_client
+
+# Etapa 2 (2026-12-08, plan Fase 0.2): columnas OPERATIVAS que este
+# archivo nunca debe pisar con un snapshot viejo cuando se está
+# reprocesando un día pasado (ver guardia en main()) -- son las únicas 2
+# que este script escribe y que los otros 3 procesos (vincular_choferes_
+# envios.py, los 2 backfill) mantienen vivas después del alta inicial.
+COLUMNAS_OPERATIVAS = ("estado", "fecha_estado")
 
 sys.path.insert(0, str(Path(__file__).parent))
 from generar_reporte import cargar_export  # noqa: E402  (reusa la lectura ya resuelta del .xls)
@@ -193,10 +201,56 @@ def main():
     filas_contacto = construir_filas_contacto(df)
 
     client = create_client(url, key)
-    for i in range(0, len(filas), LOTE):
-        lote = filas[i:i + LOTE]
-        client.table("envios").upsert(lote, on_conflict="id_interno").execute()
-        print(f"  envios: {min(i + LOTE, len(filas))}/{len(filas)}")
+
+    # Etapa 2 (2026-12-08): ¿este archivo es de HOY o de un día pasado
+    # (backfill/re-disparo manual)? Se detecta del propio dato (el
+    # `fecha_mercadopacks` que ya trae cada fila), no de una variable de
+    # entorno que alguien podría olvidar pasar. `parsear_fecha()` ya deja
+    # la fecha con el offset -03:00 explícito, así que los primeros 10
+    # caracteres SON la fecha de Argentina, sin conversión adicional.
+    hoy_art = (datetime.now(timezone.utc) - timedelta(hours=3)).strftime("%Y-%m-%d")
+    es_backfill = any(
+        f.get("fecha_mercadopacks") and f["fecha_mercadopacks"][:10] != hoy_art
+        for f in filas
+    )
+
+    if not es_backfill:
+        # Camino de siempre, SIN NINGÚN CAMBIO -- la inmensa mayoría de las
+        # corridas (cron cada 10 min procesando el día de hoy).
+        for i in range(0, len(filas), LOTE):
+            lote = filas[i:i + LOTE]
+            client.table("envios").upsert(lote, on_conflict="id_interno").execute()
+            print(f"  envios: {min(i + LOTE, len(filas))}/{len(filas)}")
+    else:
+        # Riesgo B (Fase 0.2): este archivo es de un día pasado -- para
+        # los id_interno que YA EXISTEN, no se tocan estado/fecha_estado
+        # (pudieron haberse corregido por vincular_choferes_envios.py o
+        # los backfill desde que se generó este archivo). Para los que NO
+        # existen todavía, se sube la fila COMPLETA como siempre -- nunca
+        # se le saca nada a un alta nueva.
+        todos_los_ids = [f["id_interno"] for f in filas]
+        existentes = set()
+        for i in range(0, len(todos_los_ids), LOTE):
+            lote_ids = todos_los_ids[i:i + LOTE]
+            data = client.table("envios").select("id_interno").in_("id_interno", lote_ids).execute().data
+            existentes.update(r["id_interno"] for r in data)
+        print(f"  Archivo de un día pasado ({hoy_art} es hoy) -- {len(existentes)}/{len(filas)} "
+              f"ya existen: no se les toca estado/fecha_estado.")
+
+        filas_nuevas = [f for f in filas if f["id_interno"] not in existentes]
+        filas_existentes = [
+            {k: v for k, v in f.items() if k not in COLUMNAS_OPERATIVAS}
+            for f in filas if f["id_interno"] in existentes
+        ]
+
+        for i in range(0, len(filas_nuevas), LOTE):
+            lote = filas_nuevas[i:i + LOTE]
+            client.table("envios").upsert(lote, on_conflict="id_interno").execute()
+            print(f"  envios (altas nuevas): {min(i + LOTE, len(filas_nuevas))}/{len(filas_nuevas)}")
+        for i in range(0, len(filas_existentes), LOTE):
+            lote = filas_existentes[i:i + LOTE]
+            client.table("envios").upsert(lote, on_conflict="id_interno").execute()
+            print(f"  envios (ya existentes, sin tocar estado/fecha_estado): {min(i + LOTE, len(filas_existentes))}/{len(filas_existentes)}")
 
     for i in range(0, len(filas_contacto), LOTE):
         lote = filas_contacto[i:i + LOTE]
