@@ -703,7 +703,7 @@
   @media (min-width: 1700px){
     main{ max-width: 1800px; }
     .modal-card{ max-width: 1200px; }
-    #modal-abm .modal-card.modal-abm-card-ancha{ max-width: 900px !important; }
+    .modal-card.modal-abm-card-ancha{ max-width: 900px !important; }
   }
   @media (min-width: 2300px){
     main{ max-width: 2200px; }
@@ -815,7 +815,7 @@
     font-family:inherit; font-size:12px; color:var(--negro); background:#fff;
   }
   .cel-input.ancho{min-width:110px;}
-  input.cel-input[type="checkbox"]{width:16px; height:16px; min-width:0; accent-color:var(--dorado); cursor:pointer;}
+  input.cel-input[type="checkbox"], input.cel-input-convocar[type="checkbox"]{width:16px; height:16px; min-width:0; accent-color:var(--dorado); cursor:pointer;}
   .btn-borrar-fila{background:transparent; color:#c0392b; padding:4px;}
   .btn-borrar-fila svg{width:15px; height:15px;}
   .ruta-progreso-txt{font-size:12px; color:#555; white-space:nowrap;}
@@ -959,14 +959,11 @@
 
   /* ===================== Picking Tamaños ===================== */
   .modal-escaneo-picking-card{max-width:480px;}
-  /* Pedido 2026-11-23: modal de Extras/Descuentos en grilla (2-3 campos
-     por fila) para que no quede tan largo — mismo criterio de grilla que
-     ya usa #modal-abm-campos.modal-abm-grid, pero genérico acá porque
-     este modal no pasa por abrirModalAbm (campos a medida: combos
-     anidados Signo->Concepto, buscador de envío). */
-  #modal-extra-liquidacion .campos-grid{display:grid; grid-template-columns:repeat(3, 1fr); gap:14px 18px;}
-  #modal-extra-liquidacion .campo-span-completo{grid-column:1 / -1;}
-  @media (max-width:640px){ #modal-extra-liquidacion .campos-grid{grid-template-columns:1fr;} }
+  /* Pedido 2026-11-23 (consolidado 2026-12-09): el modal de Extras/
+     Descuentos (campos a medida: combos anidados Signo->Concepto,
+     buscador de envío, no pasa por abrirModalAbm) reutiliza la MISMA
+     grilla compartida .modal-abm-grid (ver arriba) en vez de una propia
+     -- antes duplicaba la regla acá con su propia clase ".campos-grid". */
   .input-picking-tamanos{
     width:100%; font-size:16px; padding:14px; text-align:center; box-sizing:border-box;
     border:2px solid var(--dorado); border-radius:8px; font-family:inherit; color:var(--negro);
@@ -992,11 +989,14 @@
   .modal-abm-check{display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; color:#555;}
   /* Modal ABM en grilla (pedido 2026-11-19, opt-in vía opciones.grid de
      abrirModalAbm) — el contenedor y la tarjeta usan estilo inline por
-     default, por eso el !important acá. */
-  #modal-abm .modal-card.modal-abm-card-ancha{max-width:720px !important;}
-  #modal-abm-campos.modal-abm-grid{display:grid !important; grid-template-columns:repeat(3, 1fr); gap:14px 18px;}
-  #modal-abm-campos.modal-abm-grid [data-campo-wrap].campo-span-completo{grid-column:1 / -1;}
-  @media (max-width:640px){ #modal-abm-campos.modal-abm-grid{grid-template-columns:1fr;} }
+     default, por eso el !important acá. Por CLASE, no por id de
+     #modal-abm: pedido 2026-12-09, cualquier modal nuevo que lo necesite
+     (ej. el modal unificado de Repartidor + Turnos) reutiliza la misma
+     grilla de hasta 3 ítems por fila en vez de inventar una propia. */
+  .modal-card.modal-abm-card-ancha{max-width:720px !important;}
+  .modal-abm-grid{display:grid !important; grid-template-columns:repeat(3, 1fr); gap:14px 18px; align-items:start;}
+  .modal-abm-grid [data-campo-wrap].campo-span-completo, .modal-abm-grid .campo-span-completo{grid-column:1 / -1;}
+  @media (max-width:640px){ .modal-abm-grid{grid-template-columns:1fr;} }
   /* Detalle de repartidor en grilla compacta (mismo pedido) */
   .grid-detalle-compacto{display:grid; grid-template-columns:repeat(3, 1fr); gap:16px 20px;}
   .grid-detalle-compacto .campo-detalle{display:flex; flex-direction:column; gap:4px; min-width:0;}
@@ -2118,8 +2118,10 @@
                 <label class="check-columna"><input type="checkbox" data-col="zona" checked /> Zona</label>
                 <label class="check-columna"><input type="checkbox" data-col="localidades" checked /> Localidades</label>
                 <label class="check-columna"><input type="checkbox" data-col="observaciones" checked /> Observaciones</label>
+                <label class="check-columna"><input type="checkbox" data-col="convocar" checked /> Convocar</label>
                 <label class="check-columna"><input type="checkbox" data-col="asiste_soporte" checked /> Asiste</label>
                 <label class="check-columna"><input type="checkbox" data-col="pallet_listo_deposito" checked /> Pallet listo</label>
+                <label class="check-columna"><input type="checkbox" data-col="hora_pallet_listo" checked /> Hora pallet listo</label>
                 <label class="check-columna"><input type="checkbox" data-col="confirma_retiro_soporte" checked /> Confirma retiro</label>
                 <label class="check-columna"><input type="checkbox" data-col="llego_deposito" checked /> Llegó a depósito</label>
                 <label class="check-columna"><input type="checkbox" data-col="pallet_retirado_deposito" checked /> Pallet retirado</label>
@@ -2141,8 +2143,10 @@
                   <th class="ordenable" data-col="zona" data-sort="zona">Zona<span class="flecha">↕</span></th>
                   <th class="ordenable" data-col="localidades" data-sort="localidades">Localidades<span class="flecha">↕</span></th>
                   <th class="ordenable" data-col="observaciones" data-sort="observaciones">Observaciones<span class="flecha">↕</span></th>
+                  <th class="ordenable" data-col="convocar" data-sort="convocar">Convocar<span class="flecha">↕</span></th>
                   <th class="ordenable paso soporte" data-col="asiste_soporte" data-sort="asiste_soporte">Asiste<span class="flecha">↕</span><span class="quien">Soporte</span></th>
                   <th class="ordenable paso deposito" data-col="pallet_listo_deposito" data-sort="pallet_listo_deposito">Pallet<br>listo<span class="flecha">↕</span><span class="quien">Depósito</span></th>
+                  <th class="ordenable" data-col="hora_pallet_listo" data-sort="hora_pallet_listo">Hora<br>pallet listo<span class="flecha">↕</span></th>
                   <th class="ordenable paso soporte" data-col="confirma_retiro_soporte" data-sort="confirma_retiro_soporte">Confirma<br>retiro<span class="flecha">↕</span><span class="quien">Soporte</span></th>
                   <th class="ordenable paso deposito" data-col="llego_deposito" data-sort="llego_deposito">Llegó a<br>depósito<span class="flecha">↕</span><span class="quien">Depósito</span></th>
                   <th class="ordenable paso deposito" data-col="pallet_retirado_deposito" data-sort="pallet_retirado_deposito">Pallet<br>retirado<span class="flecha">↕</span><span class="quien">Depósito</span></th>
@@ -2280,7 +2284,7 @@
                 <thead>
                   <tr>
                     <th>Nombre</th><th>Usuario</th><th>Vehículo</th><th>Turnos</th>
-                    <th>Zona</th><th>Activo</th><th>Asiste sábado</th><th class="col-opciones">Opciones</th>
+                    <th>Activo</th><th>Asiste sábado</th><th class="col-opciones">Opciones</th>
                   </tr>
                 </thead>
                 <tbody id="tabla-admin-choferes"></tbody>
@@ -2837,7 +2841,7 @@
   <div class="modal-card" style="max-width:640px;">
     <h3 id="modal-extra-liquidacion-titulo" style="margin-top:0;">Agregar extra/descuento</h3>
 
-    <div class="campos-grid">
+    <div class="modal-abm-grid">
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="calendar"></i>Fecha</span>
         <input type="date" id="extra-liquidacion-fecha" class="cel-input" />
       </label>
@@ -3070,6 +3074,71 @@
     <div id="modal-detalle-repartidor-cuerpo"></div>
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
       <button type="button" class="btn-secundario-modal" id="modal-detalle-repartidor-cerrar">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="modal-chofer" hidden>
+  <div class="modal-card modal-abm-card-ancha">
+    <h3 id="modal-chofer-titulo" style="margin-top:0;"></h3>
+    <div class="modal-abm-grid">
+      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Nombre</span>
+        <input class="cel-input" id="modal-chofer-nombre" />
+      </label>
+      <div class="modal-abm-label"><span class="label-con-icono"><i data-lucide="car"></i>Vehículo</span>
+        <div class="combo-filtro" id="modal-chofer-vehiculo" data-valor-actual="">
+          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegir…</button>
+          <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Elegir…</li></ul>
+        </div>
+      </div>
+      <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-activo" /> <span class="label-con-icono"><i data-lucide="check-circle-2"></i>Activo</span></label>
+      <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-asiste-sabado" /> <span class="label-con-icono"><i data-lucide="calendar"></i>Asiste sábado</span></label>
+      <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-backup" /> <span class="label-con-icono"><i data-lucide="repeat"></i>Es backup (sin turno fijo)</span></label>
+      <label class="modal-abm-label campo-span-completo"><span class="label-con-icono"><i data-lucide="sticky-note"></i>Observaciones</span>
+        <input class="cel-input" id="modal-chofer-observaciones" />
+      </label>
+    </div>
+
+    <div id="modal-chofer-seccion-turnos">
+      <h4 style="margin:20px 0 4px;">Turnos</h4>
+      <p class="texto-muted" style="font-size:13px; margin:0 0 10px;">Un repartidor puede hacer distinta zona/localidades según el turno (ej. CABA a las 12:00 y Zona Norte a las 15:00). Se guardan recién al tocar "Guardar".</p>
+      <div style="display:flex; align-items:flex-end; gap:14px;">
+        <div class="modal-abm-label" style="flex:1;"><span class="label-con-icono"><i data-lucide="clock"></i>Turno</span>
+          <div class="combo-filtro" id="modal-chofer-turno-turno" data-valor-actual="">
+            <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegir…</button>
+            <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Elegir…</li></ul>
+          </div>
+        </div>
+        <div class="modal-abm-label" style="flex:1;"><span class="label-con-icono"><i data-lucide="map"></i>Zona</span>
+          <div class="combo-filtro" id="modal-chofer-turno-zona" data-valor-actual="">
+            <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegir…</button>
+            <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Elegir…</li></ul>
+          </div>
+        </div>
+        <div class="modal-abm-label" style="flex:1;"><span class="label-con-icono"><i data-lucide="map-pinned"></i>Localidades</span>
+          <div class="combo-filtro" id="modal-chofer-turno-localidades" data-valor-actual="">
+            <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
+            <div class="panel-filtros-ruta panel-multiselect" hidden>
+              <input type="text" class="buscador-multiselect" placeholder="Buscar…" />
+              <div class="sin-resultados-multiselect sin-datos" hidden>Sin resultados.</div>
+              <div class="lista-multiselect"></div>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="btn-icono-chico" id="btn-cancelar-edicion-turno-modal-chofer" title="Cancelar edición" hidden><i data-lucide="x"></i></button>
+        <button type="button" class="btn-icono-chico btn-icono-dorado" id="btn-agregar-turno-modal-chofer" title="Agregar turno"><i data-lucide="plus"></i></button>
+      </div>
+      <div class="tabla-scroll" style="margin-top:14px;">
+        <table>
+          <thead><tr><th>Turno</th><th>Zona</th><th>Localidades</th><th class="col-opciones">Opciones</th></tr></thead>
+          <tbody id="tabla-turnos-modal-chofer"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+      <button type="button" class="btn-secundario-modal" id="modal-chofer-cancelar">Cancelar</button>
+      <button type="button" class="btn-primario" id="modal-chofer-guardar">Guardar</button>
     </div>
   </div>
 </div>

@@ -164,6 +164,39 @@ borrado) sigue esto:
       beneficio real (ver changelog 2026-11-21 para el análisis de
       tamaños que justificó esta distinción, en vez de paginar todo por
       igual).
+17. **Todo campo de un modal de alta/edición lleva un ícono Lucide junto
+    a su label**, igual que ya hace `abrirModalAbm()` (`labelConIcono()`:
+    `<span class="label-con-icono"><i data-lucide="...">${label}</span>`)
+    — sin excepción por tipo de campo (texto, select, multiselect,
+    checkbox TAMBIÉN lleva ícono). Un modal escrito a mano (que no pasa
+    por `abrirModalAbm`, ej. Extras/Descuentos o el modal de Repartidor +
+    Turnos) tiene que replicar exactamente este mismo patrón — nunca un
+    `<label>` con solo texto plano. **Regla obligatoria, no una
+    preferencia puntual** (pedido 2026-12-09, tras encontrarse un modal
+    nuevo sin ningún ícono): leer este punto ANTES de escribir el HTML de
+    cualquier modal nuevo, junto con el resto de esta sección.
+18. **Todo campo de un mismo modal usa la MISMA estructura y alineación**,
+    sin importar su tipo — un campo de texto/select (`.modal-abm-label`,
+    label arriba + control abajo) y un checkbox (`.modal-abm-check`, una
+    sola línea) tienen alturas distintas por naturaleza; en una grilla de
+    varios por fila (`.modal-abm-grid`), todos los campos se alinean
+    **al tope de su fila** (`align-items:start` en el contenedor), nunca
+    centrados — si no, un checkbox junto a un campo de texto/select
+    "flota" a mitad de la fila en vez de empezar a la misma altura que
+    los demás (bug real 2026-12-09, modal de Repartidor + Turnos).
+19. **Un botón de acción chico dentro de una fila de campos (ej.
+    "Agregar" al lado de 2-3 inputs) es ícono solo** (sin texto), igual
+    que el resto de los `.btn-icono-chico` del sistema — y va en la
+    MISMA fila que esos campos (alineado a su control, no debajo en una
+    fila aparte).
+20. **El modal de "Agregar" y el de "Editar" de un mismo ABM muestran
+    siempre los mismos campos/secciones**, nunca una sección oculta o
+    recortada en alta que sí aparece en edición (bug real 2026-12-09: el
+    modal de Repartidor ocultaba la sección de Turnos al dar de alta
+    porque todavía no existía el `id` del repartidor — se resuelve
+    manejando los turnos en estado local del modal y recién
+    insertándolos a la base junto con el repartidor al tocar "Guardar",
+    no ocultando la sección).
 
 **Excepción explícita — pantallas operativas "en vivo"** (ej. una
 pantalla tipo "Asistencia de hoy" donde varias personas van tildando

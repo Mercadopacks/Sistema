@@ -28,7 +28,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   // CABA + Zona Norte a la vez) — por eso son arrays acá, no strings;
   // array vacío = sin filtro (se muestra todo), igual que antes "" vacío.
   const stateAsistencia = {
-    fecha: fechaART(0), search: "", zona: [], filas: [],
+    fecha: fechaART(0), search: "", zona: [], filas: [], convocarPorNombre: {},
     filtrosCol: {
       vehiculo: [], estado: [],
       asiste_soporte: "", pallet_listo_deposito: "", confirma_retiro_soporte: "",
@@ -103,14 +103,20 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     return new Date(y, m-1, d).getDay(); // 0=domingo ... 6=sábado
   }
 
-  // Pedido 2026-12-03: un repartidor puede tener más de un turno (ej. uno a
-  // la mañana y otro a la tarde) — choferes_roster.turnos pasa de ser un
-  // solo valor a una lista en texto separada por coma (mismo patrón que
-  // choferes_roster.localidades, ver abrirFormularioChofer() en
-  // js/admin/choferes.js), y acá se separa para poder generar una fila de
-  // asistencia_diaria POR turno.
-  function turnosDeChofer(r){
-    return (r.turnos || "").split(",").map(s => s.trim()).filter(Boolean);
+  // Pedido 2026-12-09: zona/localidades dejaron de ser un valor único por
+  // repartidor -- cada turno de choferes_roster_turno trae su propia
+  // zona/localidades (ver abrirTurnosChofer() en js/admin/choferes.js).
+  async function turnosDelRoster(idsChofer){
+    if(!idsChofer.length) return new Map();
+    const { data, error } = await sb.from("choferes_roster_turno")
+      .select("chofer_id,turno,zona,localidades").in("chofer_id", idsChofer).order("orden");
+    if(error){ console.error("Error cargando choferes_roster_turno:", error); return new Map(); }
+    const mapa = new Map();
+    (data || []).forEach(t => {
+      if(!mapa.has(t.chofer_id)) mapa.set(t.chofer_id, []);
+      mapa.get(t.chofer_id).push(t);
+    });
+    return mapa;
   }
 
   function fechaAsistenciaActual(){
@@ -178,17 +184,39 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     });
   });
 
+  // Pedido 2026-12-09: "Convocar" (independiente de "Activo", ver
+  // choferes_roster.convocar) se tilda ACÁ, en la operación diaria -- no en
+  // el ABM de Configuración, que no se abre a diario. Se resuelve por
+  // nombre (misma clave que usa el resto de esta pantalla) contra
+  // choferes_roster, en vez de agregar una columna nueva a asistencia_diaria
+  // (es un dato del repartidor, no de esta fila puntual del día).
+  async function cargarConvocarPorNombre(nombres){
+    stateAsistencia.convocarPorNombre = {};
+    if(!nombres.length) return;
+    const { data, error } = await sb.from("choferes_roster").select("id,nombre,convocar").in("nombre", nombres);
+    if(error){ console.error("Error cargando convocar de choferes_roster:", error); return; }
+    (data || []).forEach(r => { stateAsistencia.convocarPorNombre[r.nombre] = { id: r.id, convocar: r.convocar }; });
+  }
+
+  let iconosEstadoPrecalentados = false;
+
   export async function cargarAsistencia(){
+    if(!iconosEstadoPrecalentados){ precalentarIconosEstado(); iconosEstadoPrecalentados = true; }
     const fecha = fechaAsistenciaActual();
     const { data: filas, error } = await sb.from("asistencia_diaria").select("*").eq("fecha", fecha).order("id");
     if(error){
       console.error("Error cargando asistencia_diaria:", error);
-      document.getElementById("tabla-asistencia").innerHTML = `<tr><td colspan="13" class="sin-datos">Error cargando los datos.</td></tr>`;
+      document.getElementById("tabla-asistencia").innerHTML = `<tr><td colspan="15" class="sin-datos">Error cargando los datos.</td></tr>`;
       return;
     }
     stateAsistencia.filas = filas || [];
     renderAsistencia();
     suscribirRealtimeAsistencia(fecha);
+
+    const nombresDeHoy = [...new Set(stateAsistencia.filas.map(f => f.nombre).filter(Boolean))];
+    cargarConvocarPorNombre(nombresDeHoy).then(()=>{
+      if(fechaAsistenciaActual() === fecha) solicitarRenderAsistencia();
+    });
 
     // cargarFallidos() ya NO bloquea el primer pintado de la tabla — bug
     // real 2026-12-03: antes se esperaba (Promise.all) junto con
@@ -288,11 +316,66 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     return { label: base, color, icono };
   }
 
+  // Pedido 2026-12-09 (bug real reportado: "tildo un check y tarda hasta
+  // 2 segundos en reflejarse, pero Convocar es instantáneo"): la causa
+  // real era `renderAsistencia()` -- reconstruye TODA la tabla (cientos
+  // de filas) y llama a `lucide.createIcons()`, que rescanea TODO el
+  // documento buscando `[data-lucide]` -- en el hilo principal, bloqueando
+  // la página justo después del click. "Convocar" nunca llamaba a
+  // `renderAsistencia()`, por eso siempre fue instantáneo. La solución NO
+  // es evitar actualizar el ícono de Estado, es no reconstruir TODA la
+  // tabla para actualizar UNA fila: `actualizarFilaTrasCambio()` toca solo
+  // el `<tr>` afectado, y los íconos de Estado (un set chico y fijo, 8
+  // posibles) se renderizan una sola vez al cargar la pantalla y se
+  // reutilizan como HTML ya armado -- cero llamadas a `lucide.createIcons()`
+  // por click.
+  const ICONOS_ESTADO_POSIBLES = ["check-circle-2", "package-check", "door-open", "truck", "package", "alert-triangle", "check", "circle-dashed"];
+  const cacheIconosEstado = {};
+  function precalentarIconosEstado(){
+    const tmp = document.createElement("div");
+    tmp.style.cssText = "position:absolute; width:0; height:0; overflow:hidden;";
+    tmp.innerHTML = ICONOS_ESTADO_POSIBLES.map(n => `<i data-lucide="${n}"></i>`).join("");
+    document.body.appendChild(tmp);
+    lucide.createIcons();
+    ICONOS_ESTADO_POSIBLES.forEach((n, i) => { cacheIconosEstado[n] = tmp.children[i].outerHTML; });
+    tmp.remove();
+  }
+
+  function actualizarFilaTrasCambio(id){
+    const fila = stateAsistencia.filas.find(f => f.id === id);
+    const tr = document.querySelector(`#tabla-asistencia tr[data-id="${id}"]`);
+    if(!fila || !tr) return;
+
+    const celdaHora = tr.querySelector('[data-col="hora_pallet_listo"]');
+    if(celdaHora){
+      celdaHora.textContent = fila.hora_pallet_listo ? fila.hora_pallet_listo.slice(0, 5) : "—";
+      celdaHora.classList.toggle("muted", !fila.hora_pallet_listo);
+    }
+
+    const estado = calcularEstadoChofer(fila);
+    const spanEstado = tr.querySelector(".estado-icono-fila");
+    if(spanEstado){
+      spanEstado.className = `estado-icono-fila ${estado.color}`;
+      spanEstado.dataset.tip = estado.label;
+      spanEstado.innerHTML = cacheIconosEstado[estado.icono] || "";
+    }
+  }
+
   const COLUMNAS_TEXTO_ASISTENCIA = ["zona", "tipo_vehiculo", "localidades", "observaciones"];
 
-  async function guardarCampoAsistencia(id, campo, valor){
-    const { error } = await sb.from("asistencia_diaria").update({ [campo]: valor }).eq("id", id);
-    if(error) console.error(`Error guardando ${campo} (fila ${id}):`, error);
+  // Pedido 2026-12-09 (bug real reportado): un check con hora asociada
+  // (ej. "Pallet listo") hacía DOS updates separados (uno para el booleano,
+  // otro para hora_pallet_listo) -- cada `update()` dispara su PROPIO
+  // evento de Realtime, y como este mismo cliente está suscripto al canal,
+  // se recibía su propio primer update (booleano=true, hora todavía null
+  // en la base) y repintaba la fila ANTES de que el segundo update
+  // terminara, haciendo que la hora apareciera/desapareciera/reapareciera
+  // (y, si los dos eventos se entrelazaban con el siguiente click, hasta
+  // el checkbox parecía destildarse solo). Un solo `update()` con ambos
+  // campos a la vez es un solo evento de Realtime, sin ventana intermedia.
+  async function guardarCambiosAsistencia(id, cambios){
+    const { error } = await sb.from("asistencia_diaria").update(cambios).eq("id", id);
+    if(error) console.error(`Error guardando fila ${id}:`, error, cambios);
   }
 
   function renderAsistencia(){
@@ -323,6 +406,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
       confirma_retiro_soporte: f => f.confirma_retiro_soporte ? 1 : 0,
       llego_deposito: f => f.llego_deposito ? 1 : 0,
       pallet_retirado_deposito: f => f.pallet_retirado_deposito ? 1 : 0,
+      hora_pallet_listo: f => f.hora_pallet_listo || "",
       estado: f => calcularEstadoChofer(f).label,
     };
     const { key, dir } = stateAsistencia.sort;
@@ -349,7 +433,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
 
     const tbody = document.getElementById("tabla-asistencia");
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="13" class="sin-datos">Sin repartidores cargados para esta fecha. Usá "Agregar repartidor" para empezar.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="15" class="sin-datos">Sin repartidores cargados para esta fecha. Usá "Agregar repartidor" para empezar.</td></tr>`;
       return;
     }
 
@@ -362,8 +446,13 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
       html += `<td class="celda-texto-solo${f.zona ? "" : " muted"}" data-col="zona" title="${(f.zona || "").replace(/"/g, "&quot;")}">${f.zona || "—"}</td>`;
       html += `<td class="celda-texto-solo${f.localidades ? "" : " muted"}" data-col="localidades" title="${(f.localidades || "").replace(/"/g, "&quot;")}">${f.localidades || "—"}</td>`;
       html += `<td data-col="observaciones"><input class="cel-input ancho" data-campo="observaciones" placeholder="Ej: no asiste hoy" value="${(f.observaciones || "").replace(/"/g, "&quot;")}" /></td>`;
+      const convocarInfo = stateAsistencia.convocarPorNombre[f.nombre];
+      html += `<td style="text-align:center;" data-col="convocar">${convocarInfo
+        ? `<input type="checkbox" class="cel-input-convocar" data-chofer-id="${convocarInfo.id}" ${convocarInfo.convocar ? "checked" : ""} />`
+        : `<span class="texto-muted" data-tip="No se encontró en Configuración → Repartidores">—</span>`}</td>`;
       html += `<td style="text-align:center;" data-col="asiste_soporte"><input type="checkbox" class="cel-input" data-campo="asiste_soporte" ${f.asiste_soporte ? "checked" : ""} /></td>`;
       html += `<td style="text-align:center;" data-col="pallet_listo_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_listo_deposito" ${f.pallet_listo_deposito ? "checked" : ""} /></td>`;
+      html += `<td class="celda-texto-solo${f.hora_pallet_listo ? "" : " muted"}" data-col="hora_pallet_listo">${f.hora_pallet_listo ? f.hora_pallet_listo.slice(0,5) : "—"}</td>`;
       html += `<td style="text-align:center;" data-col="confirma_retiro_soporte"><input type="checkbox" class="cel-input" data-campo="confirma_retiro_soporte" ${f.confirma_retiro_soporte ? "checked" : ""} /></td>`;
       html += `<td style="text-align:center;" data-col="llego_deposito"><input type="checkbox" class="cel-input" data-campo="llego_deposito" ${f.llego_deposito ? "checked" : ""} /></td>`;
       html += `<td style="text-align:center;" data-col="pallet_retirado_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_retirado_deposito" ${f.pallet_retirado_deposito ? "checked" : ""} /></td>`;
@@ -421,14 +510,28 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     }
 
     if(COLUMNAS_BOOL_ASISTENCIA.includes(campo)){
-      renderAsistencia(); // recalcula y repinta el ícono de Estado al instante
+      actualizarFilaTrasCambio(id); // recalcula y repinta SOLO esta fila -- ver comentario arriba de la función
     }
 
-    (async ()=>{
-      for(const [c, v] of Object.entries(cambios)){
-        await guardarCampoAsistencia(id, c, v);
-      }
-    })();
+    guardarCambiosAsistencia(id, cambios);
+  });
+
+  // "Convocar" escribe directo en choferes_roster (es un dato del
+  // repartidor, no de la fila del día) — clase propia (cel-input-convocar)
+  // para no entrar por el delegado de arriba, que guarda en asistencia_diaria.
+  document.getElementById("tabla-asistencia").addEventListener("change", async (e)=>{
+    const input = e.target.closest(".cel-input-convocar");
+    if(!input) return;
+    const choferId = Number(input.dataset.choferId);
+    const valor = input.checked;
+    const fila = stateAsistencia.filas.find(f => stateAsistencia.convocarPorNombre[f.nombre]?.id === choferId);
+    if(fila) stateAsistencia.convocarPorNombre[fila.nombre].convocar = valor;
+    const { error } = await sb.from("choferes_roster").update({ convocar: valor }).eq("id", choferId);
+    if(error){
+      console.error("Error guardando convocar:", error);
+      input.checked = !valor;
+      if(fila) stateAsistencia.convocarPorNombre[fila.nombre].convocar = !valor;
+    }
   });
 
   // Flush del repintado que haya quedado pendiente (ver renderDiferidoAsistencia
@@ -613,39 +716,80 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     await imprimirAsignacionesDeRuta(pendientes);
   });
 
+  function filaAsistenciaVacia(f){
+    return COLUMNAS_BOOL_ASISTENCIA.every(c => !f[c]) && COLUMNAS_HORA_ASISTENCIA.every(c => !f[c]) && !f.impreso;
+  }
+
   // "Cargar repartidores": reemplaza prepararSiguienteDia() del Apps
-  // Script. Pedido 2026-12-05: antes solo sembraba MAÑANA (fecha fija);
-  // ahora actúa sobre la fecha que se esté mirando en ese momento
-  // (fechaAsistenciaActual()) — si es hoy, completa los que falten en la
-  // lista de hoy; si se eligió un día futuro en el calendario, siembra el
-  // roster para ESE día. Mismo mecanismo en los dos casos: upsert con
-  // ignoreDuplicates, así que tocar el botón de nuevo nunca duplica a
-  // quien ya esté cargado para esa fecha.
+  // Script. Pedido 2026-12-05: actúa sobre la fecha que se esté mirando en
+  // ese momento (fechaAsistenciaActual()), no una fecha fija.
+  //
+  // Pedido 2026-12-09: antes esto SOLO insertaba lo que faltaba (upsert +
+  // ignoreDuplicates) — un repartidor con datos desactualizados en el
+  // ABM (zona/turno cambiado) quedaba con una fila vieja y vacía en
+  // Asistencia para siempre (bug real reportado: repartidores repetidos
+  // y sin datos, con la configuración correcta en el ABM pero no
+  // reflejada acá). Ahora es una reconciliación real contra el roster +
+  // choferes_roster_turno + convocar:
+  //   1. Por cada (repartidor convocado, turno vigente): si la fila del
+  //      día existe, se ACTUALIZAN vehículo/zona/localidades (el upsert
+  //      no manda ningún campo de check, así que nunca los toca); si no
+  //      existe, se inserta.
+  //   2. Cualquier fila del día que ya no corresponda (repartidor no
+  //      convocado, o turno que ya no está en su configuración) se
+  //      ELIMINA -- pero solo si está completamente vacía (sin ningún
+  //      check ni hora cargada). Si tiene algo cargado, se deja intacta
+  //      y se lista para revisar a mano.
   document.getElementById("btn-cargar-repartidores").addEventListener("click", async ()=>{
     const fecha = fechaAsistenciaActual();
     const fechaFmt = fecha.split("-").reverse().join("/");
     const diaSemana = diaDeSemanaAsistencia(fecha);
     if(diaSemana === 0){ await mostrarAviso(`El ${fechaFmt} es domingo: no hay operación, no se carga nada.`); return; }
 
-    const query = sb.from("choferes_roster").select("nombre,tipo_vehiculo,turnos,zona,localidades,asiste_sabado,es_backup,lightdata_id").eq("activo", true);
+    const query = sb.from("choferes_roster").select("id,nombre,tipo_vehiculo,asiste_sabado,es_backup,lightdata_id").eq("convocar", true);
     const { data: roster, error } = diaSemana === 6 ? await query.eq("asiste_sabado", true) : await query;
     if(error){ console.error("Error cargando choferes_roster:", error); await mostrarAviso("No se pudo cargar el roster."); return; }
-    if(!roster || !roster.length){ await mostrarAviso("No hay repartidores activos en el roster para cargar."); return; }
+    if(!roster || !roster.length){ await mostrarAviso("No hay repartidores convocados en el roster para cargar."); return; }
 
-    // Pedido 2026-12-03: un repartidor puede tener más de un turno (ej.
-    // mañana y tarde) — cada turno de "Configuración → Repartidores" (ver
-    // turnosDeChofer()) se expande acá a su propia fila de asistencia_diaria,
-    // así que puede confirmarse/editarse por separado. Alguien sin turno
-    // cargado sigue entrando como una sola fila (turno = null), igual que
-    // antes.
+    const turnosPorChofer = await turnosDelRoster(roster.map(r => r.id));
+
+    // Pedido 2026-12-03/09: un repartidor puede tener más de un turno, cada
+    // uno con su propia zona/localidades — se expande acá a una fila por
+    // turno vigente. `clavesVigentes` (nombre::turno) es lo que define qué
+    // filas del día siguen correspondiendo, para la poda del paso 2.
     const filasExpandidas = [];
+    const clavesVigentes = new Set();
     roster.forEach(r => {
-      const turnos = turnosDeChofer(r);
-      if(!turnos.length) filasExpandidas.push({ ...r, turno: null });
-      else turnos.forEach(t => filasExpandidas.push({ ...r, turno: t }));
+      const turnos = turnosPorChofer.get(r.id) || [];
+      if(!turnos.length){
+        filasExpandidas.push({ ...r, turno: null, zona: null, localidades: null });
+        clavesVigentes.add(`${r.nombre}::`);
+      } else {
+        turnos.forEach(t => {
+          filasExpandidas.push({ ...r, turno: t.turno, zona: t.zona, localidades: t.localidades });
+          clavesVigentes.add(`${r.nombre}::${t.turno}`);
+        });
+      }
     });
 
-    if(!(await mostrarConfirmacion(`¿Cargar ${filasExpandidas.length} fila(s) de repartidor/turno del roster para el ${fechaFmt}? Las que ya estén cargadas para esa fecha no se duplican.`))) return;
+    // Filas de asistencia que YA existen para esta fecha, para calcular la
+    // poda (paso 2) — se pide fresco en vez de confiar en stateAsistencia,
+    // por si "Cargar repartidores" se usa para un día distinto al que
+    // está mirando la pantalla en este momento.
+    const { data: filasDelDia, error: errorDia } = await sb.from("asistencia_diaria").select("*").eq("fecha", fecha);
+    if(errorDia){ console.error("Error cargando asistencia_diaria:", errorDia); await mostrarAviso("No se pudo leer la asistencia de esa fecha."); return; }
+
+    const aBorrar = [];
+    const obsoletasConDatos = [];
+    (filasDelDia || []).forEach(f => {
+      const clave = `${f.nombre}::${f.turno || ""}`;
+      if(clavesVigentes.has(clave)) return;
+      if(filaAsistenciaVacia(f)) aBorrar.push(f.id);
+      else obsoletasConDatos.push(f.nombre);
+    });
+
+    const avisoPoda = aBorrar.length ? ` Se van a borrar ${aBorrar.length} fila(s) vacía(s) que ya no corresponden (repartidor no convocado o turno removido del ABM).` : "";
+    if(!(await mostrarConfirmacion(`¿Sincronizar Asistencia con el roster para el ${fechaFmt}? Se van a agregar/actualizar ${filasExpandidas.length} fila(s) de repartidor/turno.${avisoPoda}`))) return;
 
     const filasNuevas = filasExpandidas
       .slice()
@@ -658,11 +802,24 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
         turno: r.turno, zona: r.zona, localidades: r.localidades, lightdata_id: r.lightdata_id,
       }));
 
-    const { error: errorInsert } = await sb.from("asistencia_diaria")
-      .upsert(filasNuevas, { onConflict: "fecha,nombre,turno", ignoreDuplicates: true });
-    if(errorInsert){ console.error("Error cargando repartidores:", errorInsert); await mostrarAviso("No se pudo cargar a los repartidores."); return; }
+    // Upsert SIN ignoreDuplicates: el payload no incluye ningún campo de
+    // check (asiste_soporte, hora_*, etc.), así que para una fila que ya
+    // existe esto actualiza SOLO vehículo/zona/localidades/lightdata_id,
+    // sin tocar nada de lo ya tildado — esto es lo que soluciona el bug
+    // de datos desactualizados.
+    const { error: errorUpsert } = await sb.from("asistencia_diaria")
+      .upsert(filasNuevas, { onConflict: "fecha,nombre,turno" });
+    if(errorUpsert){ console.error("Error cargando repartidores:", errorUpsert); await mostrarAviso("No se pudo cargar a los repartidores."); return; }
 
-    await mostrarAviso(`Listo. Se cargaron los repartidores del roster para el ${fechaFmt}.`);
+    if(aBorrar.length){
+      const { error: errorBorrar } = await sb.from("asistencia_diaria").delete().in("id", aBorrar);
+      if(errorBorrar) console.error("Error podando filas obsoletas:", errorBorrar);
+    }
+
+    let mensaje = `Listo. Se sincronizó Asistencia con el roster para el ${fechaFmt}.`;
+    if(aBorrar.length) mensaje += ` Se eliminaron ${aBorrar.length} fila(s) vacía(s) que ya no correspondían.`;
+    if(obsoletasConDatos.length) mensaje += ` Ojo: ${obsoletasConDatos.join(", ")} quedaron con una fila que ya no corresponde al roster actual pero tiene datos cargados — no se tocó, revisala a mano.`;
+    await mostrarAviso(mensaje);
     cargarAsistencia(); // refresca la lista que se está mirando con lo recién cargado
   });
 
@@ -781,30 +938,33 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   // roster es la única fuente de verdad, nunca un alta manual suelta).
   document.getElementById("btn-agregar-chofer").addEventListener("click", async ()=>{
     const { data: roster, error: errorRoster } = await sb.from("choferes_roster")
-      .select("id,nombre,tipo_vehiculo,turnos,zona,localidades,lightdata_id")
-      .eq("activo", true)
+      .select("id,nombre,tipo_vehiculo,lightdata_id")
+      .eq("convocar", true)
       .order("nombre");
     if(errorRoster){ console.error("Error cargando choferes_roster:", errorRoster); await mostrarAviso("No se pudo cargar el roster."); return; }
-    if(!roster || !roster.length){ await mostrarAviso("No hay repartidores activos en el roster. Dalos de alta primero en Configuración → Repartidores."); return; }
+    if(!roster || !roster.length){ await mostrarAviso("No hay repartidores convocados en el roster. Dalos de alta primero en Configuración → Repartidores."); return; }
 
-    // Pedido 2026-12-03: un repartidor con más de un turno tiene que poder
-    // cargarse turno por turno (ej. ya está la fila de la mañana, falta
-    // agregar la de la tarde) — cada opción del combo es un PAR
-    // repartidor+turno (valor "<id>::<turno>"), no solo el repartidor. El
-    // "::" no choca con el formato HH:MM del turno (que tiene un solo ":").
+    const turnosPorChofer = await turnosDelRoster(roster.map(r => r.id));
+
+    // Pedido 2026-12-03/09: un repartidor con más de un turno tiene que
+    // poder cargarse turno por turno (ej. ya está la fila de la mañana,
+    // falta agregar la de la tarde), cada uno con su propia zona/
+    // localidades — cada opción del combo es un PAR repartidor+turno
+    // (valor "<id>::<turno>"), no solo el repartidor. El "::" no choca con
+    // el formato HH:MM del turno (que tiene un solo ":").
     const yaCargados = new Set(stateAsistencia.filas.map(f => `${f.nombre}::${f.turno || ""}`));
     const opciones = [];
     roster.forEach(r => {
-      const turnos = turnosDeChofer(r);
+      const turnos = turnosPorChofer.get(r.id) || [];
       if(!turnos.length){
         if(!yaCargados.has(`${r.nombre}::`)) opciones.push({ valor: `${r.id}::`, texto: r.nombre });
       } else {
         turnos.forEach(t => {
-          if(!yaCargados.has(`${r.nombre}::${t}`)) opciones.push({ valor: `${r.id}::${t}`, texto: `${r.nombre} — ${t}` });
+          if(!yaCargados.has(`${r.nombre}::${t.turno}`)) opciones.push({ valor: `${r.id}::${t.turno}`, texto: `${r.nombre} — ${t.turno}` });
         });
       }
     });
-    if(!opciones.length){ await mostrarAviso("Todos los repartidores activos del roster (con todos sus turnos) ya están cargados para esta fecha."); return; }
+    if(!opciones.length){ await mostrarAviso("Todos los repartidores convocados del roster (con todos sus turnos) ya están cargados para esta fecha."); return; }
 
     abrirModalAbm("Agregar repartidor", [
       { clave: "chofer_roster_id", label: "Seleccione Repartidor", tipo: "select", opciones },
@@ -812,9 +972,14 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
       if(!vals.chofer_roster_id){ await mostrarAviso("Elegí un repartidor."); return false; }
       const [idStr, turnoElegido] = vals.chofer_roster_id.split("::");
       const r = roster.find(x => String(x.id) === idStr);
+      const turnoInfo = (turnosPorChofer.get(r.id) || []).find(t => t.turno === turnoElegido);
       const fecha = fechaAsistenciaActual();
       const { data, error } = await sb.from("asistencia_diaria")
-        .insert({ fecha, nombre: r.nombre, tipo_vehiculo: r.tipo_vehiculo, turno: turnoElegido || null, zona: r.zona, localidades: r.localidades, lightdata_id: r.lightdata_id })
+        .insert({
+          fecha, nombre: r.nombre, tipo_vehiculo: r.tipo_vehiculo, turno: turnoElegido || null,
+          zona: turnoInfo ? turnoInfo.zona : null, localidades: turnoInfo ? turnoInfo.localidades : null,
+          lightdata_id: r.lightdata_id,
+        })
         .select()
         .single();
       if(error){

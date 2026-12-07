@@ -5,8 +5,7 @@
 import { sb } from "../core/supabase.js";
 import { tituloNombre } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
-import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
-import { abrirModalAbm } from "../ui/modal-abm.js";
+import { crearComboGenerico, crearPopoverGenerico, crearMultiSelectGenerico } from "../ui/combos.js";
 import { abmVehiculos, abmZonas } from "./abm-simple.js";
 import { abmTurnos } from "./abm-turnos.js";
 import { abmLocalidades } from "./abm-localidades.js";
@@ -15,6 +14,11 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   // ----- Choferes (roster): más campos, con combos de Vehículo/Zona referenciando sus propios ABM -----
   let adminChoferesData = [];
   let adminChoferesLightdataUsuarios = {}; // id -> usuario (de lightdata_usuarios), para la columna "Usuario"
+  // Pedido 2026-12-09: zona/localidades dejaron de ser un valor único por
+  // repartidor (un repartidor puede hacer zonas distintas según el turno,
+  // ej. Andrés CABA a las 12:00 y Zona Norte a las 15:00) — ahora viven en
+  // choferes_roster_turno (chofer_id -> [{id, turno, zona, localidades}]).
+  let adminChoferesTurnos = {}; // chofer_id -> array de filas de choferes_roster_turno
   let adminChoferesSearch = "";
   let adminChoferesSoloPendientes = false;
   let adminChoferesFiltros = { vehiculo: "", turno: "", zona: "", activo: "", sabado: "" };
@@ -25,17 +29,27 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   // no hace falta volver a pedir nada después de esas acciones.
   let adminChoferesCargado = false;
 
+  function turnosDe(choferId){
+    return adminChoferesTurnos[choferId] || [];
+  }
+
   export async function cargarAdminChoferes(){
     if(adminChoferesCargado){
-      await Promise.all([abmVehiculos.cargar(), abmLocalidades.cargar()]);
+      await Promise.all([abmVehiculos.cargar(), abmZonas.cargar(), abmLocalidades.cargar()]);
       return;
     }
-    const [{ data, error }] = await Promise.all([
+    const [{ data, error }, { data: turnosData, error: errorTurnos }] = await Promise.all([
       sb.from("choferes_roster").select("*").order("nombre"),
-      abmVehiculos.cargar(), abmLocalidades.cargar(),
+      sb.from("choferes_roster_turno").select("*").order("orden"),
+      abmVehiculos.cargar(), abmZonas.cargar(), abmLocalidades.cargar(),
     ]);
     if(error){ console.error("Error cargando choferes_roster:", error); return; }
+    if(errorTurnos){ console.error("Error cargando choferes_roster_turno:", errorTurnos); }
     adminChoferesData = data || [];
+    adminChoferesTurnos = {};
+    for(const t of (turnosData || [])){
+      (adminChoferesTurnos[t.chofer_id] ||= []).push(t);
+    }
     adminChoferesCargado = true;
 
     const idsLightdata = adminChoferesData.map(f => f.lightdata_id).filter(id => id != null);
@@ -47,6 +61,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     }
 
     llenarFiltrosAdminChoferes();
+    inicializarCombosModalChofer();
     renderAdminChoferes();
     actualizarAvisoChoferesPendientes();
   }
@@ -65,15 +80,17 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       .map(v => `<li data-valor="${v}">${formatear ? formatear(v) : v}</li>`)
       .join("");
 
-    // Pedido 2026-12-03: "Turnos" pasó de un valor único por repartidor a
-    // una lista en texto separada por coma (mismo patrón que
-    // "localidades") — el combo-filtro ahora ofrece cada turno INDIVIDUAL
-    // que aparezca en algún repartidor, no la celda entera.
-    const turnosUnicos = [...new Set(adminChoferesData.flatMap(f => (f.turnos || "").split(",").map(s => s.trim()).filter(Boolean)))].sort();
+    // Pedido 2026-12-09: turno/zona ahora viven en choferes_roster_turno
+    // (un repartidor puede tener zonas distintas según el turno) — el
+    // combo-filtro ofrece cada turno/zona INDIVIDUAL que aparezca en
+    // algún turno de algún repartidor, no un campo único del repartidor.
+    const todosLosTurnos = Object.values(adminChoferesTurnos).flat();
+    const turnosUnicos = [...new Set(todosLosTurnos.map(t => t.turno).filter(Boolean))].sort();
+    const zonasUnicas = [...new Set(todosLosTurnos.map(t => t.zona).filter(Boolean))].sort();
 
     document.querySelector("#combo-vehiculo-choferes .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Todos</li>` + opciones("tipo_vehiculo");
     document.querySelector("#combo-turno-choferes .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Todos</li>` + turnosUnicos.map(t => `<li data-valor="${t}">${t}</li>`).join("");
-    document.querySelector("#combo-zona-choferes .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Todas</li>` + opciones("zona");
+    document.querySelector("#combo-zona-choferes .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Todas</li>` + zonasUnicas.map(z => `<li data-valor="${z}">${z}</li>`).join("");
 
     if(!adminChoferesFiltrosInicializados){
       crearPopoverGenerico("popover-filtros-choferes");
@@ -108,10 +125,11 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   // "Múltiple" (con el detalle completo en el tooltip) cuando hay más de
   // uno; el listado completo sigue disponible siempre en "Ver detalle".
   function turnosEnGrilla(f){
-    const lista = (f.turnos || "").split(",").map(s => s.trim()).filter(Boolean);
+    const lista = turnosDe(f.id);
     if(!lista.length) return "—";
-    if(lista.length === 1) return lista[0];
-    return `<span data-tip="${lista.join(", ")}">Múltiple</span>`;
+    if(lista.length === 1) return lista[0].turno;
+    const tip = lista.map(t => `${t.turno} (${t.zona || "sin zona"})`).join(", ");
+    return `<span data-tip="${tip}">Múltiple</span>`;
   }
 
   function renderAdminChoferes(){
@@ -122,14 +140,14 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     );
     if(adminChoferesSoloPendientes) filas = filas.filter(f => f.pendiente_completar);
     if(adminChoferesFiltros.vehiculo) filas = filas.filter(f => f.tipo_vehiculo === adminChoferesFiltros.vehiculo);
-    if(adminChoferesFiltros.turno) filas = filas.filter(f => (f.turnos || "").split(",").map(s => s.trim()).includes(adminChoferesFiltros.turno));
-    if(adminChoferesFiltros.zona) filas = filas.filter(f => f.zona === adminChoferesFiltros.zona);
+    if(adminChoferesFiltros.turno) filas = filas.filter(f => turnosDe(f.id).some(t => t.turno === adminChoferesFiltros.turno));
+    if(adminChoferesFiltros.zona) filas = filas.filter(f => turnosDe(f.id).some(t => t.zona === adminChoferesFiltros.zona));
     if(adminChoferesFiltros.activo) filas = filas.filter(f => !!f.activo === (adminChoferesFiltros.activo === "si"));
     if(adminChoferesFiltros.sabado) filas = filas.filter(f => !!f.asiste_sabado === (adminChoferesFiltros.sabado === "si"));
 
     const tbody = document.getElementById("tabla-admin-choferes");
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="8" class="sin-datos">Sin repartidores. Usá "Agregar repartidor" para empezar.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="sin-datos">Sin repartidores. Usá "Agregar repartidor" para empezar.</td></tr>`;
       return;
     }
     tbody.innerHTML = filas.map(f => `
@@ -138,7 +156,6 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
         <td>${adminChoferesLightdataUsuarios[f.lightdata_id] || "—"}</td>
         <td>${f.tipo_vehiculo || "—"}</td>
         <td>${turnosEnGrilla(f)}</td>
-        <td>${f.zona || "—"}</td>
         <td>${f.activo ? "Sí" : "No"}</td>
         <td>${f.asiste_sabado ? "Sí" : "No"}</td>
         <td class="col-opciones">
@@ -163,13 +180,17 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       { icono: "hash", label: "ID Lightdata", valor: f.lightdata_id ?? "—" },
       { icono: "at-sign", label: "Usuario (Lightdata)", valor: adminChoferesLightdataUsuarios[f.lightdata_id] || "—" },
       { icono: "car", label: "Vehículo", valor: f.tipo_vehiculo || "—" },
-      { icono: "clock", label: "Turnos", valor: f.turnos || "—" },
-      { icono: "map", label: "Zona", valor: f.zona || "—" },
       { icono: "repeat", label: "Es backup", valor: f.es_backup ? "Sí" : "No" },
       { icono: "check-circle-2", label: "Activo", valor: f.activo ? "Sí" : "No" },
       { icono: "calendar", label: "Asiste sábado", valor: f.asiste_sabado ? "Sí" : "No" },
       { icono: "alert-triangle", label: "Pendiente de completar", valor: f.pendiente_completar ? "Sí" : "No" },
-      { icono: "map-pinned", label: "Localidades", valor: f.localidades || "—", span: true },
+      {
+        icono: "clock", label: "Turnos (turno — zona — localidades)",
+        valor: turnosDe(f.id).length
+          ? turnosDe(f.id).map(t => `${t.turno} — ${t.zona || "sin zona"} — ${t.localidades || "sin localidades"}`).join("<br>")
+          : "Sin turnos cargados",
+        span: true,
+      },
       { icono: "sticky-note", label: "Observaciones", valor: f.observaciones || "—", span: true },
     ];
     document.getElementById("modal-detalle-repartidor-cuerpo").innerHTML = `
@@ -208,33 +229,257 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   });
 
 
-  function abrirFormularioChofer(titulo, valores, onGuardar){
-    abrirModalAbm(titulo, [
-      { clave: "nombre", label: "Nombre", tipo: "texto", icono: "user", span: true },
-      { clave: "tipo_vehiculo", label: "Vehículo", tipo: "select", opciones: abmVehiculos.obtenerActivos(), icono: "car" },
-      // Pedido 2026-12-03: un repartidor puede tener más de un turno (ej.
-      // mañana y tarde) — pasa de "select" único a "multiselect", mismo
-      // patrón que "Localidades" (texto separado por coma, ver
-      // turnosDeChofer() en js/pantallas/asistencia.js para el lado que
-      // lo consume al generar las filas de Asistencia).
-      { clave: "turnos", label: "Turnos", tipo: "multiselect", opciones: abmTurnos.obtenerActivos(), icono: "clock" },
-      { clave: "zona", label: "Zona", tipo: "select", opciones: abmZonas.obtenerActivos(), icono: "map" },
-      { clave: "localidades", label: "Localidades", tipo: "multiselect", opciones: abmLocalidades.obtenerActivos(), icono: "map-pinned", span: true },
-      { clave: "observaciones", label: "Observaciones", tipo: "texto", icono: "sticky-note", span: true },
-      { clave: "activo", label: "Activo", tipo: "checkbox", icono: "check-circle-2" },
-      { clave: "es_backup", label: "Es backup (sin turno fijo)", tipo: "checkbox", icono: "repeat" },
-      { clave: "asiste_sabado", label: "Asiste sábado", tipo: "checkbox", icono: "calendar" },
-    ], valores, onGuardar, { grid: true });
+  // ----- Modal unificado "Agregar/Editar repartidor" + Turnos -----
+  // Pedido 2026-12-09 (2da vuelta): los turnos NO van en un botón/modal
+  // aparte -- van DEBAJO de los campos fijos, en el mismo modal de
+  // edición: 3 campos (Turno/Zona/Localidades) + botón "Agregar" (ícono
+  // solo, en la misma fila), y la lista de turnos ya cargados debajo, con
+  // editar/eliminar por fila.
+  // Pedido 2026-12-09 (2da vuelta): el modal de "Agregar repartidor" NO
+  // puede mostrar menos secciones que el de "Editar" -- antes la sección
+  // de Turnos se ocultaba al dar de alta porque `choferes_roster_turno.
+  // chofer_id` es FK y todavía no hay `id`. Se resuelve manejando los
+  // turnos en un ARRAY LOCAL (`turnosModalChofer`, nunca toca la base
+  // directamente) y recién escribiéndolos a `choferes_roster_turno` al
+  // tocar "Guardar" del modal entero -- en alta, se insertan junto con el
+  // repartidor recién creado; en edición, se comparan contra
+  // `turnosOriginalesModalChofer` (la foto de cuando se abrió el modal)
+  // para mandar solo los inserts/updates/deletes que correspondan.
+  let choferModalId = null; // null = alta nueva
+  let turnosModalChofer = []; // [{id, turno, zona, localidades}] -- id numérico (ya en la base) o "tmp<n>" (agregado en esta sesión del modal)
+  let turnosOriginalesModalChofer = []; // foto de los turnos tal cual estaban al abrir (solo edición), para diffear al Guardar
+  let turnoEditandoIndex = null; // índice en turnosModalChofer, null = modo "agregar"
+  let contadorTmpTurno = 0;
+
+  function inicializarCombosModalChofer(){
+    const liVehiculo = abmVehiculos.obtenerActivos().map(v => `<li data-valor="${v}">${v}</li>`).join("");
+    document.querySelector("#modal-chofer-vehiculo .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Elegir…</li>` + liVehiculo;
+    const liTurno = abmTurnos.obtenerActivos().map(t => `<li data-valor="${t}">${t}</li>`).join("");
+    document.querySelector("#modal-chofer-turno-turno .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Elegir…</li>` + liTurno;
+    const liZona = abmZonas.obtenerActivos().map(z => `<li data-valor="${z}">${z}</li>`).join("");
+    document.querySelector("#modal-chofer-turno-zona .combo-filtro-lista").innerHTML = `<li data-valor="" aria-selected="true">Elegir…</li>` + liZona;
+    document.querySelector("#modal-chofer-turno-localidades .lista-multiselect").innerHTML = abmLocalidades.obtenerActivos().map(l => `
+      <label class="check-columna" data-texto="${l.toLowerCase().replace(/"/g, "&quot;")}"><input type="checkbox" value="${l}" /> ${l}</label>
+    `).join("") || '<span class="sin-datos">Sin localidades cargadas.</span>';
+
+    crearComboGenerico("modal-chofer-vehiculo", (valor)=>{ document.getElementById("modal-chofer-vehiculo").dataset.valorActual = valor; });
+    crearComboGenerico("modal-chofer-turno-turno", (valor)=>{ document.getElementById("modal-chofer-turno-turno").dataset.valorActual = valor; });
+    crearComboGenerico("modal-chofer-turno-zona", (valor)=>{ document.getElementById("modal-chofer-turno-zona").dataset.valorActual = valor; });
+    crearMultiSelectGenerico("modal-chofer-turno-localidades");
   }
 
+  function fijarValorCombo(contId, valor, textoVacio){
+    const cont = document.getElementById(contId);
+    cont.dataset.valorActual = valor || "";
+    const btn = cont.querySelector(".combo-filtro-btn");
+    const li = cont.querySelector(`.combo-filtro-lista li[data-valor="${valor || ""}"]`);
+    btn.textContent = valor ? (li ? li.textContent : valor) : textoVacio;
+    cont.querySelectorAll(".combo-filtro-lista li").forEach(x => x.setAttribute("aria-selected", String(x.dataset.valor === (valor || ""))));
+  }
+  function fijarValorMultiselect(contId, valorCsv){
+    const cont = document.getElementById(contId);
+    const seleccionados = new Set((valorCsv || "").split(",").map(s => s.trim()).filter(Boolean));
+    cont.querySelectorAll('input[type="checkbox"]').forEach(chk => { chk.checked = seleccionados.has(chk.value); });
+    cont.dataset.valorActual = [...seleccionados].join(", ");
+    cont.querySelector(".combo-filtro-btn").textContent = seleccionados.size ? [...seleccionados].join(", ") : "Elegir…";
+  }
+
+  function resetearFormularioTurno(){
+    turnoEditandoIndex = null;
+    fijarValorCombo("modal-chofer-turno-turno", "", "Elegir…");
+    fijarValorCombo("modal-chofer-turno-zona", "", "Elegir…");
+    fijarValorMultiselect("modal-chofer-turno-localidades", "");
+    document.getElementById("btn-agregar-turno-modal-chofer").innerHTML = '<i data-lucide="plus"></i>';
+    document.getElementById("btn-agregar-turno-modal-chofer").title = "Agregar turno";
+    document.getElementById("btn-cancelar-edicion-turno-modal-chofer").hidden = true;
+    lucide.createIcons();
+  }
+
+  function renderTurnosModalChofer(){
+    const tbody = document.getElementById("tabla-turnos-modal-chofer");
+    if(!turnosModalChofer.length){
+      tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Sin turnos cargados.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = turnosModalChofer.map(t => `
+      <tr data-id="${t.id}">
+        <td>${t.turno}</td>
+        <td>${t.zona || "—"}</td>
+        <td>${t.localidades || "—"}</td>
+        <td class="col-opciones">
+          <span class="opciones-fila">
+            <button type="button" class="btn-icono-chico editar-turno" data-id="${t.id}" title="Editar"><i data-lucide="pencil"></i></button>
+            <button type="button" class="btn-icono-chico borrar-turno" data-id="${t.id}" title="Borrar"><i data-lucide="trash-2"></i></button>
+          </span>
+        </td>
+      </tr>
+    `).join("");
+    lucide.createIcons();
+  }
+
+  function abrirModalChofer(fila){
+    choferModalId = fila ? fila.id : null;
+    // Copias propias (nunca el array cacheado directo) -- así "Cancelar"
+    // no deja ningún rastro de lo que se haya tocado en esta sesión del modal.
+    turnosModalChofer = fila ? turnosDe(fila.id).map(t => ({ ...t })) : [];
+    turnosOriginalesModalChofer = fila ? turnosDe(fila.id).map(t => ({ ...t })) : [];
+    resetearFormularioTurno();
+
+    document.getElementById("modal-chofer-titulo").textContent = fila ? `Editar repartidor — ${tituloNombre(fila.nombre)}` : "Agregar repartidor";
+    document.getElementById("modal-chofer-nombre").value = fila ? (fila.nombre || "") : "";
+    fijarValorCombo("modal-chofer-vehiculo", fila ? fila.tipo_vehiculo : "", "Elegir…");
+    document.getElementById("modal-chofer-activo").checked = fila ? !!fila.activo : true;
+    document.getElementById("modal-chofer-asiste-sabado").checked = fila ? !!fila.asiste_sabado : false;
+    document.getElementById("modal-chofer-backup").checked = fila ? !!fila.es_backup : false;
+    document.getElementById("modal-chofer-observaciones").value = fila ? (fila.observaciones || "") : "";
+
+    // Misma sección de Turnos en alta y en edición -- el alta todavía no
+    // tiene chofer_id, pero eso no importa acá (ver comentario arriba de
+    // turnosModalChofer): recién se escribe a la base al tocar "Guardar".
+    renderTurnosModalChofer();
+
+    document.getElementById("modal-chofer").hidden = false;
+  }
+  document.getElementById("modal-chofer-cancelar").addEventListener("click", ()=>{
+    document.getElementById("modal-chofer").hidden = true;
+  });
+  document.getElementById("modal-chofer").addEventListener("click", (e)=>{
+    if(e.target.id === "modal-chofer") document.getElementById("modal-chofer").hidden = true;
+  });
+
   document.getElementById("btn-agregar-chofer-roster").addEventListener("click", ()=>{
-    abrirFormularioChofer("Agregar repartidor", { activo: true }, async (vals)=>{
-      if(!vals.nombre){ await mostrarAviso("El nombre es obligatorio."); return false; }
-      const { data, error } = await sb.from("choferes_roster").insert(vals).select().single();
-      if(error){ console.error(error); await mostrarAviso("No se pudo agregar (¿ya existe ese nombre?)."); return false; }
-      adminChoferesData.push(data);
-      renderAdminChoferes();
+    abrirModalChofer(null);
+  });
+
+  // Compara turnosModalChofer contra la foto original y aplica solo lo
+  // que cambió -- inserta los de id "tmp..." (nuevos en esta sesión del
+  // modal), actualiza los que cambiaron de valor, borra los originales
+  // que ya no están en la lista final. Devuelve la lista final con ids
+  // reales (los "tmp..." reemplazados por el id que les dio la base).
+  async function sincronizarTurnos(choferId, finales, originales){
+    const nuevos = finales.filter(t => String(t.id).startsWith("tmp"));
+    const idsFinales = new Set(finales.map(t => t.id));
+    const aBorrar = originales.filter(o => !idsFinales.has(o.id));
+    const actualizados = finales.filter(t => {
+      if(String(t.id).startsWith("tmp")) return false;
+      const original = originales.find(o => o.id === t.id);
+      return original && (original.turno !== t.turno || original.zona !== t.zona || original.localidades !== t.localidades);
     });
+
+    if(aBorrar.length){
+      const { error } = await sb.from("choferes_roster_turno").delete().in("id", aBorrar.map(t => t.id));
+      if(error) return { error };
+    }
+    for(const t of actualizados){
+      const { error } = await sb.from("choferes_roster_turno").update({ turno: t.turno, zona: t.zona, localidades: t.localidades }).eq("id", t.id);
+      if(error) return { error };
+    }
+    let insertados = [];
+    if(nuevos.length){
+      const payload = nuevos.map((t, i) => ({ chofer_id: choferId, turno: t.turno, zona: t.zona, localidades: t.localidades, orden: originales.length + i }));
+      const { data, error } = await sb.from("choferes_roster_turno").insert(payload).select();
+      if(error) return { error };
+      insertados = data;
+    }
+
+    const porId = new Map(finales.filter(t => !String(t.id).startsWith("tmp")).map(t => {
+      const act = actualizados.find(a => a.id === t.id);
+      return [t.id, act || t];
+    }));
+    let i = 0;
+    const final = finales.map(t => String(t.id).startsWith("tmp") ? insertados[i++] : porId.get(t.id));
+    return { data: final };
+  }
+
+  document.getElementById("modal-chofer-guardar").addEventListener("click", async ()=>{
+    const vals = {
+      nombre: document.getElementById("modal-chofer-nombre").value.trim(),
+      tipo_vehiculo: document.getElementById("modal-chofer-vehiculo").dataset.valorActual || null,
+      activo: document.getElementById("modal-chofer-activo").checked,
+      asiste_sabado: document.getElementById("modal-chofer-asiste-sabado").checked,
+      es_backup: document.getElementById("modal-chofer-backup").checked,
+      observaciones: document.getElementById("modal-chofer-observaciones").value.trim() || null,
+    };
+    if(!vals.nombre){ await mostrarAviso("El nombre es obligatorio."); return; }
+
+    if(choferModalId == null){
+      vals.convocar = true; // nuevo repartidor: convocado por defecto (ver asistencia.js)
+      const { data, error } = await sb.from("choferes_roster").insert(vals).select().single();
+      if(error){ console.error(error); await mostrarAviso("No se pudo agregar (¿ya existe ese nombre?)."); return; }
+      adminChoferesData.push(data);
+
+      if(turnosModalChofer.length){
+        const payload = turnosModalChofer.map((t, i) => ({ chofer_id: data.id, turno: t.turno, zona: t.zona, localidades: t.localidades, orden: i }));
+        const { data: turnosInsertados, error: errorTurnos } = await sb.from("choferes_roster_turno").insert(payload).select();
+        if(errorTurnos){ console.error(errorTurnos); await mostrarAviso("El repartidor se creó, pero no se pudieron guardar sus turnos -- agregalos editándolo."); }
+        else adminChoferesTurnos[data.id] = turnosInsertados;
+      }
+
+      document.getElementById("modal-chofer").hidden = true;
+      renderAdminChoferes();
+      return;
+    }
+
+    const fila = adminChoferesData.find(f => f.id === choferModalId);
+    // Si vino pendiente de completar (alta automática desde Lightdata, ver
+    // integracion_usuarios_lightdata.md) y ya se cargó vehículo + al menos
+    // un turno con zona/localidades, se destraba sola.
+    const turnosCompletos = turnosModalChofer.some(t => t.zona && t.localidades);
+    if(fila.pendiente_completar && vals.tipo_vehiculo && turnosCompletos) vals.pendiente_completar = false;
+
+    const { error } = await sb.from("choferes_roster").update(vals).eq("id", choferModalId);
+    if(error){ await mostrarAviso("No se pudo guardar."); return; }
+    Object.assign(fila, vals);
+
+    const { data: turnosFinales, error: errorTurnos } = await sincronizarTurnos(choferModalId, turnosModalChofer, turnosOriginalesModalChofer);
+    if(errorTurnos){ console.error(errorTurnos); await mostrarAviso("Se guardaron los datos del repartidor, pero no todos los cambios de turnos -- revisalos de nuevo."); }
+    else adminChoferesTurnos[choferModalId] = turnosFinales;
+
+    document.getElementById("modal-chofer").hidden = true;
+    renderAdminChoferes();
+    actualizarAvisoChoferesPendientes();
+  });
+
+  document.getElementById("btn-agregar-turno-modal-chofer").addEventListener("click", async ()=>{
+    const turno = document.getElementById("modal-chofer-turno-turno").dataset.valorActual || "";
+    const zona = document.getElementById("modal-chofer-turno-zona").dataset.valorActual || null;
+    const localidades = document.getElementById("modal-chofer-turno-localidades").dataset.valorActual || null;
+    if(!turno){ await mostrarAviso("El turno es obligatorio."); return; }
+
+    if(turnoEditandoIndex == null){
+      turnosModalChofer.push({ id: `tmp${++contadorTmpTurno}`, turno, zona, localidades });
+    } else {
+      turnosModalChofer[turnoEditandoIndex] = { ...turnosModalChofer[turnoEditandoIndex], turno, zona, localidades };
+    }
+    resetearFormularioTurno();
+    renderTurnosModalChofer();
+  });
+
+  document.getElementById("btn-cancelar-edicion-turno-modal-chofer").addEventListener("click", resetearFormularioTurno);
+
+  document.getElementById("tabla-turnos-modal-chofer").addEventListener("click", (e)=>{
+    const btnEditar = e.target.closest(".btn-icono-chico.editar-turno");
+    const btnBorrar = e.target.closest(".btn-icono-chico.borrar-turno");
+    if(btnEditar){
+      const idStr = btnEditar.dataset.id;
+      const index = turnosModalChofer.findIndex(t => String(t.id) === idStr);
+      const fila = turnosModalChofer[index];
+      turnoEditandoIndex = index;
+      fijarValorCombo("modal-chofer-turno-turno", fila.turno, "Elegir…");
+      fijarValorCombo("modal-chofer-turno-zona", fila.zona, "Elegir…");
+      fijarValorMultiselect("modal-chofer-turno-localidades", fila.localidades);
+      document.getElementById("btn-agregar-turno-modal-chofer").innerHTML = '<i data-lucide="check"></i>';
+      document.getElementById("btn-agregar-turno-modal-chofer").title = "Guardar cambios de este turno";
+      document.getElementById("btn-cancelar-edicion-turno-modal-chofer").hidden = false;
+      lucide.createIcons();
+    }
+    if(btnBorrar){
+      const idStr = btnBorrar.dataset.id;
+      const index = turnosModalChofer.findIndex(t => String(t.id) === idStr);
+      turnosModalChofer.splice(index, 1);
+      if(turnoEditandoIndex === index) resetearFormularioTurno();
+      renderTurnosModalChofer();
+    }
   });
 
   document.getElementById("tabla-admin-choferes").addEventListener("click", async (e)=>{
@@ -245,22 +490,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       abrirDetalleChofer(Number(btnVer.dataset.id));
     }
     if(btnEditar){
-      const id = Number(btnEditar.dataset.id);
-      const fila = adminChoferesData.find(f => f.id === id);
-      abrirFormularioChofer("Editar repartidor", { ...fila }, async (vals)=>{
-        if(!vals.nombre){ await mostrarAviso("El nombre es obligatorio."); return false; }
-        // Si vino pendiente de completar (alta automática desde Lightdata,
-        // ver integracion_usuarios_lightdata.md) y ya se cargaron los datos
-        // que faltaban, se destraba sola — no hace falta un botón aparte.
-        if(fila.pendiente_completar && vals.tipo_vehiculo && vals.zona && vals.localidades && vals.localidades.length){
-          vals.pendiente_completar = false;
-        }
-        const { error } = await sb.from("choferes_roster").update(vals).eq("id", id);
-        if(error){ await mostrarAviso("No se pudo guardar."); return false; }
-        Object.assign(fila, vals);
-        renderAdminChoferes();
-        actualizarAvisoChoferesPendientes();
-      });
+      abrirModalChofer(adminChoferesData.find(f => f.id === Number(btnEditar.dataset.id)));
     }
     if(btnBorrar){
       const id = Number(btnBorrar.dataset.id);
@@ -268,6 +498,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       const { error } = await sb.from("choferes_roster").delete().eq("id", id);
       if(error){ await mostrarAviso("No se pudo borrar."); return; }
       adminChoferesData = adminChoferesData.filter(f => f.id !== id);
+      delete adminChoferesTurnos[id]; // los hijos ya se borraron solos en la base (on delete cascade)
       renderAdminChoferes();
       actualizarAvisoChoferesPendientes();
     }
