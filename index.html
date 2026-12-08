@@ -29,7 +29,7 @@
        legibilidad en una UI operativa con tablas y texto denso -- ver
        charla 2026-11-27. */
     --dorado:#F5B106; --negro:#111; --fondo:#efeeea; --borde:#ddd9d0;
-    --sidebar-w:264px; --sidebar-w-colapsado:68px;
+    --sidebar-w:280px; --sidebar-w-colapsado:68px;
   }
   *{box-sizing:border-box;}
   body{
@@ -221,12 +221,22 @@
   }
 
   .nav-group-label{
-    display:flex; align-items:center; gap:12px; padding:12px 16px; border-radius:8px;
-    color:#999; font-weight:600; font-size:13px;
+    display:flex; align-items:center; gap:12px; padding:12px 14px; border-radius:8px;
+    color:#ccc; font-weight:600; font-size:13px; width:100%; box-sizing:border-box;
     white-space:nowrap; margin-top:8px; cursor:pointer;
   }
   .nav-group-label:hover{color:#ccc;}
   .nav-group-label svg{width:16px; height:16px; flex-shrink:0;}
+  /* Columna de chevrons: el texto se achica si hace falta (flex:1 1 auto
+     + min-width:0 + ellipsis) y el chevron queda SIEMPRE pegado al mismo
+     borde derecho -- no depender de "sobra espacio" (margin-left:auto sin
+     esto se desborda con nombres largos como "Seguimiento de
+     Repartidores" y el chevron queda en otra columna). Ver
+     REGLAS_DISENO_Mercado_Packs.md sección 2. */
+  .nav-group-label .texto,
+  .nav-item .texto{
+    flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
+  }
   /* Expandido: solo se marca el sub-ítem activo (ej. "Seguimiento en
      Ruta"), no el grupo entero. Colapsado, los sub-ítems quedan ocultos
      (ver regla más abajo), así que ahí el grupo SÍ se resalta — es el
@@ -237,7 +247,7 @@
      o cerrado el grupo — "cerrado" (.nav-group sin .abierto) es el estado
      por defecto al entrar, para no abrir un sidebar lleno de sub-ítems de
      entrada. */
-  .nav-group-label .chevron{margin-left:auto; width:14px; height:14px; transition:transform .15s ease;}
+  .nav-group-label .chevron{flex:0 0 auto; margin-left:0; width:14px; height:14px; transition:transform .15s ease;}
   .nav-group.abierto .nav-group-label .chevron{transform:rotate(180deg);}
   .nav-group:not(.abierto) .nav-subitem{display:none;}
   .sidebar.colapsado .nav-group-label .chevron{display:none;}
@@ -1777,9 +1787,10 @@
           <div class="buscar-mas-filtrar" id="fallidos-buscar-wrap">
             <input id="buscar-fallidos" class="buscador" placeholder="Buscar por repartidor, cliente, localidad o tracking…" />
             <span class="campo-fecha-con-limpiar">
-              <input type="date" id="fallidos-dia" title="Filtrar por un día específico (Fecha Mercadopacks). Vacío = traer todo." />
-              <button type="button" id="btn-fallidos-dia-limpiar" title="Quitar filtro de día (traer todo)" hidden><i data-lucide="x"></i></button>
+              <input type="date" id="fallidos-dia" title="Filtrar por un día específico (Fecha Mercadopacks). Vacío = últimos 21 días." />
+              <button type="button" id="btn-fallidos-dia-limpiar" title="Quitar filtro de día (volver a los últimos 21 días)" hidden><i data-lucide="x"></i></button>
             </span>
+            <span id="fallidos-ventana-info" class="texto-muted" style="font-size:12px; white-space:nowrap;"></span>
             <div class="combo-filtro" id="popover-filtros-fallidos">
               <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">
                 <i data-lucide="sliders-horizontal"></i>Filtrar
@@ -3585,7 +3596,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     if(v === "mis-liquidaciones") cargarMisLiquidaciones();
     if(v === "envios") cargarResumenEnvios();
     if(v === "envios-listado") inicializarFiltrosEnviosListado().then(()=> reiniciarFiltrosEnviosListado()).then(()=> cargarEnviosListado(true));
-    if(v === "fallidos") cargarFallidos();
+    if(v === "fallidos") cargarFallidos({ permitirCache: true });
     if(v === "remitos") cargarRemitos();
     if(v === "picking-tamanos"){
       // Pedido 2026-11-23: siempre debe estar posicionado en "hoy" al
@@ -3621,13 +3632,19 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
   // está colapsado, el clic lo expande primero (mismo toggle que el botón
   // de abrir/cerrar) y recién después abre el grupo, para que los
   // sub-ítems ya se vean desplegados apenas se expande.
+  // Pedido 2026-12-08: acordeón -- al abrir un grupo, cualquier otro grupo
+  // que haya quedado abierto se cierra solo (antes se podían acumular
+  // varios abiertos a la vez, alargando el sidebar sin necesidad).
   function alternarGrupoNav(grupo){
+    const esteGrupo = grupo.closest(".nav-group");
+    const yaAbierto = esteGrupo.classList.contains("abierto");
+    document.querySelectorAll(".nav-group.abierto").forEach(g => { if(g !== esteGrupo) g.classList.remove("abierto"); });
     if(sidebar.classList.contains("colapsado")){
       sidebar.classList.remove("colapsado");
-      grupo.closest(".nav-group").classList.add("abierto");
+      esteGrupo.classList.add("abierto");
       return;
     }
-    grupo.closest(".nav-group").classList.toggle("abierto");
+    esteGrupo.classList.toggle("abierto", !yaAbierto);
   }
   document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
   document.querySelector('.nav-group-label[data-grupo="repartidores"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));

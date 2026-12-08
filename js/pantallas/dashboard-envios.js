@@ -82,16 +82,31 @@ import { _pct, _fmtPct } from "../core/porcentajes.js";
 
     const entregado = de("Entregado");
     const entregado2da = de("Entregado 2DA visita");
-    const reprogMeli = de("reprogramado por meli");
-    const reprogComprador = de("reprogramado por comprador");
+    // Pedido 2026-12-08: estaba buscando el estado en minúsculas
+    // ("reprogramado por meli") pero el valor real en la base es con
+    // mayúscula ("Reprogramado por meli") -- el lookup nunca matcheaba y
+    // esta tarjeta ("Reprogramado Post 21") siempre mostró 0.
+    const reprogMeli = de("Reprogramado por meli");
+    const reprogComprador = de("Reprogramado por comprador");
+    const reprogMeliFlex = deFlex("Reprogramado por meli");
+    const reprogCompradorFlex = deFlex("Reprogramado por comprador");
 
     const entregadoTotal = sumaBuckets(entregado);
     const entregado2daTotal = sumaBuckets(entregado2da);
     const efectivas = entregadoTotal + entregado2daTotal;
-    const totalParaEfectividad = r.total - r.a_retirar;
+    // Pedido 2026-12-08: un reprogramado por Meli o por el comprador (no
+    // por una falla nuestra) ANTES de las 21hs se considera "correcto" --
+    // no es una entrega en sí, pero tampoco debe contar como demora/falla,
+    // así que se excluye del denominador de "Entregas Efectivas" (mismo
+    // criterio que ya se usa con "A retirar"). Uno que se reprograma
+    // DESPUÉS de las 21hs sigue contando como demora, sin cambios (ver
+    // tarjeta "Reprogramado Post 21"/"Demora").
+    const reprogAntes21 = (reprogMeli.antes21 || 0) + (reprogComprador.antes21 || 0);
+    const totalParaEfectividad = r.total - r.a_retirar - reprogAntes21;
 
     const efectivasFlex = sumaBuckets(deFlex("Entregado")) + sumaBuckets(deFlex("Entregado 2DA visita"));
-    const totalParaEfectividadFlex = r.total_flex - r.a_retirar_flex;
+    const reprogAntes21Flex = (reprogMeliFlex.antes21 || 0) + (reprogCompradorFlex.antes21 || 0);
+    const totalParaEfectividadFlex = r.total_flex - r.a_retirar_flex - reprogAntes21Flex;
 
     const correctos = entregado.antes21 || 0;
     const incorrectos = r.total - correctos;
@@ -108,14 +123,18 @@ import { _pct, _fmtPct } from "../core/porcentajes.js";
       {
         label:"Entregas Efectivas", dot:"verde",
         valor:_fmtPct(_pct(efectivas, totalParaEfectividad)),
-        info:'Porcentaje = (Entregado + Entregado 2DA visita) / (Total de envíos − "A retirar"). Debajo, el número de cada estado, sin restringir por hora.' + GLOBAL,
+        info:'Porcentaje = (Entregado + Entregado 2DA visita) / (Total de envíos − "A retirar" − Reprogramado por Meli/comprador ANTES de las 21hs, que cuenta como correcto y no resta). Debajo, el número de cada estado, sin restringir por hora.' + GLOBAL,
         filas:[["Entregado", entregadoTotal], ["Entregado 2DA visita", entregado2daTotal]],
-        sub:{
-          titulo:"Solo Flex de Mercado Libre",
-          valor:_fmtPct(_pct(efectivasFlex, totalParaEfectividadFlex)),
-          info:'Mismo cálculo que arriba, pero solo sobre envíos con Origen "ML" o "ML TURBO" (Flex).' + GLOBAL,
-          filas:[["Entregados (flex)", efectivasFlex], ["Total flex", r.total_flex]],
-        },
+      },
+      // Pedido 2026-12-08: antes vivía como una sub-sección DENTRO de la
+      // tarjeta "Entregas Efectivas" (la hacía mucho más alta que las
+      // demás, desparejo en la grilla) -- ahora es su propia tarjeta, igual
+      // que las otras.
+      {
+        label:"Entregas Efectivas (Flex ML)", dot:"verde",
+        valor:_fmtPct(_pct(efectivasFlex, totalParaEfectividadFlex)),
+        info:'Mismo cálculo que "Entregas Efectivas" (incluye la misma exclusión de reprogramados antes de las 21hs), pero solo sobre envíos con Origen "ML" o "ML TURBO" (Flex).' + GLOBAL,
+        filas:[["Entregados (flex)", efectivasFlex], ["Total flex", r.total_flex]],
       },
       {
         label:"Entregas Pre 21", dot:"verde",
@@ -160,14 +179,6 @@ import { _pct, _fmtPct } from "../core/porcentajes.js";
         <div class="mini-detalle">
           ${t.filas.map(([label, v]) => `<div class="mini-fila"><span>${label}</span><span class="mini-fila-valor">${v} <span class="mini-fila-de">de ${r.total}</span></span></div>`).join("")}
         </div>
-        ${t.sub ? `
-        <div class="mini-detalle mini-sub-seccion">
-          <div class="mini-label"><span>${t.sub.titulo}</span><span class="mini-info" tabindex="0" role="img" data-tip="${t.sub.info.replace(/"/g, "&quot;")}"><i data-lucide="info"></i></span></div>
-          <div class="mini-value-row"><span class="mini-dot ${t.dot}"></span><span class="mini-value">${t.sub.valor}</span></div>
-          <div class="mini-detalle">
-            ${t.sub.filas.map(([label, v]) => `<div class="mini-fila"><span>${label}</span><span class="mini-fila-valor">${v}</span></div>`).join("")}
-          </div>
-        </div>` : ""}
       </article>
     `).join("");
     lucide.createIcons();
