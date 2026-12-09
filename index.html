@@ -838,6 +838,7 @@
     font-family:inherit; font-size:12px; color:var(--negro); background:#fff;
   }
   .cel-input.ancho{min-width:110px;}
+  .cel-input:disabled{background:var(--fondo); color:#777; cursor:not-allowed;}
   input.cel-input[type="checkbox"], input.cel-input-convocar[type="checkbox"]{width:16px; height:16px; min-width:0; accent-color:var(--dorado); cursor:pointer;}
   .btn-borrar-fila{background:transparent; color:#c0392b; padding:4px;}
   .btn-borrar-fila svg{width:15px; height:15px;}
@@ -1560,7 +1561,7 @@
           <div class="tabla-scroll" style="margin-top:12px;">
             <table>
               <thead>
-                <tr><th>Cliente</th><th>Cant. envíos</th><th>Monto a pagar</th><th>Estado</th><th class="col-opciones">Opciones</th></tr>
+                <tr><th>Cliente</th><th>Cant. envíos</th><th>Monto a pagar</th><th>Estado</th><th>Última actualización</th><th class="col-opciones">Opciones</th></tr>
               </thead>
               <tbody id="tabla-liquidacion-clientes"></tbody>
             </table>
@@ -3241,6 +3242,21 @@
   </div>
 </div>
 
+<div class="modal-overlay" id="modal-historial-liquidacion" hidden>
+  <div class="modal-card">
+    <h3 style="margin-top:0;">Historial de la liquidación</h3>
+    <div class="tabla-scroll">
+      <table>
+        <thead><tr><th>Fecha y hora</th><th>Estado anterior</th><th>Estado nuevo</th></tr></thead>
+        <tbody id="tabla-historial-liquidacion"></tbody>
+      </table>
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+      <button type="button" class="btn-secundario-modal" id="modal-historial-liquidacion-cerrar">Cerrar</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-detalle-cliente" hidden>
   <div class="modal-card">
     <h3 id="modal-detalle-cliente-titulo" style="margin-top:0;"></h3>
@@ -3328,7 +3344,7 @@ import { VISTAS_DISPONIBLES, stateSesion, puedeVerVista, aplicarPermisosVistas, 
 import { moduloExtrasClientes, moduloExtrasRepartidores } from "./js/pantallas/extras-liquidacion.js";
 import { cargarAdminUsuarios } from "./js/admin/usuarios.js";
 // Etapa 7b: Liquidación Clientes en js/.
-import { cargarLiquidacionClientes } from "./js/pantallas/liquidacion-clientes.js";
+import { prepararLiquidacionClientes } from "./js/pantallas/liquidacion-clientes.js";
 import { cargarLiquidacionConsolidada, cargarAdminRelacionesClientes } from "./js/pantallas/liquidacion-consolidada.js";
 import { cargarAdminParametrosVistas } from "./js/admin/parametros-vistas.js";
 // Pedido 2026-11-25: Mis Liquidaciones (solo lectura, acotada al propio cliente) en js/.
@@ -3610,7 +3626,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     if(v === "repa-asistencia") cargarAsistencia();
     else desuscribirRealtimeAsistencia();
     if(v === "repa-vivo") cargarOperacionVivo();
-    if(v === "liquidacion-clientes") cargarLiquidacionClientes();
+    if(v === "liquidacion-clientes") prepararLiquidacionClientes();
     if(v === "liquidacion-consolidada") cargarLiquidacionConsolidada();
     if(v === "extras-liquidacion-clientes") moduloExtrasClientes.inicializar().then(()=> moduloExtrasClientes.cargar());
     if(v === "extras-liquidacion-repartidores") moduloExtrasRepartidores.inicializar().then(()=> moduloExtrasRepartidores.cargar());

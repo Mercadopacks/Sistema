@@ -16,7 +16,7 @@
 // Clientes (encabezado unificado, tarjetas de zona dinámicas + Extras,
 // detalle paginado, PDF) — ver js/ui/liquidacion-vista.js — montado SIN
 // `conAcciones` (ninguna escritura).
-import { sb, rpcTodasLasFilas, selectTodasLasFilas } from "../core/supabase.js";
+import { sb, selectTodasLasFilas } from "../core/supabase.js";
 import { formatearFecha, formatearMoneda, tituloTexto } from "../core/formato.js";
 import { crearComboGenerico } from "../ui/combos.js";
 import { fechaART, lunesDeSemana } from "../core/fechas.js";
@@ -190,10 +190,16 @@ async function cargarPeriodoActual(){
         .order("id")),
     ]);
   } else {
-    [{ data: resumen, error: errResumen }, { data: detalle, error: errDetalle }] = await Promise.all([
+    // Pedido 2026-12-09 (perf, ver liquidacion-clientes.js): se usa
+    // detalle_liquidacion_cliente_json() en vez de rpcTodasLasFilas() --
+    // misma razón, evita 4-5 vueltas de red recalculando la función
+    // entera para clientes con miles de envíos en el período.
+    let detalleJson;
+    [{ data: resumen, error: errResumen }, { data: detalleJson, error: errDetalle }] = await Promise.all([
       sb.rpc("resumen_matriz_liquidacion_cliente", { p_did_cliente: did, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
-      rpcTodasLasFilas("detalle_liquidacion_cliente", { p_did_cliente: did, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
+      sb.rpc("detalle_liquidacion_cliente_json", { p_did_cliente: did, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
     ]);
+    detalle = detalleJson || [];
   }
   if(errResumen) console.error("Error cargando resumen de Mis Liquidaciones:", errResumen);
   if(errDetalle) console.error("Error cargando detalle de Mis Liquidaciones:", errDetalle);

@@ -1,8 +1,8 @@
 // Liquidación Clientes (períodos, resumen matriz, detalle itemizado,
 // guardar/confirmar/anular) — sacado de index.html en la Etapa 7b de
 // migración a ES Modules (2026-11-25).
-import { sb, rpcTodasLasFilas, selectTodasLasFilas } from "../core/supabase.js";
-import { formatearFecha, formatearMoneda, tituloTexto } from "../core/formato.js";
+import { sb, selectTodasLasFilas } from "../core/supabase.js";
+import { formatearFecha, formatearFechaHora, formatearMoneda, tituloTexto } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
 import { fechaART, lunesDeSemana } from "../core/fechas.js";
@@ -88,49 +88,46 @@ function fechaReferenciaDefault(servicio){
   // Default: último período YA CERRADO (semana pasada / mes pasado).
   if(servicio === "fulfillment"){
     const [y, m] = fechaART(0).split("-").map(Number);
-    return new Date(Date.UTC(y, m - 2, 15)).toISOString().slice(0, 10);
+    return new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10);
   }
   return sumarDias(lunesDeSemana(fechaART(0)), -7);
 }
-function retrocederFechaReferencia(servicio, fechaReferencia, pasos){
-  if(servicio === "fulfillment"){
-    const [y, m] = fechaReferencia.split("-").map(Number);
-    return new Date(Date.UTC(y, m - 1 - pasos, 15)).toISOString().slice(0, 10);
-  }
-  return sumarDias(fechaReferencia, -7 * pasos);
+// Pedido 2026-12-09: el período "en curso" ahora se identifica con la
+// MISMA fecha que queda guardada como fecha_inicio en liquidaciones_
+// clientes (el lunes de la semana para última milla, el día 1 del mes
+// para fulfillment) — así se puede comparar/unir directo contra los
+// valores que vienen de la base en repoblarComboPeriodoLiquidacion, sin
+// ningún ancla ni aritmética de "retroceder N pasos".
+function fechaReferenciaActual(servicio){
+  return servicio === "fulfillment" ? periodoMes(fechaART(0)).inicio : lunesDeSemana(fechaART(0));
 }
-// Pedido 2026-11-24: bug real — el desplegable de período se armaba
-// retrocediendo 12 pasos DESDE el último período cerrado (nunca
-// incluía el período EN CURSO, todavía no cerrado), así que para un
-// cliente nuevo con actividad recién este mes no había forma de
-// elegirlo — la grilla se veía "sin clientes" sin que hubiera manera de
-// ver el mes/semana actual. El ancla del desplegable pasa a ser el
-// período en curso (hoy); el default que se SELECCIONA al entrar sigue
-// siendo el último cerrado (fechaReferenciaDefault), pero ahora queda
-// disponible navegar hacia el actual.
-function fechaReferenciaActual(servicio){ return fechaART(0); }
 
-// El combo de período se reconstruye entero (wrap.innerHTML + volver a
-// llamar crearComboGenerico) cada vez que cambia el servicio — a
-// diferencia de un combo chico (ver repoblarComboConceptoExtra), acá la
-// lista es larga (12 períodos), así que no alcanza con vaciar el <ul>:
-// hay que tirar también el <button> viejo, o sus listeners se acumulan
-// en cada reconstrucción (bug ya visto con combos repoblados).
-// El ancla del desplegable siempre es el ÚLTIMO PERÍODO CERRADO (nunca
-// el período que se esté mirando en ese momento) — pedido 2026-11-24,
-// bug real: si se anclaba al período seleccionado, al elegir una semana
-// vieja la lista se regeneraba completa hacia atrás DESDE esa semana,
-// perdiendo la posibilidad de volver a elegir semanas más nuevas.
-function repoblarComboPeriodoLiquidacion(){
+// Pedido 2026-12-09: antes el desplegable siempre mostraba 12 períodos
+// hacia atrás calculados en el navegador, sin importar si ese período
+// tenía o no alguna liquidación — mostraba semanas/meses viejos y vacíos.
+// Ahora se consulta liquidaciones_clientes (cualquier estado) y se listan
+// SOLO los períodos que ya tienen al menos una fila, más el período EN
+// CURSO (siempre presente, para poder generar la primera liquidación de
+// esa semana/mes). Por eso pasa a ser async: hay que esperar la consulta
+// antes de poder pintar el <ul>.
+async function repoblarComboPeriodoLiquidacion(){
   const wrap = document.getElementById("combo-liquidacion-periodo-wrap");
-  const ancla = fechaReferenciaActual(stateLiquidacionClientes.servicio);
   const actual = stateLiquidacionClientes.fechaReferencia;
-  const opciones = [];
-  for(let i = 0; i < 12; i++){
-    const fecha = retrocederFechaReferencia(stateLiquidacionClientes.servicio, ancla, i);
+  const enCurso = fechaReferenciaActual(stateLiquidacionClientes.servicio);
+
+  const { data, error } = await sb.from("liquidaciones_clientes")
+    .select("fecha_inicio")
+    .eq("tipo_servicio", stateLiquidacionClientes.servicio);
+  if(error) console.error("Error cargando períodos con liquidación:", error);
+
+  const fechas = new Set((data || []).map(r => r.fecha_inicio));
+  fechas.add(enCurso);
+  fechas.add(actual); // por si el período seleccionado no tiene filas propias todavía
+  const opciones = [...fechas].sort((a, b) => b.localeCompare(a)).map(fecha => {
     const texto = labelPeriodoPara(stateLiquidacionClientes.servicio, periodoPara(stateLiquidacionClientes.servicio, fecha));
-    opciones.push({ valor: fecha, texto: i === 0 ? `${texto} (en curso)` : texto });
-  }
+    return { valor: fecha, texto: fecha === enCurso ? `${texto} (en curso)` : texto };
+  });
+
   const textoActual = labelPeriodoPara(stateLiquidacionClientes.servicio, periodoPara(stateLiquidacionClientes.servicio, actual));
   wrap.innerHTML = `
     <div class="combo-filtro" id="combo-liquidacion-periodo">
@@ -142,16 +139,36 @@ function repoblarComboPeriodoLiquidacion(){
   `;
   crearComboGenerico("combo-liquidacion-periodo", (valor)=>{
     stateLiquidacionClientes.fechaReferencia = valor;
-    cargarLiquidacionClientes();
+    buscarLiquidacionClientes();
   });
 }
 
-async function cargarLiquidacionClientes(){
+// Pedido 2026-12-09 (revertido el mismo día): un botón "Buscar" explícito
+// rompía la navegación -- al volver de "Ver detalle" la grilla se
+// repoblaba (ver index.html, "if(v === liquidacion-clientes)") y quedaba
+// vacía hasta tocar Buscar otra vez, perdiendo la semana que se estaba
+// mirando. Se vuelve a cargar automáticamente al entrar a la pantalla y
+// al elegir un período -- el problema real de performance (la consulta
+// tardaba varios segundos) se resolvió aparte, en
+// 2026-12-09c_perf_liquidacion_clientes.sql (índice + fechas sargables),
+// no ocultando la carga detrás de un botón.
+async function prepararLiquidacionClientes(){
   if(!stateLiquidacionClientes.fechaReferencia) stateLiquidacionClientes.fechaReferencia = fechaReferenciaDefault(stateLiquidacionClientes.servicio);
-  repoblarComboPeriodoLiquidacion();
+  // Pedido 2026-12-09 (perf): repoblarComboPeriodoLiquidacion() y
+  // buscarLiquidacionClientes() pegan a tablas distintas y ninguna
+  // depende del resultado de la otra (ambas solo necesitan
+  // fechaReferencia, ya fijada arriba) -- lanzarlas en paralelo evita que
+  // la primera entrada a la pantalla pague 2 ida-y-vueltas de red en
+  // serie (era el motivo real de que la 1ra carga tardara ~8s y un
+  // cambio de período después, que solo dispara buscarLiquidacionClientes,
+  // tardara ~2s).
+  await Promise.all([repoblarComboPeriodoLiquidacion(), buscarLiquidacionClientes()]);
+}
+
+async function buscarLiquidacionClientes(){
   // Pedido 2026-11-24: feedback visual mientras carga (antes la grilla
   // quedaba igual y parecía que no pasaba nada al cambiar de período).
-  document.getElementById("tabla-liquidacion-clientes").innerHTML = `<tr><td colspan="5" class="sin-datos">Cargando…</td></tr>`;
+  document.getElementById("tabla-liquidacion-clientes").innerHTML = `<tr><td colspan="6" class="sin-datos">Cargando…</td></tr>`;
 
   // Pedido 2026-12-07: las 3 consultas son independientes entre sí (ninguna
   // necesita el resultado de otra) -- antes se esperaba precios_cliente
@@ -226,7 +243,7 @@ function renderLiquidacionClientes(){
     return true;
   });
   if(!filas.length){
-    tbody.innerHTML = `<tr><td colspan="5" class="sin-datos">${stateLiquidacionClientes.filas.length ? "Sin resultados para la búsqueda/filtro." : "Sin clientes configurados con este tipo de servicio (ver Precios por Cliente en Configuración)."}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">${stateLiquidacionClientes.filas.length ? "Sin resultados para la búsqueda/filtro." : "Sin clientes configurados con este tipo de servicio (ver Precios por Cliente en Configuración)."}</td></tr>`;
     return;
   }
   tbody.innerHTML = filas.map(f => {
@@ -240,23 +257,52 @@ function renderLiquidacionClientes(){
         <button type="button" class="btn-icono-chico editar" data-did="${f.did_cliente}" data-accion="editar" title="Editar"><i data-lucide="pencil"></i></button>
         <button type="button" class="btn-icono-chico" data-did="${f.did_cliente}" data-accion="liquidar" title="Liquidar"><i data-lucide="check-check"></i></button>
       `;
+    // Pedido 2026-12-09: el ícono de historial solo tiene sentido si ya
+    // existe una fila en liquidaciones_clientes (si está "Pendiente" no
+    // hubo ningún cambio de estado todavía que mostrar).
+    const historial = f.registro
+      ? `<button type="button" class="btn-icono-chico" data-id="${f.registro.id}" data-accion="historial" title="Ver historial"><i data-lucide="history"></i></button>`
+      : "";
     return `
       <tr>
         <td>${tituloTexto(f.cliente)}</td>
         <td>${f.cantidadEnvios}</td>
         <td>${formatearMoneda(f.monto)}</td>
         <td><span class="badge-zona-detalle ${estado.clase}">${estado.texto}</span></td>
-        <td class="col-opciones"><span class="opciones-fila">${acciones}</span></td>
+        <td>${f.registro && f.registro.estado_actualizado_en ? formatearFechaHora(f.registro.estado_actualizado_en) : "—"}</td>
+        <td class="col-opciones"><span class="opciones-fila">${acciones}${historial}</span></td>
       </tr>
     `;
   }).join("");
   lucide.createIcons();
 }
 
+async function abrirHistorialLiquidacion(liquidacionClienteId){
+  const tbody = document.getElementById("tabla-historial-liquidacion");
+  tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">Cargando…</td></tr>`;
+  document.getElementById("modal-historial-liquidacion").hidden = false;
+  const { data, error } = await sb.from("liquidaciones_clientes_historial_estado")
+    .select("estado_anterior,estado_nuevo,cambiado_en")
+    .eq("liquidacion_cliente_id", liquidacionClienteId)
+    .order("cambiado_en");
+  if(error){ console.error("Error cargando historial de la liquidación:", error); tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">No se pudo cargar el historial.</td></tr>`; return; }
+  if(!data || !data.length){ tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">Sin movimientos registrados.</td></tr>`; return; }
+  tbody.innerHTML = data.map(h => `
+    <tr>
+      <td>${formatearFechaHora(h.cambiado_en)}</td>
+      <td>${h.estado_anterior ? labelEstadoLiquidacion(h.estado_anterior).texto : "—"}</td>
+      <td>${labelEstadoLiquidacion(h.estado_nuevo).texto}</td>
+    </tr>
+  `).join("");
+}
+document.getElementById("modal-historial-liquidacion-cerrar").addEventListener("click", ()=>{
+  document.getElementById("modal-historial-liquidacion").hidden = true;
+});
+
 crearComboGenerico("combo-liquidacion-servicio", (valor)=>{
   stateLiquidacionClientes.servicio = valor;
   stateLiquidacionClientes.fechaReferencia = null; // recalcula el default para el nuevo servicio
-  cargarLiquidacionClientes();
+  prepararLiquidacionClientes();
 });
 crearPopoverGenerico("popover-filtros-liquidacion-clientes");
 crearComboGenerico("combo-estado-liquidacion-clientes", (valor)=>{
@@ -277,8 +323,9 @@ document.getElementById("btn-ir-extras-liquidacion-repartidores").addEventListen
 document.getElementById("tabla-liquidacion-clientes").addEventListener("click", async (e)=>{
   const btn = e.target.closest("[data-accion]");
   if(!btn) return;
-  const did = Number(btn.dataset.did);
   const accion = btn.dataset.accion;
+  if(accion === "historial"){ abrirHistorialLiquidacion(Number(btn.dataset.id)); return; }
+  const did = Number(btn.dataset.did);
   const fila = stateLiquidacionClientes.filas.find(f => f.did_cliente === did);
   if(!fila) return;
   const p = periodoActual();
@@ -287,7 +334,7 @@ document.getElementById("tabla-liquidacion-clientes").addEventListener("click", 
     if(!(await mostrarConfirmacion("¿Anular esta liquidación? Vas a poder volver a generarla para este mismo período."))) return;
     const { error } = await sb.from("liquidaciones_clientes").update({ estado: "anulada" }).eq("id", fila.registro.id);
     if(error){ console.error(error); await mostrarAviso("No se pudo anular."); return; }
-    cargarLiquidacionClientes();
+    buscarLiquidacionClientes();
     return;
   }
 
@@ -319,7 +366,7 @@ document.getElementById("tabla-liquidacion-clientes").addEventListener("click", 
       p_pallets: pallets || 0, p_cantidad_correo: cantidadCorreo,
     });
     if(error){ console.error("Error generando la liquidación:", error); await mostrarAviso("No se pudo generar la liquidación."); return; }
-    cargarLiquidacionClientes();
+    buscarLiquidacionClientes();
     return;
   }
 
@@ -350,7 +397,7 @@ async function asegurarVistaLiqClienteMontada(){
     if(ok){
       await mostrarAviso("Borrador guardado — podés continuarlo después.");
       navegarA("liquidacion-clientes");
-      cargarLiquidacionClientes();
+      buscarLiquidacionClientes();
     }
   });
   document.getElementById("liq-cliente-btn-confirmar").addEventListener("click", async ()=>{
@@ -370,7 +417,7 @@ async function asegurarVistaLiqClienteMontada(){
     btn.disabled = false;
     if(error){ console.error("Error generando la liquidación:", error); await mostrarAviso("No se pudo generar la liquidación."); return; }
     navegarA("liquidacion-clientes");
-    cargarLiquidacionClientes();
+    buscarLiquidacionClientes();
   });
 }
 
@@ -464,11 +511,21 @@ async function cargarDetalleItemizadoLiquidacion(){
     cargarFilasDetalle("liq-cliente", estadoDetalleLiqCliente, periodo.detalleFilas);
     return;
   }
-  const { data, error } = await rpcTodasLasFilas("detalle_liquidacion_cliente", {
+  // Pedido 2026-12-09 (perf): detalle_liquidacion_cliente() devuelve
+  // miles de filas (Mix Store ~4000) -- rpcTodasLasFilas la paginaba de a
+  // 1000 con sb.rpc(...).range(), pero cada página hace que PostgREST
+  // vuelva a ejecutar la función ENTERA desde cero (no hay forma de
+  // materializar parcialmente un UNION ALL + ORDER BY) antes de
+  // recortarla -- 4-5 vueltas de red pagando el costo completo cada vez,
+  // de ahí los ~5s reales. detalle_liquidacion_cliente_json() (ver
+  // 2026-12-09d_detalle_liquidacion_cliente_json.sql) agrega el resultado
+  // en un único jsonb -- PostgREST ya no trunca por cantidad de filas
+  // porque la respuesta es 1 sola fila, así que alcanza con 1 llamada.
+  const { data: json, error } = await sb.rpc("detalle_liquidacion_cliente_json", {
     p_did_cliente: periodo.did_cliente, p_fecha_inicio: periodo.fecha_inicio, p_fecha_fin: periodo.fecha_fin,
   });
   if(error){ console.error("Error cargando detalle de liquidación:", error); periodo.detalleFilas = []; }
-  else periodo.detalleFilas = data || [];
+  else periodo.detalleFilas = json || [];
   cargarFilasDetalle("liq-cliente", estadoDetalleLiqCliente, periodo.detalleFilas);
 }
 
@@ -608,7 +665,7 @@ function renderResumenMatrizLiquidacion(){
             </tr>
             <tr>
               <td>Armado (Última Milla)</td>
-              <td class="col-num">${cantidadDespachoUltimaMilla}</td>
+              <td class="col-num"><input type="number" class="cel-input" value="${cantidadDespachoUltimaMilla}" disabled style="width:60px; text-align:right;" /></td>
               <td class="col-num">${formatearMoneda(precioDespacho)}</td>
               <td class="col-num">${formatearMoneda(montoDespachoUltimaMilla)}</td>
             </tr>
@@ -717,4 +774,4 @@ async function guardarLiquidacionCliente(estado){
 }
 
 
-export { cargarLiquidacionClientes };
+export { prepararLiquidacionClientes };
