@@ -762,11 +762,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
       if(!porZona.has(zona)) porZona.set(zona, []);
       porZona.get(zona).push(f);
     });
-    const turnosOrdenados = [...porTurno.keys()].sort((a, b) => {
-      if(a === "Sin turno") return 1;
-      if(b === "Sin turno") return -1;
-      return a.localeCompare(b);
-    });
+    const turnosOrdenados = ordenarTurnos([...porTurno.keys()]);
     const secciones = turnosOrdenados.map(turno => {
       const porZona = porTurno.get(turno);
       const zonasHtml = [...porZona.keys()].sort().map(zona => {
@@ -779,11 +775,13 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
           </tr>
         `).join("");
         return `
-          <h3>${zona} <span class="cant">(${choferes.length})</span></h3>
-          <table>
-            <thead><tr><th>Repartidor</th><th>Vehículo</th><th>Localidades</th></tr></thead>
-            <tbody>${filasHtml}</tbody>
-          </table>
+          <div class="zona-bloque">
+            <h3>${zona} <span class="cant">(${choferes.length})</span></h3>
+            <table>
+              <thead><tr><th>Repartidor</th><th>Vehículo</th><th>Localidades</th></tr></thead>
+              <tbody>${filasHtml}</tbody>
+            </table>
+          </div>
         `;
       }).join("");
       return `<section class="turno-seccion"><h2>Turno ${turno}</h2>${zonasHtml}</section>`;
@@ -795,13 +793,21 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
         .marca{font-size:15px; font-weight:800; margin-bottom:6px;}
         .marca-mercado{color:#1a1710;} .marca-packs{color:#F5B106;}
         h1{font-size:19px; border-bottom:3px solid #F5B106; padding-bottom:12px; margin:0 0 20px;}
-        h2{font-size:16px; margin:26px 0 10px;}
+        h2{font-size:16px; margin:26px 0 10px; page-break-after:avoid;}
         h3{font-size:13px; margin:16px 0 6px; color:#555; text-transform:uppercase; letter-spacing:.03em;}
         h3 .cant{color:#999; font-weight:400; text-transform:none;}
         table{width:100%; border-collapse:collapse; margin-bottom:6px;}
         th, td{text-align:left; padding:6px 8px; font-size:13px; border-bottom:1px solid #e3e0d6;}
         th{color:#777; font-size:11px; text-transform:uppercase; letter-spacing:.03em;}
-        .turno-seccion{page-break-inside:avoid;}
+        /* Pedido 2026-12-09 (bug real: "muchos espacios en blanco" al
+           imprimir): antes el page-break-inside:avoid estaba en TODA la
+           sección del turno -- si un turno con varias zonas no entraba
+           entera en lo que quedaba de la hoja, el navegador empujaba la
+           sección COMPLETA a la página siguiente, dejando el resto de la
+           hoja anterior en blanco. Ahora el salto se evita solo por
+           bloque de zona (chica, entra sin problema), así la sección del
+           turno puede partirse entre páginas sin dejar huecos grandes. */
+        .zona-bloque{page-break-inside:avoid;}
       </style>
       </head><body>
         <div class="marca"><span class="marca-mercado">Mercado</span><span class="marca-packs">Packs</span></div>
@@ -811,10 +817,40 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     `;
   }
 
+  // Pedido 2026-12-09: antes este botón imprimía SIEMPRE todos los turnos
+  // confirmados de una -- ahora abre un modal chico para elegir qué
+  // turno(s) imprimir primero (ej. solo el de la mañana, sin sacar
+  // también el de la tarde que todavía no hace falta).
+  function ordenarTurnos(turnos){
+    return [...turnos].sort((a, b) => {
+      if(a === "Sin turno") return 1;
+      if(b === "Sin turno") return -1;
+      return a.localeCompare(b);
+    });
+  }
+
   document.getElementById("btn-imprimir-listado-confirmados").addEventListener("click", async ()=>{
     cerrarPopoverImprimirAsistencia();
     const confirmados = stateAsistencia.filas.filter(f => f.asiste_soporte);
     if(!confirmados.length){ await mostrarAviso("No hay repartidores con asistencia confirmada para esta fecha."); return; }
+    const turnos = ordenarTurnos([...new Set(confirmados.map(f => f.turno ? f.turno.slice(0, 5) : "Sin turno"))]);
+    const lista = document.getElementById("lista-turnos-imprimir-asistencia");
+    lista.innerHTML = turnos.map(t => `
+      <label class="modal-abm-check"><input type="checkbox" class="check-turno-imprimir-asistencia" value="${t}" checked /> Turno ${t}</label>
+    `).join("");
+    document.getElementById("modal-imprimir-asistencia-confirmada").hidden = false;
+  });
+
+  document.getElementById("modal-imprimir-asistencia-cerrar").addEventListener("click", ()=>{
+    document.getElementById("modal-imprimir-asistencia-confirmada").hidden = true;
+  });
+
+  document.getElementById("modal-imprimir-asistencia-confirmar").addEventListener("click", async ()=>{
+    const turnosElegidos = [...document.querySelectorAll(".check-turno-imprimir-asistencia:checked")].map(c => c.value);
+    if(!turnosElegidos.length){ await mostrarAviso("Elegí al menos un turno para imprimir."); return; }
+    document.getElementById("modal-imprimir-asistencia-confirmada").hidden = true;
+    const confirmados = stateAsistencia.filas.filter(f => f.asiste_soporte
+      && turnosElegidos.includes(f.turno ? f.turno.slice(0, 5) : "Sin turno"));
     const ventana = window.open("", "_blank");
     if(!ventana){ await mostrarAviso("El navegador bloqueó la ventana de impresión. Habilitá los pop-ups para este sitio e intentá de nuevo."); return; }
     ventana.document.open();
