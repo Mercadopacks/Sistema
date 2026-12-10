@@ -480,8 +480,15 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
         // si Lightdata actualizó el estado DESPUÉS del cierre acá, es una
         // falla nueva real, no puede quedar oculto para siempre solo porque
         // alguna vez se cerró.
+        // Bug real 2026-12-10 (reportado: casos de +20 días reaparecían):
+        // comparar la hora exacta de fecha_estado contra la MEDIANOCHE del
+        // día de cierre daba "reabierto" para CUALQUIER cierre hecho el
+        // mismo día de la falla (la hora real de fecha_estado, ej. 17:51,
+        // siempre es mayor a las 00:00 de ESE MISMO día) -- 479 casos
+        // reales afectados. Hay que comparar día ART completo contra día
+        // ART completo, no timestamp contra medianoche.
         const reabierto = !!(original && original.estatus !== "pendiente" && original.fecha_cierre
-          && envio.fecha_estado && new Date(envio.fecha_estado) > new Date(`${original.fecha_cierre}T00:00:00`));
+          && envio.fecha_estado && fechaArtDeIso(envio.fecha_estado) > original.fecha_cierre);
         const estatusEfectivo = (!original || reabierto) ? "pendiente" : original.estatus;
 
         // Día de gracia (pedido 2026-12-10): un caso recién detectado como
