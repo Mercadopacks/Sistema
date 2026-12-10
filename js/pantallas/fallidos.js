@@ -476,19 +476,24 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
         const dias = diasDesde(envio.fecha_mercadopacks);
 
         // Reapertura (pedido 2026-12-10): un caso YA cerrado puede volver a
-        // fallar bajo el MISMO id_interno (reasignado a otro repartidor) --
-        // si Lightdata actualizó el estado DESPUÉS del cierre acá, es una
-        // falla nueva real, no puede quedar oculto para siempre solo porque
-        // alguna vez se cerró.
-        // Bug real 2026-12-10 (reportado: casos de +20 días reaparecían):
-        // comparar la hora exacta de fecha_estado contra la MEDIANOCHE del
-        // día de cierre daba "reabierto" para CUALQUIER cierre hecho el
-        // mismo día de la falla (la hora real de fecha_estado, ej. 17:51,
-        // siempre es mayor a las 00:00 de ESE MISMO día) -- 479 casos
-        // reales afectados. Hay que comparar día ART completo contra día
-        // ART completo, no timestamp contra medianoche.
-        const reabierto = !!(original && original.estatus !== "pendiente" && original.fecha_cierre
-          && envio.fecha_estado && fechaArtDeIso(envio.fecha_estado) > original.fecha_cierre);
+        // fallar bajo el MISMO id_interno, reasignado a OTRO repartidor --
+        // eso sí es una falla nueva real y no puede quedar oculto para
+        // siempre solo porque alguna vez se cerró.
+        // Bug real 2026-12-10 (1ra vuelta, casos de +20 días reaparecían):
+        // usaba fecha_estado vs fecha_cierre, pero fecha_estado se mueve
+        // con CUALQUIER actualización remota de Lightdata -- incluidas
+        // confirmaciones tardías de algo que ya habíamos resuelto (ej.
+        // id_interno 1246235: lo recibimos en planta el 20/11, Lightdata
+        // recién marcó "Entregado" el 24/11 -- eso no es una falla nueva,
+        // es la entrega real llegando tarde al sistema). No es una señal
+        // confiable. La señal real que pidió el usuario: comparar el
+        // repartidor (chofer_lightdata_id) que tenía el envío AL MOMENTO
+        // DE CERRAR el caso contra el que tiene AHORA -- si cambió, es un
+        // reparto nuevo y debe tratarse como una falla nueva.
+        const reabierto = !!(original && original.estatus !== "pendiente"
+          && original.chofer_lightdata_id_cierre != null
+          && envio.chofer_lightdata_id != null
+          && envio.chofer_lightdata_id !== original.chofer_lightdata_id_cierre);
         const estatusEfectivo = (!original || reabierto) ? "pendiente" : original.estatus;
 
         // Día de gracia (pedido 2026-12-10): un caso recién detectado como
@@ -681,6 +686,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       motivo_cierre: fila.seguimiento ? fila.seguimiento.motivo_cierre : null,
       observaciones: fila.seguimiento ? fila.seguimiento.observaciones : null,
       fecha_cierre: fechaART(0),
+      chofer_lightdata_id_cierre: fila.envio.chofer_lightdata_id,
     };
 
     // Pedido 2026-12-05 (4ta vuelta): acá era donde más se sentía la demora
@@ -906,17 +912,18 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       filas.forEach(({ fila })=>{
         if(!fila) return;
         fila.estatus = payload.estatus;
-        if(fila.seguimiento) Object.assign(fila.seguimiento, payload);
+        if(fila.seguimiento) Object.assign(fila.seguimiento, payload, { chofer_lightdata_id_cierre: fila.envio.chofer_lightdata_id });
       });
       stateFallidos.seleccionados.clear();
       renderFallidos();
 
       await Promise.all(filas.map(async ({ idInterno, fila })=>{
+        const payloadFila = { ...payload, chofer_lightdata_id_cierre: fila ? fila.envio.chofer_lightdata_id : null };
         if(fila && fila.seguimiento && fila.seguimiento.id){
-          const { error } = await sb.from("fallidos_seguimiento").update(payload).eq("id", fila.seguimiento.id);
+          const { error } = await sb.from("fallidos_seguimiento").update(payloadFila).eq("id", fila.seguimiento.id);
           if(error) console.error("Error cerrando caso (update):", error);
         } else {
-          const { error } = await sb.from("fallidos_seguimiento").insert({ id_interno: idInterno, duplicado: false, ...payload });
+          const { error } = await sb.from("fallidos_seguimiento").insert({ id_interno: idInterno, duplicado: false, ...payloadFila });
           if(error) console.error("Error cerrando caso (insert):", error);
         }
       }));
@@ -1060,11 +1067,13 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       { clave: "precio_descuento", label: "Precio a descontar", tipo: "number", mostrarSi: (v) => v.estatus === "descontar" },
       { clave: "observaciones", label: "Observaciones", tipo: "texto" },
     ], fila.seguimiento || { estatus: "pendiente" }, async (vals)=>{
+      const cierra = vals.estatus && vals.estatus !== "pendiente";
       const payload = {
         estatus: vals.estatus || "pendiente",
         precio_descuento: vals.precio_descuento ? Number(vals.precio_descuento) : null,
         observaciones: vals.observaciones || null,
-        fecha_cierre: vals.estatus && vals.estatus !== "pendiente" ? fechaART(0) : null,
+        fecha_cierre: cierra ? fechaART(0) : null,
+        chofer_lightdata_id_cierre: cierra ? fila.envio.chofer_lightdata_id : null,
       };
       let error;
       if(fila.seguimiento){
