@@ -473,11 +473,32 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
         const destino = clasif ? clasif.destino : "—";
         const original = grupo.find(s => !s.duplicado) || null;
         const duplicados = grupo.filter(s => s.duplicado);
+        const dias = diasDesde(envio.fecha_mercadopacks);
+
+        // Reapertura (pedido 2026-12-10): un caso YA cerrado puede volver a
+        // fallar bajo el MISMO id_interno (reasignado a otro repartidor) --
+        // si Lightdata actualizó el estado DESPUÉS del cierre acá, es una
+        // falla nueva real, no puede quedar oculto para siempre solo porque
+        // alguna vez se cerró.
+        const reabierto = !!(original && original.estatus !== "pendiente" && original.fecha_cierre
+          && envio.fecha_estado && new Date(envio.fecha_estado) > new Date(`${original.fecha_cierre}T00:00:00`));
+        const estatusEfectivo = (!original || reabierto) ? "pendiente" : original.estatus;
+
+        // Día de gracia (pedido 2026-12-10): un caso recién detectado como
+        // pendiente HOY (antigüedad 0, vía fecha_mercadopacks -- NUNCA
+        // fecha_estado, que se resetea con cada cambio de estado de
+        // Lightdata y ocultaría para siempre un envío que falla día tras
+        // día) no genera reclamo todavía -- el repartidor tiene el resto
+        // del día para entregarlo o devolverlo. Como fecha_mercadopacks no
+        // se mueve con cada cambio de estado, esto se aplica una sola vez
+        // por envío (su primer día), nunca se repite.
+        if(estatusEfectivo === "pendiente" && dias === 0) return;
+
         const base = (seg, duplicado) => ({
           envio, tipo, destino, duplicado,
           seguimiento: seg,
-          estatus: seg ? seg.estatus : "pendiente",
-          dias: diasDesde(envio.fecha_mercadopacks),
+          estatus: duplicado ? seg.estatus : estatusEfectivo,
+          dias,
         });
         filas.push(base(original, false));
         duplicados.forEach(s => filas.push(base(s, true)));
