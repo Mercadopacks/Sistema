@@ -51,6 +51,8 @@ import { primeraMayuscula } from "./formato.js";
     { clave: "repa-ruta", label: "Seguimiento en Ruta" },
     { clave: "repa-asistencia", label: "Asistencia de Repartidores" },
     { clave: "repa-vivo", label: "Operación en vivo" },
+    { clave: "colectas-planificacion", label: "Colectas · Planificación" },
+    { clave: "colectas-seguimiento", label: "Colectas · Seguimiento" },
     { clave: "liquidacion-clientes", label: "Liquidación Clientes" },
     { clave: "liquidacion-repartidores", label: "Liquidación Repartidores" },
     { clave: "liquidacion-consolidada", label: "Liquidación Consolidada" },

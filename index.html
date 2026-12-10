@@ -1221,6 +1221,18 @@
         </button>
       </div>
       <div class="nav-group">
+        <div class="nav-group-label" data-grupo="colectas">
+          <i data-lucide="package-check"></i><span class="texto">Colectas</span>
+          <i data-lucide="chevron-down" class="chevron"></i>
+        </div>
+        <button class="nav-subitem" data-vista="colectas-planificacion">
+          <i data-lucide="calendar-clock"></i><span class="texto">Planificación</span>
+        </button>
+        <button class="nav-subitem" data-vista="colectas-seguimiento">
+          <i data-lucide="map-pin"></i><span class="texto">Seguimiento de Colectas</span>
+        </button>
+      </div>
+      <div class="nav-group">
         <div class="nav-group-label" data-grupo="liquidaciones">
           <i data-lucide="receipt"></i><span class="texto">Liquidaciones</span>
           <i data-lucide="chevron-down" class="chevron"></i>
@@ -2263,6 +2275,49 @@
         </div>
       </div>
 
+      <div id="vista-colectas-planificacion" hidden>
+        <div class="card">
+          <div class="buscar-mas-filtrar">
+            <input id="buscar-colectas-planificacion" class="buscador" placeholder="Buscar tienda…" />
+          </div>
+          <div class="tabla-scroll">
+            <table>
+              <thead><tr><th>Código</th><th>Tienda</th><th>Direcciones de colecta</th><th class="col-opciones">Opciones</th></tr></thead>
+              <tbody id="tabla-colectas-planificacion"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="vista-colectas-seguimiento" hidden>
+        <div class="card">
+          <div class="buscar-mas-filtrar">
+            <input type="date" id="fecha-colectas-seguimiento" />
+            <button type="button" class="btn-filtrar" id="btn-generar-colectas-dia"><i data-lucide="refresh-cw"></i>Generar colectas de hoy</button>
+            <span id="resumen-colectas-seguimiento" class="texto-muted"></span>
+          </div>
+        </div>
+        <div id="grupos-colectas-seguimiento"></div>
+      </div>
+
+      <div class="modal-overlay" id="modal-colecta-extra" hidden>
+        <div class="modal-card" style="max-width:480px;">
+          <h3 style="margin-top:0;">Agregar colecta extra</h3>
+          <div style="display:grid; gap:14px;">
+            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="building-2"></i>Tienda / colecta planificada</span>
+              <select id="colecta-extra-origen" class="cel-input"><option value="">— Elegir —</option></select>
+            </label>
+            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="banknote"></i>Precio</span>
+              <input type="number" min="0" step="0.01" id="colecta-extra-precio" class="cel-input" />
+            </label>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+            <button type="button" class="btn-secundario-modal" id="btn-cancelar-colecta-extra">Cancelar</button>
+            <button type="button" class="btn-primario" id="btn-guardar-colecta-extra">Agregar</button>
+          </div>
+        </div>
+      </div>
+
       <div id="vista-admin" hidden>
         <!-- Submenú de Configuración DENTRO de la pantalla (no en el
              sidebar principal) — pedido 2026-11-16: un "sidebar" propio
@@ -3047,6 +3102,39 @@
   </div>
 </div>
 
+<div class="modal-overlay" id="modal-colectas-asignacion" hidden>
+  <div class="modal-card" style="max-width:560px;">
+    <h3 id="modal-colectas-asignacion-titulo" style="margin-top:0;"></h3>
+    <button type="button" class="btn-filtrar" id="btn-agregar-asignacion-colecta"><i data-lucide="plus"></i>Agregar repartidor</button>
+
+    <div id="form-asignacion-colecta" hidden style="margin-top:16px; margin-bottom:20px; border-bottom:1px solid var(--borde); padding-bottom:16px;">
+      <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:14px 18px;">
+        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Repartidor</span>
+          <select id="asignacion-colecta-chofer" class="cel-input"><option value="">— Elegir —</option></select>
+        </label>
+        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="banknote"></i>Precio</span>
+          <input type="number" min="0" step="0.01" id="asignacion-colecta-precio" class="cel-input" />
+        </label>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+        <button type="button" class="btn-secundario-modal" id="btn-cancelar-asignacion-colecta">Cancelar</button>
+        <button type="button" class="btn-primario" id="btn-guardar-asignacion-colecta">Guardar</button>
+      </div>
+    </div>
+
+    <div class="tabla-scroll" style="margin-bottom:14px;">
+      <table>
+        <thead><tr><th>Repartidor</th><th>Modo de pago</th><th>Precio</th><th class="col-opciones">Opciones</th></tr></thead>
+        <tbody id="tabla-asignacion-colecta"></tbody>
+      </table>
+    </div>
+
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+      <button type="button" class="btn-secundario-modal" id="modal-colectas-asignacion-cerrar">Cerrar</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-precios-cliente" hidden>
   <div class="modal-card" style="max-width:760px;">
     <h3 id="modal-precios-cliente-titulo" style="margin-top:0;"></h3>
@@ -3224,12 +3312,19 @@
             </div>
           </div>
         </div>
+        <div class="modal-abm-label" style="flex:1;"><span class="label-con-icono"><i data-lucide="package-check"></i>Pago colecta</span>
+          <select id="modal-chofer-turno-modo-pago-colecta" class="cel-input">
+            <option value="">— N/A —</option>
+            <option value="dia">Por día</option>
+            <option value="punto">Por punto</option>
+          </select>
+        </div>
         <button type="button" class="btn-icono-chico" id="btn-cancelar-edicion-turno-modal-chofer" title="Cancelar edición" hidden><i data-lucide="x"></i></button>
         <button type="button" class="btn-icono-chico btn-icono-dorado" id="btn-agregar-turno-modal-chofer" title="Agregar turno"><i data-lucide="plus"></i></button>
       </div>
       <div class="tabla-scroll" style="margin-top:14px;">
         <table>
-          <thead><tr><th>Turno</th><th>Zona</th><th>Localidades</th><th class="col-opciones">Opciones</th></tr></thead>
+          <thead><tr><th>Turno</th><th>Zona</th><th>Localidades</th><th>Pago colecta</th><th class="col-opciones">Opciones</th></tr></thead>
           <tbody id="tabla-turnos-modal-chofer"></tbody>
         </table>
       </div>
@@ -3354,6 +3449,9 @@ import { VISTAS_DISPONIBLES, stateSesion, puedeVerVista, aplicarPermisosVistas, 
 
 // Etapa 6: Extras y Descuentos (Clientes/Repartidores) en js/.
 import { moduloExtrasClientes, moduloExtrasRepartidores } from "./js/pantallas/extras-liquidacion.js";
+// Módulo Colectas (pedido 2026-12-09/10): Planificación + Seguimiento.
+import { cargarColectasPlanificacion } from "./js/pantallas/colectas-planificacion.js";
+import { cargarColectasSeguimiento } from "./js/pantallas/colectas-seguimiento.js";
 import { cargarAdminUsuarios } from "./js/admin/usuarios.js";
 // Etapa 7b: Liquidación Clientes en js/.
 import { prepararLiquidacionClientes } from "./js/pantallas/liquidacion-clientes.js";
@@ -3544,6 +3642,8 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     "repa-ruta": { titulo: "Seguimiento en Ruta", icono: "map-pin", el: document.getElementById("vista-repa-ruta") },
     "repa-asistencia": { titulo: "Asistencia de Repartidores", icono: "clipboard-check", el: document.getElementById("vista-repa-asistencia") },
     "repa-vivo": { titulo: "Operación en vivo", icono: "radio", el: document.getElementById("vista-repa-vivo") },
+    "colectas-planificacion": { titulo: "Colectas · Planificación", icono: "calendar-clock", el: document.getElementById("vista-colectas-planificacion") },
+    "colectas-seguimiento": { titulo: "Colectas · Seguimiento", icono: "map-pin", el: document.getElementById("vista-colectas-seguimiento") },
     "liquidacion-clientes": { titulo: "Liquidación Clientes", icono: "building-2", el: document.getElementById("vista-liquidacion-clientes") },
     "liquidacion-consolidada": { titulo: "Liquidación Consolidada", icono: "layers", el: document.getElementById("vista-liquidacion-consolidada") },
     "detalle-liquidacion-cliente": { titulo: "Liquidación Clientes", icono: "building-2", el: document.getElementById("vista-detalle-liquidacion-cliente"), volver: "liquidacion-clientes" },
@@ -3597,6 +3697,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     document.querySelectorAll(".nav-item, .nav-subitem").forEach(b=>b.classList.toggle("activo", b.dataset.vista === v));
     document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').classList.toggle("activo", v === "fallidos" || v === "remitos");
     document.querySelector('.nav-group-label[data-grupo="repartidores"]').classList.toggle("activo", v === "repa-ruta" || v === "repa-asistencia" || v === "repa-vivo");
+    document.querySelector('.nav-group-label[data-grupo="colectas"]').classList.toggle("activo", v === "colectas-planificacion" || v === "colectas-seguimiento");
     document.querySelector('.nav-group-label[data-grupo="liquidaciones"]').classList.toggle("activo", v === "mis-liquidaciones" || v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente" || v === "liquidacion-repartidores" || v === "liquidacion-consolidada" || v === "extras-liquidacion-clientes" || v === "extras-liquidacion-repartidores");
     document.querySelector('.nav-subitem[data-vista="liquidacion-clientes"]').classList.toggle("activo", v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente");
     Object.entries(vistas).forEach(([key, cfg])=>{ cfg.el.hidden = key !== v; });
@@ -3638,6 +3739,8 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     if(v === "repa-asistencia") cargarAsistencia();
     else desuscribirRealtimeAsistencia();
     if(v === "repa-vivo") cargarOperacionVivo();
+    if(v === "colectas-planificacion") cargarColectasPlanificacion();
+    if(v === "colectas-seguimiento") cargarColectasSeguimiento();
     if(v === "liquidacion-clientes") prepararLiquidacionClientes();
     if(v === "liquidacion-consolidada") cargarLiquidacionConsolidada();
     if(v === "extras-liquidacion-clientes") moduloExtrasClientes.inicializar().then(()=> moduloExtrasClientes.cargar());
@@ -3676,6 +3779,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
   }
   document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
   document.querySelector('.nav-group-label[data-grupo="repartidores"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
+  document.querySelector('.nav-group-label[data-grupo="colectas"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
   document.querySelector('.nav-group-label[data-grupo="liquidaciones"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
 
   // Submenú de Configuración, DENTRO de la pantalla (ver .config-sidebar).

@@ -33,14 +33,34 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     return adminChoferesTurnos[choferId] || [];
   }
 
+  // El servidor tiene un tope duro (`db-max-rows=1000`, PostgREST) que
+  // trunca la respuesta aunque se pida `.range()` más allá -- bug real
+  // 2026-12-11: "Walter Torres" (fila 1031 de 1058 en orden alfabético)
+  // nunca se cargaba y faltaba en el listado de Repartidores (701
+  // repartidores pendientes, pero la query solo traía las primeras 1000).
+  // Hay que pedir página por página hasta que una venga con menos filas
+  // que el tamaño de página.
+  async function traerTodasLasPaginas(construirQuery){
+    const TAMANO_PAGINA = 1000;
+    let desde = 0, todas = [], errorFinal = null;
+    while(true){
+      const { data, error } = await construirQuery().range(desde, desde + TAMANO_PAGINA - 1);
+      if(error){ errorFinal = error; break; }
+      todas = todas.concat(data || []);
+      if(!data || data.length < TAMANO_PAGINA) break;
+      desde += TAMANO_PAGINA;
+    }
+    return { data: todas, error: errorFinal };
+  }
+
   export async function cargarAdminChoferes(){
     if(adminChoferesCargado){
       await Promise.all([abmVehiculos.cargar(), abmZonas.cargar(), abmLocalidades.cargar()]);
       return;
     }
     const [{ data, error }, { data: turnosData, error: errorTurnos }] = await Promise.all([
-      sb.from("choferes_roster").select("*").order("nombre"),
-      sb.from("choferes_roster_turno").select("*").order("orden"),
+      traerTodasLasPaginas(() => sb.from("choferes_roster").select("*").order("nombre")),
+      traerTodasLasPaginas(() => sb.from("choferes_roster_turno").select("*").order("orden")),
       abmVehiculos.cargar(), abmZonas.cargar(), abmLocalidades.cargar(),
     ]);
     if(error){ console.error("Error cargando choferes_roster:", error); return; }
@@ -246,7 +266,10 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   // `turnosOriginalesModalChofer` (la foto de cuando se abrió el modal)
   // para mandar solo los inserts/updates/deletes que correspondan.
   let choferModalId = null; // null = alta nueva
-  let turnosModalChofer = []; // [{id, turno, zona, localidades}] -- id numérico (ya en la base) o "tmp<n>" (agregado en esta sesión del modal)
+  let turnosModalChofer = []; // [{id, turno, zona, localidades, modo_pago_colecta}] -- id numérico (ya en la base) o "tmp<n>" (agregado en esta sesión del modal)
+  // Módulo Colectas (pedido 2026-12-09/10): modo de pago de colectas, por
+  // chofer/turno -- no varía colecta por colecta para un mismo chofer.
+  const MODO_PAGO_COLECTA_LABEL = { dia: "Por día", punto: "Por punto" };
   let turnosOriginalesModalChofer = []; // foto de los turnos tal cual estaban al abrir (solo edición), para diffear al Guardar
   let turnoEditandoIndex = null; // índice en turnosModalChofer, null = modo "agregar"
   let contadorTmpTurno = 0;
@@ -289,6 +312,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     fijarValorCombo("modal-chofer-turno-turno", "", "Elegir…");
     fijarValorCombo("modal-chofer-turno-zona", "", "Elegir…");
     fijarValorMultiselect("modal-chofer-turno-localidades", "");
+    document.getElementById("modal-chofer-turno-modo-pago-colecta").value = "";
     document.getElementById("btn-agregar-turno-modal-chofer").innerHTML = '<i data-lucide="plus"></i>';
     document.getElementById("btn-agregar-turno-modal-chofer").title = "Agregar turno";
     document.getElementById("btn-cancelar-edicion-turno-modal-chofer").hidden = true;
@@ -298,7 +322,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   function renderTurnosModalChofer(){
     const tbody = document.getElementById("tabla-turnos-modal-chofer");
     if(!turnosModalChofer.length){
-      tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Sin turnos cargados.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="sin-datos">Sin turnos cargados.</td></tr>`;
       return;
     }
     tbody.innerHTML = turnosModalChofer.map(t => `
@@ -306,6 +330,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
         <td>${t.turno}</td>
         <td>${t.zona ? tituloTexto(t.zona) : "—"}</td>
         <td>${t.localidades ? tituloTexto(t.localidades) : "—"}</td>
+        <td>${MODO_PAGO_COLECTA_LABEL[t.modo_pago_colecta] || "—"}</td>
         <td class="col-opciones">
           <span class="opciones-fila">
             <button type="button" class="btn-icono-chico editar-turno" data-id="${t.id}" title="Editar"><i data-lucide="pencil"></i></button>
@@ -363,7 +388,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     const actualizados = finales.filter(t => {
       if(String(t.id).startsWith("tmp")) return false;
       const original = originales.find(o => o.id === t.id);
-      return original && (original.turno !== t.turno || original.zona !== t.zona || original.localidades !== t.localidades);
+      return original && (original.turno !== t.turno || original.zona !== t.zona || original.localidades !== t.localidades || original.modo_pago_colecta !== t.modo_pago_colecta);
     });
 
     if(aBorrar.length){
@@ -371,12 +396,12 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       if(error) return { error };
     }
     for(const t of actualizados){
-      const { error } = await sb.from("choferes_roster_turno").update({ turno: t.turno, zona: t.zona, localidades: t.localidades }).eq("id", t.id);
+      const { error } = await sb.from("choferes_roster_turno").update({ turno: t.turno, zona: t.zona, localidades: t.localidades, modo_pago_colecta: t.modo_pago_colecta }).eq("id", t.id);
       if(error) return { error };
     }
     let insertados = [];
     if(nuevos.length){
-      const payload = nuevos.map((t, i) => ({ chofer_id: choferId, turno: t.turno, zona: t.zona, localidades: t.localidades, orden: originales.length + i }));
+      const payload = nuevos.map((t, i) => ({ chofer_id: choferId, turno: t.turno, zona: t.zona, localidades: t.localidades, modo_pago_colecta: t.modo_pago_colecta, orden: originales.length + i }));
       const { data, error } = await sb.from("choferes_roster_turno").insert(payload).select();
       if(error) return { error };
       insertados = data;
@@ -409,7 +434,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       adminChoferesData.push(data);
 
       if(turnosModalChofer.length){
-        const payload = turnosModalChofer.map((t, i) => ({ chofer_id: data.id, turno: t.turno, zona: t.zona, localidades: t.localidades, orden: i }));
+        const payload = turnosModalChofer.map((t, i) => ({ chofer_id: data.id, turno: t.turno, zona: t.zona, localidades: t.localidades, modo_pago_colecta: t.modo_pago_colecta, orden: i }));
         const { data: turnosInsertados, error: errorTurnos } = await sb.from("choferes_roster_turno").insert(payload).select();
         if(errorTurnos){ console.error(errorTurnos); await mostrarAviso("El repartidor se creó, pero no se pudieron guardar sus turnos -- agregalos editándolo."); }
         else adminChoferesTurnos[data.id] = turnosInsertados;
@@ -444,12 +469,13 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     const turno = document.getElementById("modal-chofer-turno-turno").dataset.valorActual || "";
     const zona = document.getElementById("modal-chofer-turno-zona").dataset.valorActual || null;
     const localidades = document.getElementById("modal-chofer-turno-localidades").dataset.valorActual || null;
+    const modo_pago_colecta = document.getElementById("modal-chofer-turno-modo-pago-colecta").value || null;
     if(!turno){ await mostrarAviso("El turno es obligatorio."); return; }
 
     if(turnoEditandoIndex == null){
-      turnosModalChofer.push({ id: `tmp${++contadorTmpTurno}`, turno, zona, localidades });
+      turnosModalChofer.push({ id: `tmp${++contadorTmpTurno}`, turno, zona, localidades, modo_pago_colecta });
     } else {
-      turnosModalChofer[turnoEditandoIndex] = { ...turnosModalChofer[turnoEditandoIndex], turno, zona, localidades };
+      turnosModalChofer[turnoEditandoIndex] = { ...turnosModalChofer[turnoEditandoIndex], turno, zona, localidades, modo_pago_colecta };
     }
     resetearFormularioTurno();
     renderTurnosModalChofer();
@@ -468,6 +494,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       fijarValorCombo("modal-chofer-turno-turno", fila.turno, "Elegir…");
       fijarValorCombo("modal-chofer-turno-zona", fila.zona, "Elegir…");
       fijarValorMultiselect("modal-chofer-turno-localidades", fila.localidades);
+      document.getElementById("modal-chofer-turno-modo-pago-colecta").value = fila.modo_pago_colecta || "";
       document.getElementById("btn-agregar-turno-modal-chofer").innerHTML = '<i data-lucide="check"></i>';
       document.getElementById("btn-agregar-turno-modal-chofer").title = "Guardar cambios de este turno";
       document.getElementById("btn-cancelar-edicion-turno-modal-chofer").hidden = false;

@@ -91,6 +91,21 @@ RANGO_DIAS_LIVE_REFERENCIA = 3
 # `.range()` hasta agotar los resultados.
 TAM_PAGINA = 1000
 
+# Fix de raíz 2026-12-09 (ver 2026-12-09f_reverificacion_fecha_estado_
+# liquidable.sql): un envío que llega a un estado final nunca se vuelve a
+# revisar contra el historial real de Lightdata -- si la primera
+# corrección de `fecha_estado` trajo una fecha equivocada (causa puntual
+# sin determinar), queda mal para siempre, y esa misma fecha es la que
+# usa Liquidación Clientes (`fecha_estado_liquidable`, congelada por
+# `fn_set_estado_liquidable` la primera vez y nunca más tocada). Acá se
+# re-verifica, UNA SOLA VEZ por envío (columna `fecha_estado_liquidable_
+# verificada`), cualquier envío "Entregado"/"Entregado 2DA visita" --
+# nunca "Devuelto al cliente"/"Cancelado"/etc., esos ya están congelados
+# a propósito y no son el bug -- dentro de esta ventana reciente (más
+# viejo que esto, no vale la pena seguir auditando para siempre).
+RANGO_REVERIFICACION_DIAS = 30
+ESTADOS_FINALES_LIQUIDABLES = ["Entregado", "Entregado 2DA visita"]
+
 
 def _fecha_art_hoy():
     return (datetime.now(timezone.utc) + timedelta(hours=-3)).date()
@@ -176,12 +191,28 @@ def obtener_candidatos(sb):
         sb.table("envios").select("id_interno,tracking,estado")
         .eq("fecha_estado_pendiente_verificar", True)
     ))
+    # Etapa 3 (2026-12-09): "finales a reverificar" -- ver RANGO_
+    # REVERIFICACION_DIAS más arriba. Se filtra por fecha_estado_
+    # liquidable (no fecha_mercadopacks) porque es la fecha que importa
+    # para decidir si todavía vale la pena auditarlo.
+    desde_reverificacion = (datetime.now(timezone.utc) - timedelta(days=RANGO_REVERIFICACION_DIAS)).isoformat()
+    filas_reverificar = _paginar(sb, lambda sb: (
+        sb.table("envios").select("id_interno,tracking,estado")
+        .in_("estado", ESTADOS_FINALES_LIQUIDABLES)
+        .eq("fecha_estado_liquidable_verificada", False)
+        .gte("fecha_estado_liquidable", desde_reverificacion)
+    ))
 
     candidatos = {}
     for fila in filas_borde + filas_pendientes + filas_pendientes_verificar:
         if fila.get("tracking"):
             candidatos[fila["id_interno"]] = fila["tracking"]
-    return candidatos
+
+    ids_reverificar = {fila["id_interno"] for fila in filas_reverificar if fila.get("tracking")}
+    for fila in filas_reverificar:
+        if fila.get("tracking"):
+            candidatos[fila["id_interno"]] = fila["tracking"]
+    return candidatos, ids_reverificar
 
 
 def main():
@@ -196,9 +227,9 @@ def main():
     key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
     sb = create_client(url, key)
 
-    candidatos = obtener_candidatos(sb)
-    print(f"{len(candidatos)} envíos candidatos (estado no final, fecha_mercadopacks fuera de "
-          f"la ventana de {RANGO_DIAS_LIVE_REFERENCIA} días del refresco en vivo).")
+    candidatos, ids_reverificar = obtener_candidatos(sb)
+    print(f"{len(candidatos)} envíos candidatos ({len(ids_reverificar)} de reverificación de "
+          f"fecha_estado_liquidable, el resto estado no final/pendiente).")
 
     if not candidatos:
         print("Nada para actualizar.")
@@ -224,6 +255,7 @@ def main():
                 page.get_by_role("link", name="local_shipping Envios").wait_for()
 
                 actualizaciones = []
+                reverificaciones = []
                 no_encontrados = []
                 corregidos_fecha = 0
                 for i, (id_interno, tracking) in enumerate(candidatos.items(), start=1):
@@ -259,18 +291,25 @@ def main():
                             # vuelve a entrar en la ventana de 3 días.
                             actualizacion["fecha_estado_pendiente_verificar"] = True
                     actualizaciones.append(actualizacion)
+                    if id_interno in ids_reverificar:
+                        reverificaciones.append({
+                            "id_interno": id_interno,
+                            "estado_actual_esperado": estado_texto,
+                            "fecha_estado": actualizacion["fecha_estado"],
+                        })
                     if i % 25 == 0:
                         print(f"  consultados {i}/{len(candidatos)}")
-                return actualizaciones, no_encontrados, corregidos_fecha
+                return actualizaciones, reverificaciones, no_encontrados, corregidos_fecha
             finally:
                 context.close()
                 browser.close()
 
     print("Consultando Lightdata, un tracking a la vez (puede tardar varios minutos)...")
     inicio = time.monotonic()
-    actualizaciones, no_encontrados, corregidos_fecha = con_reintentos(hacer_login_y_consultar)
+    actualizaciones, reverificaciones, no_encontrados, corregidos_fecha = con_reintentos(hacer_login_y_consultar)
     print(f"Listo en {time.monotonic() - inicio:.1f}s. {len(actualizaciones)} actualizaciones "
-          f"({corregidos_fecha} con fecha_estado corregida), {len(no_encontrados)} no encontrados.")
+          f"({corregidos_fecha} con fecha_estado corregida), {len(reverificaciones)} reverificaciones "
+          f"de fecha_estado_liquidable, {len(no_encontrados)} no encontrados.")
     if no_encontrados:
         print("  No encontrados:", ", ".join(no_encontrados[:20]))
 
@@ -278,16 +317,28 @@ def main():
         print("(--dry-run: no se escribió nada en Supabase)")
         for a in actualizaciones[:20]:
             print(" ", a)
+        for r in reverificaciones[:20]:
+            print(" reverificación:", r)
         return
 
-    if not actualizaciones:
+    if actualizaciones:
+        for i in range(0, len(actualizaciones), LOTE_RPC):
+            lote = actualizaciones[i:i + LOTE_RPC]
+            sb.rpc("actualizar_envio_lightdata_historico_lote", {"filas": lote}).execute()
+            print(f"  actualizados {min(i + LOTE_RPC, len(actualizaciones))}/{len(actualizaciones)}")
+
+    if reverificaciones:
+        corregidos_liquidable = sum(1 for r in reverificaciones if r["fecha_estado"])
+        for i in range(0, len(reverificaciones), LOTE_RPC):
+            lote = reverificaciones[i:i + LOTE_RPC]
+            sb.rpc("reverificar_fecha_estado_liquidable_lote", {"filas": lote}).execute()
+            print(f"  reverificados {min(i + LOTE_RPC, len(reverificaciones))}/{len(reverificaciones)}")
+        print(f"  ({corregidos_liquidable} con fecha real encontrada -- fecha_estado_liquidable "
+              f"se corrige solo si el estado en ese momento seguía siendo el mismo final).")
+
+    if not actualizaciones and not reverificaciones:
         print("Nada para actualizar.")
         return
-
-    for i in range(0, len(actualizaciones), LOTE_RPC):
-        lote = actualizaciones[i:i + LOTE_RPC]
-        sb.rpc("actualizar_envio_lightdata_historico_lote", {"filas": lote}).execute()
-        print(f"  actualizados {min(i + LOTE_RPC, len(actualizaciones))}/{len(actualizaciones)}")
 
     print("Listo.")
 

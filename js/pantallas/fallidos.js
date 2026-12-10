@@ -61,6 +61,9 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     lightdataIdPorNombre: {}, // nombre normalizado -> lightdata_id (mapa inverso, mismo origen)
     seleccionados: new Set(), // claves "id_interno::id_seguimiento" para cerrar masivamente (pedido 2026-11-19)
     cargando: false, // true mientras cargarFallidos() espera datos reales (no cacheados) -- ver renderFallidos()
+    errorCarga: false, // true si la última carga falló (mapeo vacío por error, o RPC de candidatos) -- ver cargarFallidos()
+    cerradosCargados: false, // true cuando la última carga incluyó datos de cerrados (faltantes + seguimiento completo)
+    cerradosCount: 0, // count del servidor para el KPI cuando cerrados no están cargados en filas
   };
 
   // Pedido 2026-12-08: tope fijo de antigüedad cuando no hay día
@@ -357,6 +360,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
 
   export async function cargarFallidos(opts = {}){
     const { permitirCache = false } = opts;
+    const incluirCerrados = stateFallidos.estatus === "cerrados";
     const medir = medidorTiempos();
     // Pedido 2026-12-08 (optimización de carga): sin día elegido, tope fijo
     // de DIAS_MAX_FALLIDOS días (reemplaza el modo "trae todo el
@@ -372,7 +376,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     const desdeCreatedAt = dia ? dia + "T00:00:00Z" : fechaART(-DIAS_MAX_FALLIDOS) + "T00:00:00Z";
     const hastaCreatedAt = dia ? diaSiguienteStr(dia) + "T00:00:00Z" : null;
 
-    const claveVentana = `${dia || ""}|${desde || ""}|${hasta || ""}`;
+    const claveVentana = `${dia || ""}|${desde || ""}|${hasta || ""}|${incluirCerrados ? "c" : ""}`;
     if(permitirCache && stateFallidos.filas.length && claveVentana === ultimaCargaFallidos.clave
        && (Date.now() - ultimaCargaFallidos.ts) < TTL_CACHE_FALLIDOS_MS){
       renderFallidos(); // ya hay datos vigentes en memoria -- sin red
@@ -381,74 +385,77 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
 
     stateFallidos.seleccionados.clear(); // datos frescos: las filas viejas ya no son válidas
     stateFallidos.cargando = true;
+    // Bug real 2026-12-11 (reportado: "entro y veo todo en 0, si vuelvo a
+    // entrar ya anda"): nada llamaba a renderFallidos() entre poner
+    // cargando=true y que terminen las consultas de red (varios segundos
+    // después) -- la pantalla se quedaba con lo que hubiera antes (vacío
+    // la primera vez de la sesión), que se ve igual que "0 resultados"
+    // aunque en realidad está cargando. El "Cargando…" de
+    // renderFallidosPorChofer()/renderTablaFallidos() (líneas de abajo)
+    // ya existía, solo nunca se pintaba a tiempo.
+    renderFallidos();
 
-    // mapeo/umbrales/nombres NO se esperan los 3 juntos antes de recién
-    // empezar a armar D/B (como antes) — eso los hacía esperar de más sin
-    // necesitarlo: umbrales y nombres no se usan hasta el render final, y
-    // D/B no dependen de ninguno de los 3. Se disparan todos ya mismo, en
-    // paralelo entre sí, y A se dispara apenas resuelve mapeo (lo único
-    // que sí necesita), sin esperar a que D/B/umbrales/nombres terminen
-    // (changelog 2026-12-04 — medido: nombresPorLightdataId solo, paginado
-    // por el fix de abajo, podía tardar más que D+B juntos, y antes eso
-    // retrasaba el arranque de TODO lo demás sin motivo).
-    const mapeoPromise = cargarMapeoFallidos();
-    const umbralesPromise = cargarUmbralesFallidos();
-    const nombresPromise = cargarNombresPorLightdataId();
+    // Pedido 2026-12-11 (optimización definitiva): las ~8 peticiones HTTP
+    // paralelas anteriores (mapeo, umbrales, roster paginado ×2, candidatos
+    // paginados ×2, seguimiento paginado ×2) se reemplazan por UNA SOLA
+    // llamada RPC `fallidos_pantalla_datos` que ejecuta TODO del lado del
+    // servidor y devuelve un JSONB con candidatos, seguimiento, mapeo,
+    // umbrales y nombres. Beneficios: 1 round-trip en vez de ~8, sin
+    // paginación (no pasa por el límite de 1000 filas de PostgREST), sin
+    // overhead de RLS repetido (security definer), y los "faltantes"
+    // (envíos de casos cerrados sin match) se resuelven dentro de la misma
+    // consulta en vez de con idas y vueltas seriales extra.
+    const { data, error } = await sb.rpc("fallidos_pantalla_datos", {
+      p_desde: desde || null, p_hasta: hasta || null,
+      p_desde_seg: desdeCreatedAt || null, p_hasta_seg: hastaCreatedAt || null,
+      p_incluir_cerrados: incluirCerrados,
+    });
+    medir.marcar("RPC resuelta");
 
-    // Bug real 2026-12-10: esto era un simple .select("*") sin paginar --
-    // PostgREST corta en 1000 filas por default. Mientras la tabla tuvo
-    // menos de 1000 filas nunca se notó; al pasar ese umbral (ej. un
-    // cierre masivo de casos viejos), el navegador empezó a traer solo
-    // una porción PARCIAL y, sin ORDER BY explícito, ARBITRARIA de los
-    // casos ya cerrados -- cualquiera que quedara afuera de esa porción
-    // volvía a aparecer como "pendiente" aunque estuviera cerrado en la
-    // base (y el número cambiaba en cada recarga, porque la porción
-    // devuelta no es estable sin orden). Mismo patrón que ya usa Query D.
-    const construirQB = () => {
-      let q = sb.from("fallidos_seguimiento").select("*");
-      if(desdeCreatedAt) q = q.gte("created_at", desdeCreatedAt);
-      if(hastaCreatedAt) q = q.lt("created_at", hastaCreatedAt);
-      return q;
-    };
-    const qBPromise = traerTodasLasPaginas(construirQB);
-
-    await mapeoPromise;
-    medir.marcar("mapeo resuelto");
-    const estados = Object.keys(stateFallidos.mapeo);
-    if(!estados.length){
+    if(error || !data){
+      console.error("Error en fallidos_pantalla_datos:", error);
       stateFallidos.filas = [];
       stateFallidos.cargando = false;
+      stateFallidos.errorCarga = true;
       renderFallidos();
       medir.imprimir();
       return;
     }
 
-    // Pedido 2026-12-08 (optimización de carga): antes eran 2 consultas
-    // separadas (por Estado, y por señal de Cambio/Logística Inversa), cada
-    // una paginada aparte -- hasta 4 idas y vueltas de red. Medido con
-    // EXPLAIN ANALYZE contra producción: ambas condiciones ya usan bien los
-    // índices existentes (2026-11-18_indices_envios_fallidos.sql), así que
-    // se unifican en una sola función (fallidos_envios_candidatos, ver
-    // scripts/migraciones/2026-12-09b_...), paginada igual que antes. El
-    // array de estados SIEMPRE se manda como parámetro literal, nunca
-    // armado como subconsulta dentro del SQL -- confirmado con EXPLAIN que
-    // una subconsulta/JOIN ahí rompe el plan (Seq Scan, ~7s en vez de ~5ms).
-    const construirQCandidatos = () =>
-      sb.rpc("fallidos_envios_candidatos", { p_estados: estados, p_desde: desde, p_hasta: hasta });
-    const candidatosPromise = traerTodasLasPaginas(construirQCandidatos);
+    stateFallidos.mapeo = {};
+    (data.mapeo || []).forEach(m => { stateFallidos.mapeo[m.estado] = { tipo: m.tipo, destino: m.destino }; });
+    mapeoCacheValido = true;
 
-    const [
-      { data: candidatos, error: errCand },
-      { data: seguimiento, error: errB },
-    ] = await Promise.all([candidatosPromise, qBPromise]);
-    medir.marcar(`candidatos+B resueltos (candidatos=${(candidatos||[]).length}, B=${(seguimiento||[]).length})`);
+    (data.umbrales || []).forEach(u => { if(u.clave in stateFallidos.umbrales) stateFallidos.umbrales[u.clave] = u.valor_dias; });
+    umbralesCacheValido = true;
 
-    if(errCand){ console.error("Error cargando envíos candidatos (fallidos/cambios):", errCand); stateFallidos.filas = []; stateFallidos.cargando = false; renderFallidos(); medir.imprimir(); return; }
-    if(errB){ console.error("Error cargando fallidos_seguimiento:", errB); }
-    const seguimientoRows = seguimiento || [];
+    stateFallidos.nombresPorLightdataId = {};
+    stateFallidos.lightdataIdPorNombre = {};
+    (data.nombres || []).forEach(c => {
+      stateFallidos.nombresPorLightdataId[c.lightdata_id] = c.nombre;
+      stateFallidos.lightdataIdPorNombre[normalizarParaMatch(c.nombre)] = c.lightdata_id;
+    });
+    rosterCacheExpira = Date.now() + TTL_CACHE_ROSTER_MS;
+
+    const estados = Object.keys(stateFallidos.mapeo);
+    if(!estados.length){
+      stateFallidos.filas = [];
+      stateFallidos.cargando = false;
+      stateFallidos.errorCarga = true;
+      renderFallidos();
+      medir.imprimir();
+      return;
+    }
+    stateFallidos.errorCarga = false;
+
+    stateFallidos.cerradosCargados = incluirCerrados;
+    stateFallidos.cerradosCount = data.cerrados_count || 0;
+
+    const candidatos = data.candidatos || [];
+    const seguimientoRows = data.seguimiento || [];
 
     const enviosById = {};
-    (candidatos || []).forEach(e => { enviosById[e.id_interno] = e; });
+    candidatos.forEach(e => { enviosById[e.id_interno] = e; });
 
     const seguimientoPorEnvio = {};
     seguimientoRows.forEach(s => {
@@ -459,16 +466,9 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       const filas = [];
       Object.values(enviosById).forEach(envio => {
         const grupo = seguimientoPorEnvio[envio.id_interno] || [];
-        // "A retirar" nunca es un fallido/cambio (el paquete está esperando
-        // que el cliente lo retire, no hubo intento fallido), y "Devuelto al
-        // cliente" significa que el caso ya se gestionó (pedido del usuario
-        // 2026-11-20) — ambos se excluyen acá sin importar cómo esté
-        // configurado parametros_fallidos_mapeo ni la señal de logística
-        // inversa (qD), salvo que ya tengan un caso abierto a mano
-        // (grupo.length), que se respeta.
         const ESTADOS_SIEMPRE_EXCLUIDOS = ["A retirar", "Devuelto al cliente"];
         const clasif = (ESTADOS_SIEMPRE_EXCLUIDOS.includes(envio.estado) && !grupo.length) ? null : determinarTipoDestinoFallido(envio);
-        if(!clasif && !grupo.length) return; // sin señal de fallido/cambio y nadie lo tocó a mano: no entra
+        if(!clasif && !grupo.length) return;
         const tipo = clasif ? clasif.tipo : "—";
         const destino = clasif ? clasif.destino : "—";
         const original = grupo.find(s => !s.duplicado) || null;
@@ -485,60 +485,13 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       return filas;
     }
 
-    // Pedido 2026-12-05: medido con EXPLAIN ANALYZE contra la base real —
-    // cada query individual tarda unos pocos ms del lado de Postgres (los
-    // índices existentes alcanzan), así que los ~4s percibidos al entrar
-    // NO son una consulta lenta sino la CANTIDAD de idas y vueltas de red
-    // en serie antes del primer render. Se muestra la pantalla YA con lo
-    // que se tiene (A+D+B, siempre los primeros 3 en resolver) y el resto
-    // se completa en segundo plano sin que el usuario espere:
     const tAntesCompute = performance.now();
     stateFallidos.filas = construirFilas();
     stateFallidos.cargando = false;
+    stateFallidos.errorCarga = false;
     ultimaCargaFallidos = { ts: Date.now(), clave: claveVentana };
     renderFallidos();
-    medir.marcar(`primer render listo (compute+DOM: ${Math.round(performance.now() - tAntesCompute)}ms, ${stateFallidos.filas.length} filas)`);
-
-    // Pedido 2026-12-05 (2da vuelta): umbrales/nombres (este último paginado
-    // — ~1021 filas en choferes_roster, siempre 2 idas y vueltas) eran la
-    // ÚLTIMA espera antes del primer render aunque no hiciera falta: los
-    // defaults de stateFallidos (umbrales fijos, nombresPorLightdataId
-    // vacío -> nombreRepartidorFallido() cae al texto crudo de "cadete")
-    // alcanzan para un primer render correcto. Se re-renderiza solo una vez
-    // que ya están, para que los nombres/alertas terminen de acomodarse.
-    const umbralesNombresPromise = Promise.all([umbralesPromise, nombresPromise]).then(()=>{
-      renderFallidos();
-      medir.marcar("umbrales+nombres resueltos (re-render)");
-    });
-
-    // Casos cerrados cuyo envío ya no aparece en A ni en D (ej. "descontar"
-    // sobre un paquete que Lightdata después marcó de otra forma) — era la
-    // última consulta 100% serial del camino crítico; tampoco bloquea el
-    // primer render, se agrega y se vuelve a renderizar si aparece algo.
-    const idsFaltantes = [...new Set(seguimientoRows.map(s => s.id_interno))].filter(id => !enviosById[id]);
-    if(idsFaltantes.length){
-      // En tandas de 500 ids por .in() -- evita tanto una URL gigante como
-      // (mismo bug de arriba) tocar el límite de 1000 filas de PostgREST.
-      const enviosC = [];
-      let errC = null;
-      for(let i = 0; i < idsFaltantes.length && !errC; i += 500){
-        const { data, error } = await sb.from("envios")
-          .select(COLUMNAS_ENVIO_FALLIDOS)
-          .in("id_interno", idsFaltantes.slice(i, i + 500));
-        if(error) errC = error;
-        else enviosC.push(...(data || []));
-      }
-      if(errC){ console.error("Error cargando envíos de casos cerrados sin match en A/D:", errC); await umbralesNombresPromise; return; }
-      enviosC.forEach(e => { enviosById[e.id_interno] = e; });
-      stateFallidos.filas = construirFilas();
-      renderFallidos();
-      medir.marcar(`casos cerrados sin match agregados (+${enviosC.length})`);
-    }
-
-    // Se espera también esto antes de imprimir el resumen de tiempos (antes
-    // quedaba colgado, sin await) -- no bloquea nada de arriba, que sigue
-    // disparado en paralelo desde el principio.
-    await umbralesNombresPromise;
+    medir.marcar(`render listo (compute+DOM: ${Math.round(performance.now() - tAntesCompute)}ms, ${stateFallidos.filas.length} filas)`);
     medir.imprimir();
   }
 
@@ -546,11 +499,13 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     const u = stateFallidos.umbrales;
     const pendientes = filas.filter(f => f.estatus === "pendiente");
     const urgentes = pendientes.filter(f => f.dias !== null && f.dias >= u.prioridad);
-    const cerrados = filas.filter(f => f.estatus !== "pendiente");
+    const cerradosCount = stateFallidos.cerradosCargados
+      ? filas.filter(f => f.estatus !== "pendiente").length
+      : stateFallidos.cerradosCount;
     const tarjetas = [
       { label: "Pendientes", valor: pendientes.length },
       { label: "Urgentes (Prioridad + Revisar)", valor: urgentes.length },
-      { label: "Cerrados en este rango", valor: cerrados.length },
+      { label: "Cerrados en este rango", valor: cerradosCount },
     ];
     document.getElementById("mini-kpis-fallidos").innerHTML = tarjetas.map(t => `
       <div class="kpi-ruta"><div class="label">${t.label}</div><div class="valor">${t.valor}</div></div>
@@ -597,8 +552,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       // Pedido 2026-12-08 (Paso 7 de la optimización): mientras `cargarFallidos()`
       // todavía no trajo datos reales, nunca mostrar "Sin casos" -- se vería
       // como que no hay nada cuando en realidad se está cargando.
-      const texto = stateFallidos.cargando ? "Cargando…" : "Sin casos pendientes.";
-      tbody.innerHTML = `<tr><td colspan="5" class="sin-datos">${texto}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="sin-datos">${textoEstadoVacioFallidos("Sin casos pendientes.")}</td></tr>`;
       return;
     }
     tbody.innerHTML = grupos.map(g => {
@@ -792,6 +746,21 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     return (fila && fila.nombre) ? fila.nombre : null;
   }
 
+  // Mismo criterio en las 2 tablas (por repartidor y "Todos"/detalle):
+  // "Cargando…" mientras se espera, aviso + botón "Reintentar" si la
+  // última carga falló (ver stateFallidos.errorCarga en cargarFallidos()),
+  // nunca mostrar "Sin casos" como si fuera un dato real en esos 2 casos
+  // (CLAUDE.md §4).
+  function textoEstadoVacioFallidos(textoVacioReal){
+    if(stateFallidos.cargando) return "Cargando…";
+    if(stateFallidos.errorCarga) return 'No se pudieron cargar los datos. <button type="button" class="btn-secundario-modal btn-reintentar-fallidos" style="padding:4px 10px;">Reintentar</button>';
+    return textoVacioReal;
+  }
+
+  document.addEventListener("click", (e)=>{
+    if(e.target.closest(".btn-reintentar-fallidos")) cargarFallidos({ permitirCache: false });
+  });
+
   function claveSeleccionFallido(f){
     return `${f.envio.id_interno}::${f.seguimiento ? f.seguimiento.id : ""}`;
   }
@@ -805,8 +774,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   function renderTablaFallidos(filas, tbodyId, { incluirRepartidor, colspanVacio, checkTodosId, btnCerrarId, countId }){
     const tbody = document.getElementById(tbodyId);
     if(!filas.length){
-      const texto = stateFallidos.cargando ? "Cargando…" : "Sin casos en este filtro.";
-      tbody.innerHTML = `<tr><td colspan="${colspanVacio}" class="sin-datos">${texto}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${colspanVacio}" class="sin-datos">${textoEstadoVacioFallidos("Sin casos en este filtro.")}</td></tr>`;
       actualizarToolbarSeleccionFallidos([], checkTodosId, btnCerrarId, countId);
       return;
     }
@@ -1018,7 +986,14 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   crearPopoverGenerico("popover-filtros-fallidos");
   crearComboGenerico("combo-tipo-fallidos", (valor)=>{ stateFallidos.tipo = valor; renderFallidos(); });
   crearComboGenerico("combo-destino-fallidos", (valor)=>{ stateFallidos.destino = valor; renderFallidos(); });
-  crearComboGenerico("combo-estatus-fallidos", (valor)=>{ stateFallidos.estatus = valor; renderFallidos(); });
+  crearComboGenerico("combo-estatus-fallidos", (valor)=>{
+    stateFallidos.estatus = valor;
+    if(valor === "cerrados" && !stateFallidos.cerradosCargados){
+      cargarFallidos({ permitirCache: false });
+    } else {
+      renderFallidos();
+    }
+  });
   // Pedido 2026-12-07 (2da vuelta): reemplaza el rango Desde/Hasta (traía
   // datos cortados por el límite de "hasta") por un único campo de día
   // específico sobre Fecha Mercadopacks, en la misma línea que los demás
@@ -1028,7 +1003,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   const btnFallidosDiaLimpiar = document.getElementById("btn-fallidos-dia-limpiar");
   function actualizarVentanaInfoFallidos(){
     const info = document.getElementById("fallidos-ventana-info");
-    info.textContent = stateFallidos.diaEspecifico ? "" : `Mostrando los últimos ${DIAS_MAX_FALLIDOS} días`;
+    info.textContent = "";
   }
   inputFallidosDia.value = stateFallidos.diaEspecifico;
   btnFallidosDiaLimpiar.hidden = !stateFallidos.diaEspecifico;

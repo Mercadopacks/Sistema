@@ -10,6 +10,7 @@ import { crearComboGenerico, crearMultiSelectGenerico, crearPopoverGenerico } fr
 import { abmCordones, abmTamanosPaquete } from "./abm-simple.js";
 import { abmTurnos } from "./abm-turnos.js";
 import { nombreCliente } from "../core/catalogos.js";
+import { abrirAsignacionColecta } from "./colectas-asignacion.js";
 
   // ----- Clientes (pedido 2026-11-20) -----
   // Solo lectura: los datos vienen de Lightdata (sincronizados por
@@ -66,6 +67,12 @@ import { nombreCliente } from "../core/catalogos.js";
     (cabeceras || []).forEach(c => { preciosClienteCabeceraPorDid[c.did_cliente] = c; });
     adminClientesCargado = true;
     renderAdminClientes();
+  }
+
+  // Reusado por js/pantallas/colectas-planificacion.js (misma lista de
+  // clientes habilitados, sin volver a pedirla a Supabase).
+  export function obtenerAdminClientesData(){
+    return adminClientesData;
   }
 
   function renderAdminClientes(){
@@ -204,7 +211,7 @@ import { nombreCliente } from "../core/catalogos.js";
   let colectasClienteData = [];
   let colectaEditandoId = null;
 
-  async function abrirColectasCliente(did){
+  export async function abrirColectasCliente(did){
     colectasClienteAbriendoDid = did;
     const cliente = adminClientesData.find(c => c.did === did);
     document.getElementById("modal-colectas-cliente-titulo").textContent = `Dirección y colecta — ${cliente ? nombreCliente(cliente) : did}`;
@@ -232,6 +239,7 @@ import { nombreCliente } from "../core/catalogos.js";
         <td>${f.hora ? f.hora.slice(0, 5) : "—"}</td>
         <td class="col-opciones">
           <span class="opciones-fila">
+            <button type="button" class="btn-icono-chico asignar-choferes" data-id="${f.id}" title="Repartidores asignados"><i data-lucide="users"></i></button>
             <button type="button" class="btn-icono-chico editar" data-id="${f.id}" title="Editar"><i data-lucide="pencil"></i></button>
             <button type="button" class="btn-icono-chico borrar" data-id="${f.id}" title="Borrar"><i data-lucide="trash-2"></i></button>
           </span>
@@ -289,11 +297,16 @@ import { nombreCliente } from "../core/catalogos.js";
   document.getElementById("tabla-colectas-cliente").addEventListener("click", (e)=>{
     const btnEditar = e.target.closest(".btn-icono-chico.editar");
     const btnBorrar = e.target.closest(".btn-icono-chico.borrar");
+    const btnChoferes = e.target.closest(".asignar-choferes");
     if(btnEditar){
       const fila = colectasClienteData.find(f => f.id === Number(btnEditar.dataset.id));
       if(fila) abrirFormColecta(fila);
     }
     if(btnBorrar) borrarColectaCliente(Number(btnBorrar.dataset.id));
+    if(btnChoferes){
+      const fila = colectasClienteData.find(f => f.id === Number(btnChoferes.dataset.id));
+      if(fila) abrirAsignacionColecta(fila.id, `${tituloTexto(fila.direccion)}${fila.turno ? " — " + tituloTexto(fila.turno) : ""}`);
+    }
   });
   document.getElementById("btn-guardar-colecta-cliente").addEventListener("click", async ()=>{
     const direccion = document.getElementById("colecta-direccion").value.trim();
