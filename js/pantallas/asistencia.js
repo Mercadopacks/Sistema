@@ -749,70 +749,79 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     await imprimirAsignacionesDeRuta(pendientes);
   });
 
-  // Listado de asistencia confirmada, agrupado por turno y zona — pedido
-  // explícito 2026-12-07 (no es una hoja por repartidor como la de rutas,
-  // es una sola planilla para repartir en depósito/soporte).
-  function construirHtmlListadoConfirmados(filas, fechaHoja, zonaTitulo){
+  // Listado de asistencia confirmada, agrupado por turno (y, si hay más de
+  // una zona elegida, también por zona) — pedido explícito 2026-12-07 (no
+  // es una hoja por repartidor como la de rutas, es una sola planilla para
+  // repartir en depósito/soporte).
+  //
+  // Pedido 2026-12-11 (2da vuelta): antes, elegir 2+ zonas abría 2+
+  // VENTANAS de impresión separadas (una por zona). Ahora es una sola
+  // ventana/documento, con un salto de página FIJO por zona (`.salto-
+  // pagina`, page-break-before:always) -- cada zona arranca en su propia
+  // hoja física, pero si esa zona tiene más de un turno, todos quedan
+  // juntos dentro de esa misma hoja (el salto es por zona, no por turno).
+  function construirBloqueZonaListado(zona, filas, fechaHoja, mostrarZona, esPrimera){
     const porTurno = new Map();
     filas.forEach(f => {
       const turno = f.turno ? f.turno.slice(0, 5) : "Sin turno";
-      if(!porTurno.has(turno)) porTurno.set(turno, new Map());
-      const porZona = porTurno.get(turno);
-      const zona = f.zona ? tituloTexto(f.zona) : "Sin zona";
-      if(!porZona.has(zona)) porZona.set(zona, []);
-      porZona.get(zona).push(f);
+      if(!porTurno.has(turno)) porTurno.set(turno, []);
+      porTurno.get(turno).push(f);
     });
     const turnosOrdenados = ordenarTurnos([...porTurno.keys()]);
     const secciones = turnosOrdenados.map(turno => {
-      const porZona = porTurno.get(turno);
-      const zonasHtml = [...porZona.keys()].sort().map(zona => {
-        const choferes = porZona.get(zona);
-        const filasHtml = choferes.map(f => `
-          <tr>
-            <td>${tituloNombre(f.nombre) || "—"}</td>
-            <td>${f.tipo_vehiculo ? tituloTexto(f.tipo_vehiculo) : "—"}</td>
-            <td>${f.localidades ? tituloTexto(f.localidades) : "—"}</td>
-          </tr>
-        `).join("");
-        return `
-          <div class="zona-bloque">
-            <h3>${zona} <span class="cant">(${choferes.length})</span></h3>
-            <table>
-              <thead><tr><th>Repartidor</th><th>Vehículo</th><th>Localidades</th></tr></thead>
-              <tbody>${filasHtml}</tbody>
-            </table>
-          </div>
-        `;
-      }).join("");
-      return `<section class="turno-seccion"><h2>Turno ${turno}</h2>${zonasHtml}</section>`;
+      const choferes = porTurno.get(turno);
+      const filasHtml = choferes.map(f => `
+        <tr>
+          <td>${tituloNombre(f.nombre) || "—"}</td>
+          <td>${f.tipo_vehiculo ? tituloTexto(f.tipo_vehiculo) : "—"}</td>
+          <td>${f.localidades ? tituloTexto(f.localidades) : "—"}</td>
+        </tr>
+      `).join("");
+      return `
+        <section class="turno-seccion">
+          <h2>Turno ${turno} <span class="cant">(${choferes.length})</span></h2>
+          <table>
+            <thead><tr><th>Repartidor</th><th>Vehículo</th><th>Localidades</th></tr></thead>
+            <tbody>${filasHtml}</tbody>
+          </table>
+        </section>
+      `;
     }).join("");
     return `
-      <!doctype html><html><head><meta charset="utf-8"><title>Asistencia confirmada${zonaTitulo ? " — " + tituloTexto(zonaTitulo) : ""}</title>
+      <div class="zona-pagina${esPrimera ? "" : " salto-pagina"}">
+        <div class="marca"><span class="marca-mercado">Mercado</span><span class="marca-packs">Packs</span></div>
+        <h1>Asistencia confirmada por turno${mostrarZona ? " — " + tituloTexto(zona) : ""} — ${fechaHoja.split("-").reverse().join("/")}</h1>
+        ${secciones || "<p>No hay repartidores con asistencia confirmada para esta fecha.</p>"}
+      </div>
+    `;
+  }
+
+  function construirHtmlListadoConfirmados(porZona, fechaHoja){
+    const mostrarZona = porZona.length > 1;
+    const bloques = porZona.map((b, i) => construirBloqueZonaListado(b.zona, b.filas, fechaHoja, mostrarZona, i === 0)).join("");
+    return `
+      <!doctype html><html><head><meta charset="utf-8"><title>Asistencia confirmada</title>
       <style>
         body{font-family:"Nunito",Arial,sans-serif; color:#1a1710; margin:0; padding:36px;}
         .marca{font-size:15px; font-weight:800; margin-bottom:6px;}
         .marca-mercado{color:#1a1710;} .marca-packs{color:#F5B106;}
         h1{font-size:19px; border-bottom:3px solid #F5B106; padding-bottom:12px; margin:0 0 20px;}
         h2{font-size:16px; margin:26px 0 10px; page-break-after:avoid;}
-        h3{font-size:13px; margin:16px 0 6px; color:#555; text-transform:uppercase; letter-spacing:.03em;}
-        h3 .cant{color:#999; font-weight:400; text-transform:none;}
         table{width:100%; border-collapse:collapse; margin-bottom:6px;}
         th, td{text-align:left; padding:6px 8px; font-size:13px; border-bottom:1px solid #e3e0d6;}
         th{color:#777; font-size:11px; text-transform:uppercase; letter-spacing:.03em;}
         /* Pedido 2026-12-09 (bug real: "muchos espacios en blanco" al
-           imprimir): antes el page-break-inside:avoid estaba en TODA la
-           sección del turno -- si un turno con varias zonas no entraba
-           entera en lo que quedaba de la hoja, el navegador empujaba la
-           sección COMPLETA a la página siguiente, dejando el resto de la
-           hoja anterior en blanco. Ahora el salto se evita solo por
-           bloque de zona (chica, entra sin problema), así la sección del
-           turno puede partirse entre páginas sin dejar huecos grandes. */
-        .zona-bloque{page-break-inside:avoid;}
+           imprimir): el salto de página no puede ir en TODA la sección de
+           un turno -- si un turno largo no entra entero en lo que queda de
+           la hoja, el navegador empujaría la sección COMPLETA a la
+           siguiente, dejando el resto de la hoja anterior en blanco. Acá
+           el único salto "duro" es el de zona (.salto-pagina); los turnos
+           dentro de una misma zona pueden partirse libremente entre
+           páginas. */
+        .salto-pagina{page-break-before:always;}
       </style>
       </head><body>
-        <div class="marca"><span class="marca-mercado">Mercado</span><span class="marca-packs">Packs</span></div>
-        <h1>Asistencia confirmada por turno y zona${zonaTitulo ? " — " + tituloTexto(zonaTitulo) : ""} — ${fechaHoja.split("-").reverse().join("/")}</h1>
-        ${secciones || "<p>No hay repartidores con asistencia confirmada para esta fecha.</p>"}
+        ${bloques}
       </body></html>
     `;
   }
@@ -835,24 +844,21 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   // se reconstruye el combo entero (botón + panel) desde cero y se lo crea
   // de nuevo, para no ir acumulando listeners duplicados sobre el mismo
   // botón de aperturas anteriores.
+  // Pedido 2026-12-11 (2da vuelta): arrancan SIN tildar -- antes se abría
+  // el modal con todo pre-elegido, así que quien imprime tenía que
+  // DEStildar lo que no quería en vez de elegir a propósito lo que sí.
   function construirComboImprimirAsistencia(contenedorId, opciones){
     const cont = document.getElementById(contenedorId);
     cont.innerHTML = `
       <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
       <div class="panel-filtros-ruta panel-multiselect" hidden>
         <div class="lista-multiselect">
-          ${opciones.map(o => `<label class="check-columna" data-texto="${o.texto.toLowerCase()}"><input type="checkbox" value="${o.valor.replace(/"/g, "&quot;")}" checked /> ${o.texto}</label>`).join("")}
+          ${opciones.map(o => `<label class="check-columna" data-texto="${o.texto.toLowerCase()}"><input type="checkbox" value="${o.valor.replace(/"/g, "&quot;")}" /> ${o.texto}</label>`).join("")}
         </div>
       </div>
     `;
     cont.dataset.valorActual = "";
     crearMultiSelectGenerico(contenedorId, { textoVacio: "Elegir…" });
-    // Arrancan todos tildados -- crearMultiSelectGenerico no sincroniza el
-    // texto del botón/dataset al crearse, solo al cambiar un checkbox, así
-    // que se dispara un "change" a mano para que arranque mostrando la
-    // selección real en vez de "Elegir…".
-    const primerCheckbox = cont.querySelector("input[type=checkbox]");
-    if(primerCheckbox) primerCheckbox.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
   document.getElementById("btn-imprimir-listado-confirmados").addEventListener("click", async ()=>{
@@ -884,22 +890,21 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     const confirmadosPorTurno = stateAsistencia.filas.filter(f => f.asiste_soporte
       && turnosElegidos.includes(f.turno ? f.turno.slice(0, 5) : "Sin turno"));
 
-    // Pedido 2026-12-11: 1 zona elegida = 1 sola hoja (como antes, sin
-    // separar); 2+ zonas = 1 hoja POR ZONA, cada una abierta en su propia
-    // ventana de impresión, para poder repartir cada listado a la
-    // persona que corresponde sin tener que recortar el papel a mano.
-    let huboBloqueo = false;
-    zonasElegidas.forEach(zona => {
-      const filasZona = confirmadosPorTurno.filter(f => (f.zona || "Sin zona") === zona);
-      if(!filasZona.length) return;
-      const ventana = window.open("", "_blank");
-      if(!ventana){ huboBloqueo = true; return; }
-      ventana.document.open();
-      ventana.document.write(construirHtmlListadoConfirmados(filasZona, fechaAsistenciaActual(), zonasElegidas.length > 1 ? zona : null));
-      ventana.document.close();
-      ventana.onload = () => { ventana.focus(); ventana.print(); };
-    });
-    if(huboBloqueo) await mostrarAviso("El navegador bloqueó alguna de las ventanas de impresión. Habilitá los pop-ups para este sitio e intentá de nuevo.");
+    // Pedido 2026-12-11 (2da vuelta): 1 sola ventana/documento de
+    // impresión con un salto de página por zona (si hay 2+ turnos en una
+    // misma zona, quedan juntos dentro de esa misma hoja) -- antes se
+    // abría 1 ventana POR ZONA, lo que el navegador suele bloquear como
+    // pop-ups en cadena.
+    const porZona = zonasElegidas
+      .map(zona => ({ zona, filas: confirmadosPorTurno.filter(f => (f.zona || "Sin zona") === zona) }))
+      .filter(b => b.filas.length);
+    if(!porZona.length){ await mostrarAviso("No hay repartidores con asistencia confirmada para esa combinación de turno(s) y zona(s)."); return; }
+    const ventana = window.open("", "_blank");
+    if(!ventana){ await mostrarAviso("El navegador bloqueó la ventana de impresión. Habilitá los pop-ups para este sitio e intentá de nuevo."); return; }
+    ventana.document.open();
+    ventana.document.write(construirHtmlListadoConfirmados(porZona, fechaAsistenciaActual()));
+    ventana.document.close();
+    ventana.onload = () => { ventana.focus(); ventana.print(); };
   });
 
   function filaAsistenciaVacia(f){
