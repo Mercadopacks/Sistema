@@ -752,7 +752,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   // Listado de asistencia confirmada, agrupado por turno y zona — pedido
   // explícito 2026-12-07 (no es una hoja por repartidor como la de rutas,
   // es una sola planilla para repartir en depósito/soporte).
-  function construirHtmlListadoConfirmados(filas, fechaHoja){
+  function construirHtmlListadoConfirmados(filas, fechaHoja, zonaTitulo){
     const porTurno = new Map();
     filas.forEach(f => {
       const turno = f.turno ? f.turno.slice(0, 5) : "Sin turno";
@@ -787,7 +787,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
       return `<section class="turno-seccion"><h2>Turno ${turno}</h2>${zonasHtml}</section>`;
     }).join("");
     return `
-      <!doctype html><html><head><meta charset="utf-8"><title>Asistencia confirmada</title>
+      <!doctype html><html><head><meta charset="utf-8"><title>Asistencia confirmada${zonaTitulo ? " — " + tituloTexto(zonaTitulo) : ""}</title>
       <style>
         body{font-family:"Nunito",Arial,sans-serif; color:#1a1710; margin:0; padding:36px;}
         .marca{font-size:15px; font-weight:800; margin-bottom:6px;}
@@ -811,7 +811,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
       </style>
       </head><body>
         <div class="marca"><span class="marca-mercado">Mercado</span><span class="marca-packs">Packs</span></div>
-        <h1>Asistencia confirmada por turno y zona — ${fechaHoja.split("-").reverse().join("/")}</h1>
+        <h1>Asistencia confirmada por turno y zona${zonaTitulo ? " — " + tituloTexto(zonaTitulo) : ""} — ${fechaHoja.split("-").reverse().join("/")}</h1>
         ${secciones || "<p>No hay repartidores con asistencia confirmada para esta fecha.</p>"}
       </body></html>
     `;
@@ -829,15 +829,45 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     });
   }
 
+  // Pedido 2026-12-11: las opciones de turno/zona cambian según el día, así
+  // que no se pueden fijar una sola vez con crearMultiSelectGenerico (lee
+  // los checkboxes que existan en ESE momento) -- cada apertura del modal
+  // se reconstruye el combo entero (botón + panel) desde cero y se lo crea
+  // de nuevo, para no ir acumulando listeners duplicados sobre el mismo
+  // botón de aperturas anteriores.
+  function construirComboImprimirAsistencia(contenedorId, opciones){
+    const cont = document.getElementById(contenedorId);
+    cont.innerHTML = `
+      <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
+      <div class="panel-filtros-ruta panel-multiselect" hidden>
+        <div class="lista-multiselect">
+          ${opciones.map(o => `<label class="check-columna" data-texto="${o.texto.toLowerCase()}"><input type="checkbox" value="${o.valor.replace(/"/g, "&quot;")}" checked /> ${o.texto}</label>`).join("")}
+        </div>
+      </div>
+    `;
+    cont.dataset.valorActual = "";
+    crearMultiSelectGenerico(contenedorId, { textoVacio: "Elegir…" });
+    // Arrancan todos tildados -- crearMultiSelectGenerico no sincroniza el
+    // texto del botón/dataset al crearse, solo al cambiar un checkbox, así
+    // que se dispara un "change" a mano para que arranque mostrando la
+    // selección real en vez de "Elegir…".
+    const primerCheckbox = cont.querySelector("input[type=checkbox]");
+    if(primerCheckbox) primerCheckbox.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
   document.getElementById("btn-imprimir-listado-confirmados").addEventListener("click", async ()=>{
     cerrarPopoverImprimirAsistencia();
     const confirmados = stateAsistencia.filas.filter(f => f.asiste_soporte);
     if(!confirmados.length){ await mostrarAviso("No hay repartidores con asistencia confirmada para esta fecha."); return; }
     const turnos = ordenarTurnos([...new Set(confirmados.map(f => f.turno ? f.turno.slice(0, 5) : "Sin turno"))]);
-    const lista = document.getElementById("lista-turnos-imprimir-asistencia");
-    lista.innerHTML = turnos.map(t => `
-      <label class="modal-abm-check"><input type="checkbox" class="check-turno-imprimir-asistencia" value="${t}" checked /> Turno ${t}</label>
-    `).join("");
+    construirComboImprimirAsistencia("combo-turnos-imprimir-asistencia", turnos.map(t => ({ valor: t, texto: `Turno ${t}` })));
+    // Pedido 2026-12-11: el listado se reparte a distintas personas según
+    // zona (CABA/Zona Norte/etc.) -- antes salía todo junto en una sola
+    // hoja. Se agrega acá el mismo patrón de checkboxes que ya usan los
+    // turnos, con sus valores reales (no tituloTexto()) para que el
+    // filtro siga comparando contra el dato crudo.
+    const zonas = [...new Set(confirmados.map(f => f.zona || "Sin zona"))].sort();
+    construirComboImprimirAsistencia("combo-zonas-imprimir-asistencia", zonas.map(z => ({ valor: z, texto: z === "Sin zona" ? "Sin zona" : tituloTexto(z) })));
     document.getElementById("modal-imprimir-asistencia-confirmada").hidden = false;
   });
 
@@ -846,17 +876,30 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   });
 
   document.getElementById("modal-imprimir-asistencia-confirmar").addEventListener("click", async ()=>{
-    const turnosElegidos = [...document.querySelectorAll(".check-turno-imprimir-asistencia:checked")].map(c => c.value);
+    const turnosElegidos = [...document.querySelectorAll("#combo-turnos-imprimir-asistencia input[type=checkbox]:checked")].map(c => c.value);
     if(!turnosElegidos.length){ await mostrarAviso("Elegí al menos un turno para imprimir."); return; }
+    const zonasElegidas = [...document.querySelectorAll("#combo-zonas-imprimir-asistencia input[type=checkbox]:checked")].map(c => c.value);
+    if(!zonasElegidas.length){ await mostrarAviso("Elegí al menos una zona para imprimir."); return; }
     document.getElementById("modal-imprimir-asistencia-confirmada").hidden = true;
-    const confirmados = stateAsistencia.filas.filter(f => f.asiste_soporte
+    const confirmadosPorTurno = stateAsistencia.filas.filter(f => f.asiste_soporte
       && turnosElegidos.includes(f.turno ? f.turno.slice(0, 5) : "Sin turno"));
-    const ventana = window.open("", "_blank");
-    if(!ventana){ await mostrarAviso("El navegador bloqueó la ventana de impresión. Habilitá los pop-ups para este sitio e intentá de nuevo."); return; }
-    ventana.document.open();
-    ventana.document.write(construirHtmlListadoConfirmados(confirmados, fechaAsistenciaActual()));
-    ventana.document.close();
-    ventana.onload = () => { ventana.focus(); ventana.print(); };
+
+    // Pedido 2026-12-11: 1 zona elegida = 1 sola hoja (como antes, sin
+    // separar); 2+ zonas = 1 hoja POR ZONA, cada una abierta en su propia
+    // ventana de impresión, para poder repartir cada listado a la
+    // persona que corresponde sin tener que recortar el papel a mano.
+    let huboBloqueo = false;
+    zonasElegidas.forEach(zona => {
+      const filasZona = confirmadosPorTurno.filter(f => (f.zona || "Sin zona") === zona);
+      if(!filasZona.length) return;
+      const ventana = window.open("", "_blank");
+      if(!ventana){ huboBloqueo = true; return; }
+      ventana.document.open();
+      ventana.document.write(construirHtmlListadoConfirmados(filasZona, fechaAsistenciaActual(), zonasElegidas.length > 1 ? zona : null));
+      ventana.document.close();
+      ventana.onload = () => { ventana.focus(); ventana.print(); };
+    });
+    if(huboBloqueo) await mostrarAviso("El navegador bloqueó alguna de las ventanas de impresión. Habilitá los pop-ups para este sitio e intentá de nuevo.");
   });
 
   function filaAsistenciaVacia(f){

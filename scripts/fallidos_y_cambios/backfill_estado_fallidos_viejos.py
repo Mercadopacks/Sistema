@@ -4,13 +4,20 @@ backfill_estado_fallidos_viejos.py
 Corre 1 vez por día desde el cron (.github/workflows/backfill_fallidos_diario.yml,
 agregado 2026-11-20) para mantener al día los casos de Fallidos y Cambios
 que quedan fuera de los 3 días que cubre el refresco en vivo normal
-(`vincular_choferes_envios.py`, `RANGO_DIAS_LIVE`) — tanto `envios.estado`
-como `envios.logistica_inversa_real` pueden quedar desactualizados para
-siempre si nadie los vuelve a consultar después de esa ventana (bug real
-2026-11-19 para estado, bug real 2026-11-20 para logistica_inversa_real:
-tracking "2960", FLIA HDC GROUP S.R.L., quedó con logistica_inversa_real=true
-desde el 17/11 aunque Lightdata ya no lo tenía marcado). También se puede
-correr a mano (uso original, antes de agregarse al cron):
+(`vincular_choferes_envios.py`, `RANGO_DIAS_LIVE`).
+
+Alcance reducido (2026-12-10): `envios.estado`/`fecha_estado` ya NO se
+tocan acá -- `reconciliar_estado_fecha_estado.py` (ver
+scripts/ingesta_lightdata/, mismo cron diario de Fallidos pero 15 min
+después) los cubre para TODO envío, vía 1 solo Excel de 7 días, mucho más
+rápido que consultar Lightdata tracking por tracking. Este script sigue
+existiendo solo para `chofer_lightdata_id`/`logistica_inversa_real`, que
+el Excel no trae de forma confiable (nombre de cadete en texto libre en
+vez de ID numérico, y el campo "Logistica Inversa" sin curar -- bug real
+2026-11-20 para el primero, 2026-11-19 para el segundo: tracking "2960",
+FLIA HDC GROUP S.R.L., quedó con logistica_inversa_real=true desde el
+17/11 aunque Lightdata ya no lo tenía marcado). También se puede correr a
+mano (uso original, antes de agregarse al cron):
 
 Por qué NO es un barrido por fecha: ya se midió que pedirle a Lightdata un
 rango de varios días (5-7+) cuelga el endpoint (ver docstring de
@@ -49,7 +56,7 @@ from supabase import create_client
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ingesta_lightdata"))
 from vincular_choferes_envios import (  # noqa: E402
     FILTROS_DEFAULT, COLUMNAS_DEFAULT, LIGHTDATA_URL, LIGHTDATA_ENDPOINT_ENVIOS,
-    TIMEOUT_MS, texto_estado, texto_o_none, entero_o_none,
+    TIMEOUT_MS, texto_o_none, entero_o_none,
 )
 from sincronizar_lightdata import _jquery_param, con_reintentos  # noqa: E402
 
@@ -243,7 +250,13 @@ def main():
                     actualizacion = {
                         "id_interno": id_interno,
                         "logistica_inversa_real": tiene_logistica,
-                        "estado": texto_estado(fila.get("estado_envio")),
+                        # Pedido 2026-12-10: "estado" ya NO se manda acá --
+                        # reconciliar_estado_fecha_estado.py (Excel de 7
+                        # días, 1 vez por día) cubre estado/fecha_estado
+                        # para TODO envío, no solo los de Fallidos. El RPC
+                        # (actualizar_envio_lightdata_vivo_lote) ya protege
+                        # "estado" con coalesce, así que no mandarlo no lo
+                        # pisa -- deja el valor que puso ese reconciliador.
                         "estado_ml": texto_o_none(fila.get("estadoml")),
                         "did_cliente": entero_o_none(fila.get("didCliente")),
                     }

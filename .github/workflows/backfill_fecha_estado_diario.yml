@@ -13,20 +13,27 @@ name: Reconciliar fecha_estado de envíos viejos sin resolver
 # Medido contra producción (16→22 nov 2026): 75 de 134 clientes con al
 # menos un envío mal fechado por esto en una sola semana.
 #
-# Este workflow corre 1 vez por día `backfill_fecha_estado_viejos.py`
-# (scripts/ingesta_lightdata/), que reconsulta en Lightdata, un tracking a
-# la vez, TODO envío (de cualquier cliente) cuyo estado todavía no sea
-# final y cuya fecha_mercadopacks ya haya salido de la ventana de 3 días
-# del refresco en vivo — y, si ya se resolvió, corrige `fecha_estado` con
-# la fecha REAL del cambio de estado (del `historial` que trae el
-# endpoint de detalle de Lightdata), no una copia de un valor viejo.
+# Actualizado 2026-12-10: este workflow corría backfill_fecha_estado_
+# viejos.py, que reconsultaba Lightdata un tracking a la vez (~1.5-3s por
+# envío, con cientos de candidatos tardaba varios minutos). Se reemplaza
+# por reconciliar_estado_fecha_estado.py, que baja 1 solo Excel con rango
+# de 7 días (camino DISTINTO del endpoint en vivo que se degrada pasados
+# los 3 días -- ver docs/qa_fallidos_estado.md, "Alcance no cubierto") y
+# compara/actualiza en lote -- validado contra producción: 7 días,
+# ~23.900 filas, ~55s, misma fecha_estado real que el historial de
+# Lightdata. Actualiza SOLO estado/fecha_estado de los que cambiaron; no
+# toca chofer_lightdata_id/logistica_inversa_real (eso lo sigue haciendo
+# backfill_estado_fallidos_viejos.py, con alcance reducido -- el Excel no
+# trae esos 2 campos de forma confiable, ver su propio docstring).
 #
-# No se agregó al ciclo de cada 10 min (publicar_supabase.yml) por el
-# mismo motivo que backfill_fallidos_diario.yml: ~1.5-3s por envío (acá
-# además puede hacer una segunda consulta al endpoint de detalle), con
-# cientos de candidatos tarda varios minutos.
+# No se agregó al ciclo de cada 10 min (publicar_supabase.yml) porque
+# sigue siendo una corrida de ~1 minuto con su propia sesión de Lightdata
+# -- no hace falta más que 1 vez por día para este alcance (envíos que ya
+# salieron de la ventana de 3 días del refresco en vivo).
 #
-# Secrets: los mismos que publicar_supabase.yml, de este mismo repo.
+# Secrets: los mismos que publicar_supabase.yml + SUPABASE_DB_URL (lectura
+# de los estados ya existentes en la base, para corregir la casing del
+# Excel -- ver construir_mapa_canonico() en el script).
 
 on:
   schedule:
@@ -56,20 +63,21 @@ jobs:
         working-directory: scripts
         run: pip install -r requirements_supabase.txt
 
-      - name: Reconciliar fecha_estado de envíos viejos contra Lightdata
+      - name: Reconciliar estado/fecha_estado de envíos viejos contra Lightdata (Excel, 7 días)
         working-directory: scripts/ingesta_lightdata
         env:
           LIGHTDATA_USER: ${{ secrets.LIGHTDATA_USER }}
           LIGHTDATA_PASS: ${{ secrets.LIGHTDATA_PASS }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           PYTHONUNBUFFERED: "1"
-        run: python3 -u backfill_fecha_estado_viejos.py
+        run: python3 -u reconciliar_estado_fecha_estado.py
 
       - name: Subir captura de pantalla si falló
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: error-backfill-fecha-estado
-          path: scripts/ingesta_lightdata/error_descarga.png
+          name: error-reconciliar-estado-fecha-estado
+          path: scripts/ingesta_lightdata/error_reconciliar.png
           if-no-files-found: ignore

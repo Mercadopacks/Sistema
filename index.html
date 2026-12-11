@@ -978,6 +978,23 @@
   .alerta-item-vivo.amarillo{color:#b9700a;} .alerta-item-vivo.amarillo svg{color:#b9700a;}
   .alerta-item-vivo .nombre-chofer{font-weight:700; color:var(--negro);}
   #modal-detalle-asistencia .modal-card{max-width:380px;}
+  /* Pedido 2026-12-11 (modal "Imprimir asistencia confirmada"): el
+     .combo-filtro-btn genérico centra el texto con display:flex, pero eso
+     hace que text-overflow:ellipsis NO recorte con "…" un texto largo
+     (ej. "11:00, 13:00, 14:00, 15:00, 16:00" con varios turnos tildados a
+     la vez) -- se corta de forma abrupta sin puntos suspensivos y el
+     texto le gana el espacio a la flecha (bug real reportado, ver
+     captura). No se toca el .combo-filtro-btn global (lo usan decenas de
+     combos en todo el sistema) -- acá se vuelve al centrado clásico con
+     line-height (sin flex, mismo truco que cualquier botón de 1 línea de
+     antes de flexbox) SOLO para estos dos combos, los únicos donde el
+     valor elegido puede ser una lista larga.
+     34px = 36px de alto del combo-filtro-btn menos el borde de 1px arriba
+     y 1px abajo (mismo cálculo que ya usa esa regla para su height). */
+  #combo-turnos-imprimir-asistencia .combo-filtro-btn,
+  #combo-zonas-imprimir-asistencia .combo-filtro-btn{
+    display:block; line-height:34px;
+  }
   /* Modal de detalle de Fallidos por repartidor (pedido 2026-11-18): ancho
      a la medida de la tabla (sin scroll horizontal) y tope de ~6 filas
      visibles con SU PROPIO scroll vertical — la pantalla de atrás y el
@@ -3353,10 +3370,28 @@
 </div>
 
 <div class="modal-overlay" id="modal-imprimir-asistencia-confirmada" hidden>
-  <div class="modal-card" style="max-width:380px;">
+  <div class="modal-card" style="max-width:440px;">
     <h3 style="margin-top:0;">Imprimir asistencia confirmada</h3>
-    <p style="margin:0 0 14px; font-size:13px; color:#555;">Elegí qué turno(s) imprimir.</p>
-    <div id="lista-turnos-imprimir-asistencia" style="display:flex; flex-direction:column; gap:10px;"></div>
+    <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; margin:0 0 4px;">
+      <div class="panel-filtros-ruta-campo" style="min-width:0;">Turno(s)
+        <p style="margin:0 0 6px; font-size:12px; color:#777; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Qué turno(s) imprimir.">Qué turno(s) imprimir.</p>
+        <div class="combo-filtro" id="combo-turnos-imprimir-asistencia" data-valor-actual="" style="min-width:0;">
+          <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
+          <div class="panel-filtros-ruta panel-multiselect" hidden>
+            <div class="lista-multiselect" id="lista-turnos-imprimir-asistencia"></div>
+          </div>
+        </div>
+      </div>
+      <div class="panel-filtros-ruta-campo" style="min-width:0;">Zona(s)
+        <p style="margin:0 0 6px; font-size:12px; color:#777; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="Más de una zona genera un listado aparte por cada una.">Un listado aparte por cada zona.</p>
+        <div class="combo-filtro" id="combo-zonas-imprimir-asistencia" data-valor-actual="" style="min-width:0;">
+          <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
+          <div class="panel-filtros-ruta panel-multiselect" hidden>
+            <div class="lista-multiselect" id="lista-zonas-imprimir-asistencia"></div>
+          </div>
+        </div>
+      </div>
+    </div>
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
       <button type="button" class="btn-secundario-modal" id="modal-imprimir-asistencia-cerrar">Cancelar</button>
       <button type="button" class="btn-primario" id="modal-imprimir-asistencia-confirmar"><i data-lucide="printer"></i> Imprimir</button>
