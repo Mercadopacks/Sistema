@@ -3,7 +3,7 @@
 // Viene de index.html (Etapa 3b de migración a ES Modules, 2026-11-24).
 // Usa el global "lucide" cargado por CDN en index.html.
 import { sb } from "../core/supabase.js";
-import { formatearFechaHora, tituloTexto, tituloNombre } from "../core/formato.js";
+import { formatearFecha, formatearFechaHora, formatearMoneda, tituloTexto, tituloNombre } from "../core/formato.js";
 import { mostrarAviso } from "../ui/dialogos.js";
 import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
@@ -64,6 +64,17 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     errorCarga: false, // true si la última carga falló (mapeo vacío por error, o RPC de candidatos) -- ver cargarFallidos()
     cerradosCargados: false, // true cuando la última carga incluyó datos de cerrados (faltantes + seguimiento completo)
     cerradosCount: 0, // count del servidor para el KPI cuando cerrados no están cargados en filas
+
+    // Vista "A descontar" (pedido 2026-12-12) — historial completo, sin
+    // tope de días, de casos estatus="descontar" (ver cargarFallidosDescontar()).
+    filasDescontar: [], cargandoDescontar: false, errorCargaDescontar: false,
+    descontarCargado: false, filtroDescontar: "pendientes",
+
+    // Búsqueda global (pedido 2026-12-12): con 2+ caracteres en
+    // buscar-fallidos, se ignora la ventana de 21 días y los filtros de
+    // Tipo/Destino/Estatus y se busca en TODO el historial vía RPC
+    // (ver buscarFallidosGlobal()). null = sin búsqueda activa.
+    resultadoBusqueda: null, buscandoGlobal: false, errorBusquedaGlobal: false,
   };
 
   // Pedido 2026-12-08: tope fijo de antigüedad cuando no hay día
@@ -349,6 +360,69 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     };
   }
 
+  // Arma las filas `{ envio, tipo, destino, duplicado, seguimiento, estatus,
+  // dias }` cruzando envíos candidatos con su seguimiento — extraída de
+  // cargarFallidos() (pedido 2026-12-12) para que la búsqueda global
+  // (buscarFallidosGlobal(), misma forma de datos pero sin ventana de
+  // días ni filtros) pueda reusar exactamente la misma lógica de
+  // clasificación/reapertura en vez de duplicarla.
+  function construirFilasDesde(enviosById, seguimientoPorEnvio, opts = {}){
+    const { aplicarDiaDeGracia = true } = opts;
+    const filas = [];
+    Object.values(enviosById).forEach(envio => {
+      const grupo = seguimientoPorEnvio[envio.id_interno] || [];
+      const ESTADOS_SIEMPRE_EXCLUIDOS = ["A retirar", "Devuelto al cliente"];
+      const clasif = (ESTADOS_SIEMPRE_EXCLUIDOS.includes(envio.estado) && !grupo.length) ? null : determinarTipoDestinoFallido(envio);
+      if(!clasif && !grupo.length) return;
+      const tipo = clasif ? clasif.tipo : "—";
+      const destino = clasif ? clasif.destino : "—";
+      const original = grupo.find(s => !s.duplicado) || null;
+      const duplicados = grupo.filter(s => s.duplicado);
+      const dias = diasDesde(envio.fecha_mercadopacks);
+
+      // Reapertura (pedido 2026-12-10): un caso YA cerrado puede volver a
+      // fallar bajo el MISMO id_interno, reasignado a OTRO repartidor --
+      // eso sí es una falla nueva real y no puede quedar oculto para
+      // siempre solo porque alguna vez se cerró.
+      // Bug real 2026-12-10 (1ra vuelta, casos de +20 días reaparecían):
+      // usaba fecha_estado vs fecha_cierre, pero fecha_estado se mueve
+      // con CUALQUIER actualización remota de Lightdata -- incluidas
+      // confirmaciones tardías de algo que ya habíamos resuelto (ej.
+      // id_interno 1246235: lo recibimos en planta el 20/11, Lightdata
+      // recién marcó "Entregado" el 24/11 -- eso no es una falla nueva,
+      // es la entrega real llegando tarde al sistema). No es una señal
+      // confiable. La señal real que pidió el usuario: comparar el
+      // repartidor (chofer_lightdata_id) que tenía el envío AL MOMENTO
+      // DE CERRAR el caso contra el que tiene AHORA -- si cambió, es un
+      // reparto nuevo y debe tratarse como una falla nueva.
+      const reabierto = !!(original && original.estatus !== "pendiente"
+        && original.chofer_lightdata_id_cierre != null
+        && envio.chofer_lightdata_id != null
+        && envio.chofer_lightdata_id !== original.chofer_lightdata_id_cierre);
+      const estatusEfectivo = (!original || reabierto) ? "pendiente" : original.estatus;
+
+      // Día de gracia (pedido 2026-12-10): un caso recién detectado como
+      // pendiente HOY (antigüedad 0, vía fecha_mercadopacks -- NUNCA
+      // fecha_estado, que se resetea con cada cambio de estado de
+      // Lightdata y ocultaría para siempre un envío que falla día tras
+      // día) no genera reclamo todavía -- el repartidor tiene el resto
+      // del día para entregarlo o devolverlo. Como fecha_mercadopacks no
+      // se mueve con cada cambio de estado, esto se aplica una sola vez
+      // por envío (su primer día), nunca se repite.
+      if(estatusEfectivo === "pendiente" && dias === 0 && aplicarDiaDeGracia) return;
+
+      const base = (seg, duplicado) => ({
+        envio, tipo, destino, duplicado,
+        seguimiento: seg,
+        estatus: duplicado ? seg.estatus : estatusEfectivo,
+        dias,
+      });
+      filas.push(base(original, false));
+      duplicados.forEach(s => filas.push(base(s, true)));
+    });
+    return filas;
+  }
+
   // Pedido 2026-12-08: TTL simple para no re-pedir todo apenas se vuelve a
   // entrar a la pantalla (salir a otra sección y volver no debería disparar
   // red si no pasó nada). Solo lo usa el punto de entrada por sidebar
@@ -462,64 +536,8 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       (seguimientoPorEnvio[s.id_interno] = seguimientoPorEnvio[s.id_interno] || []).push(s);
     });
 
-    function construirFilas(){
-      const filas = [];
-      Object.values(enviosById).forEach(envio => {
-        const grupo = seguimientoPorEnvio[envio.id_interno] || [];
-        const ESTADOS_SIEMPRE_EXCLUIDOS = ["A retirar", "Devuelto al cliente"];
-        const clasif = (ESTADOS_SIEMPRE_EXCLUIDOS.includes(envio.estado) && !grupo.length) ? null : determinarTipoDestinoFallido(envio);
-        if(!clasif && !grupo.length) return;
-        const tipo = clasif ? clasif.tipo : "—";
-        const destino = clasif ? clasif.destino : "—";
-        const original = grupo.find(s => !s.duplicado) || null;
-        const duplicados = grupo.filter(s => s.duplicado);
-        const dias = diasDesde(envio.fecha_mercadopacks);
-
-        // Reapertura (pedido 2026-12-10): un caso YA cerrado puede volver a
-        // fallar bajo el MISMO id_interno, reasignado a OTRO repartidor --
-        // eso sí es una falla nueva real y no puede quedar oculto para
-        // siempre solo porque alguna vez se cerró.
-        // Bug real 2026-12-10 (1ra vuelta, casos de +20 días reaparecían):
-        // usaba fecha_estado vs fecha_cierre, pero fecha_estado se mueve
-        // con CUALQUIER actualización remota de Lightdata -- incluidas
-        // confirmaciones tardías de algo que ya habíamos resuelto (ej.
-        // id_interno 1246235: lo recibimos en planta el 20/11, Lightdata
-        // recién marcó "Entregado" el 24/11 -- eso no es una falla nueva,
-        // es la entrega real llegando tarde al sistema). No es una señal
-        // confiable. La señal real que pidió el usuario: comparar el
-        // repartidor (chofer_lightdata_id) que tenía el envío AL MOMENTO
-        // DE CERRAR el caso contra el que tiene AHORA -- si cambió, es un
-        // reparto nuevo y debe tratarse como una falla nueva.
-        const reabierto = !!(original && original.estatus !== "pendiente"
-          && original.chofer_lightdata_id_cierre != null
-          && envio.chofer_lightdata_id != null
-          && envio.chofer_lightdata_id !== original.chofer_lightdata_id_cierre);
-        const estatusEfectivo = (!original || reabierto) ? "pendiente" : original.estatus;
-
-        // Día de gracia (pedido 2026-12-10): un caso recién detectado como
-        // pendiente HOY (antigüedad 0, vía fecha_mercadopacks -- NUNCA
-        // fecha_estado, que se resetea con cada cambio de estado de
-        // Lightdata y ocultaría para siempre un envío que falla día tras
-        // día) no genera reclamo todavía -- el repartidor tiene el resto
-        // del día para entregarlo o devolverlo. Como fecha_mercadopacks no
-        // se mueve con cada cambio de estado, esto se aplica una sola vez
-        // por envío (su primer día), nunca se repite.
-        if(estatusEfectivo === "pendiente" && dias === 0) return;
-
-        const base = (seg, duplicado) => ({
-          envio, tipo, destino, duplicado,
-          seguimiento: seg,
-          estatus: duplicado ? seg.estatus : estatusEfectivo,
-          dias,
-        });
-        filas.push(base(original, false));
-        duplicados.forEach(s => filas.push(base(s, true)));
-      });
-      return filas;
-    }
-
     const tAntesCompute = performance.now();
-    stateFallidos.filas = construirFilas();
+    stateFallidos.filas = construirFilasDesde(enviosById, seguimientoPorEnvio);
     stateFallidos.cargando = false;
     stateFallidos.errorCarga = false;
     ultimaCargaFallidos = { ts: Date.now(), clave: claveVentana };
@@ -527,6 +545,168 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     medir.marcar(`render listo (compute+DOM: ${Math.round(performance.now() - tAntesCompute)}ms, ${stateFallidos.filas.length} filas)`);
     medir.imprimir();
   }
+
+  // Búsqueda global (pedido 2026-12-12): a diferencia de cargarFallidos()
+  // (ventana de DIAS_MAX_FALLIDOS, filtrable por Tipo/Destino/Estatus),
+  // esto busca por texto libre en TODO el historial del servidor (RPC
+  // fallidos_buscar — tracking/cliente/localidad/cadete/dirección/
+  // repartidor/observaciones) y arma filas con la misma lógica
+  // (construirFilasDesde) para que la tabla de "Todos" pueda mostrarlas
+  // sin duplicar renderTablaFallidos().
+  async function buscarFallidosGlobal(texto){
+    stateFallidos.buscandoGlobal = true;
+    stateFallidos.errorBusquedaGlobal = false;
+    renderFallidos();
+
+    const { data, error } = await sb.rpc("fallidos_buscar", { p_texto: texto });
+    if(error || !data){
+      console.error("Error en fallidos_buscar:", error);
+      stateFallidos.resultadoBusqueda = [];
+      stateFallidos.buscandoGlobal = false;
+      stateFallidos.errorBusquedaGlobal = true;
+      renderFallidos();
+      return;
+    }
+
+    // mapeo/nombres pueden no estar cargados todavía si se busca antes de
+    // que termine la carga inicial -- la propia RPC los trae para no
+    // depender de ese orden.
+    (data.mapeo || []).forEach(m => { stateFallidos.mapeo[m.estado] = { tipo: m.tipo, destino: m.destino }; });
+    (data.nombres || []).forEach(c => {
+      stateFallidos.nombresPorLightdataId[c.lightdata_id] = c.nombre;
+      stateFallidos.lightdataIdPorNombre[normalizarParaMatch(c.nombre)] = c.lightdata_id;
+    });
+
+    const enviosById = {};
+    (data.candidatos || []).forEach(e => { enviosById[e.id_interno] = e; });
+    const seguimientoPorEnvio = {};
+    (data.seguimiento || []).forEach(s => {
+      (seguimientoPorEnvio[s.id_interno] = seguimientoPorEnvio[s.id_interno] || []).push(s);
+    });
+
+    stateFallidos.resultadoBusqueda = construirFilasDesde(enviosById, seguimientoPorEnvio, { aplicarDiaDeGracia: false });
+    stateFallidos.buscandoGlobal = false;
+    renderFallidos();
+  }
+
+  // Vista "A descontar" (pedido 2026-12-12): historial completo (sin tope
+  // de días) de casos estatus="descontar" -- ver fallidos_a_descontar().
+  async function cargarFallidosDescontar(){
+    stateFallidos.cargandoDescontar = true;
+    stateFallidos.errorCargaDescontar = false;
+    renderFallidos();
+
+    const { data, error } = await sb.rpc("fallidos_a_descontar");
+    if(error || !data){
+      console.error("Error en fallidos_a_descontar:", error);
+      stateFallidos.filasDescontar = [];
+      stateFallidos.cargandoDescontar = false;
+      stateFallidos.errorCargaDescontar = true;
+      renderFallidos();
+      return;
+    }
+    stateFallidos.filasDescontar = data;
+    stateFallidos.cargandoDescontar = false;
+    stateFallidos.errorCargaDescontar = false;
+    stateFallidos.descontarCargado = true;
+    renderFallidos();
+  }
+
+  function renderTablaFallidosDescontar(){
+    const tbody = document.getElementById("tabla-fallidos-descontar");
+    let filas = stateFallidos.filasDescontar;
+    if(stateFallidos.filtroDescontar === "pendientes") filas = filas.filter(f => !f.liquidado);
+    else if(stateFallidos.filtroDescontar === "liquidados") filas = filas.filter(f => f.liquidado);
+
+    if(stateFallidos.cargandoDescontar){
+      tbody.innerHTML = `<tr><td colspan="10" class="sin-datos">Cargando…</td></tr>`;
+      return;
+    }
+    if(stateFallidos.errorCargaDescontar){
+      tbody.innerHTML = `<tr><td colspan="10" class="sin-datos">No se pudieron cargar los datos. <button type="button" class="btn-secundario-modal btn-reintentar-fallidos-descontar" style="padding:4px 10px;">Reintentar</button></td></tr>`;
+      return;
+    }
+    if(!filas.length){
+      tbody.innerHTML = `<tr><td colspan="10" class="sin-datos">Sin casos en este filtro.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = filas.map(f => {
+      const nombre = f.chofer_lightdata_id_cierre != null
+        ? (stateFallidos.nombresPorLightdataId[f.chofer_lightdata_id_cierre] || "—")
+        : "—";
+      // Una vez liquidado el caso queda de solo consulta (pedido
+      // explícito del usuario) -- se oculta la edición y "Marcar como
+      // liquidado", solo queda "Desmarcar" para corregir un error.
+      const acciones = f.liquidado
+        ? `<button type="button" class="btn-icono-chico desmarcar-liquidado" data-id-seg="${f.id}" title="Desmarcar como liquidado (vuelve a ser editable)"><i data-lucide="rotate-ccw"></i></button>`
+        : `<button type="button" class="btn-icono-chico editar-descontar" data-id-seg="${f.id}" title="Editar monto/observaciones"><i data-lucide="pencil"></i></button>
+           <button type="button" class="btn-icono-chico marcar-liquidado" data-id-seg="${f.id}" title="Marcar como liquidado"><i data-lucide="check-circle"></i></button>`;
+      return `
+      <tr>
+        <td class="col-compacta">${f.fecha_cierre ? formatearFecha(f.fecha_cierre) : "—"}</td>
+        <td class="col-compacta">${f.tracking || "—"}</td>
+        <td>${tituloTexto(f.cliente) || "—"}</td>
+        <td>${tituloTexto(f.localidad) || "—"}</td>
+        <td class="texto-muted">${f.direccion ? tituloTexto(f.direccion) : "—"}</td>
+        <td>${tituloNombre(nombre)}</td>
+        <td class="col-compacta">${f.precio_descuento != null ? formatearMoneda(f.precio_descuento) : "—"}</td>
+        <td class="texto-muted">${f.observaciones || f.motivo_cierre || "—"}</td>
+        <td class="col-compacta">${f.liquidado ? '<span class="badge verde">Liquidado</span>' : '<span class="badge amarillo">Pendiente</span>'}</td>
+        <td class="col-opciones">${acciones}</td>
+      </tr>`;
+    }).join("");
+    lucide.createIcons();
+  }
+
+  async function marcarLiquidadoDescontar(idSeg, liquidado){
+    const fila = stateFallidos.filasDescontar.find(f => String(f.id) === String(idSeg));
+    if(!fila) return;
+    // Valor real al momento de marcar (nunca recalculado después) --
+    // mismo criterio que hora_llegada en Colectas.
+    const payload = { liquidado, liquidado_en: liquidado ? new Date().toISOString() : null };
+    const anterior = { liquidado: fila.liquidado, liquidado_en: fila.liquidado_en };
+    Object.assign(fila, payload);
+    renderTablaFallidosDescontar();
+    const { error } = await sb.from("fallidos_seguimiento").update(payload).eq("id", idSeg);
+    if(error){
+      console.error("Error marcando liquidado:", error);
+      Object.assign(fila, anterior);
+      renderTablaFallidosDescontar();
+      await mostrarAviso("No se pudo guardar.");
+    }
+  }
+
+  function abrirEdicionDescontar(idSeg){
+    const fila = stateFallidos.filasDescontar.find(f => String(f.id) === String(idSeg));
+    if(!fila) return;
+    abrirModalAbm(`Caso a descontar: ${fila.tracking || fila.id_interno}`, [
+      { clave: "precio_descuento", label: "Precio a descontar", tipo: "number" },
+      { clave: "observaciones", label: "Observaciones", tipo: "texto" },
+    ], fila, async (vals)=>{
+      const payload = {
+        precio_descuento: vals.precio_descuento ? Number(vals.precio_descuento) : null,
+        observaciones: vals.observaciones || null,
+      };
+      const { error } = await sb.from("fallidos_seguimiento").update(payload).eq("id", fila.id);
+      if(error){ console.error(error); await mostrarAviso("No se pudo guardar."); return false; }
+      Object.assign(fila, payload);
+      renderTablaFallidosDescontar();
+      cargarFallidos(); // el monto también se ve en "Por Envíos"/detalle -- reconciliación en segundo plano.
+    });
+  }
+
+  crearComboGenerico("combo-filtro-descontar", (valor)=>{
+    stateFallidos.filtroDescontar = valor;
+    renderTablaFallidosDescontar();
+  });
+  document.getElementById("tabla-fallidos-descontar").addEventListener("click", (e)=>{
+    const btnEditar = e.target.closest(".editar-descontar");
+    if(btnEditar){ abrirEdicionDescontar(btnEditar.dataset.idSeg); return; }
+    const btnMarcar = e.target.closest(".marcar-liquidado");
+    if(btnMarcar){ marcarLiquidadoDescontar(btnMarcar.dataset.idSeg, true); return; }
+    const btnDesmarcar = e.target.closest(".desmarcar-liquidado");
+    if(btnDesmarcar){ marcarLiquidadoDescontar(btnDesmarcar.dataset.idSeg, false); return; }
+  });
 
   function renderKpisFallidos(filas){
     const u = stateFallidos.umbrales;
@@ -611,9 +791,11 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   // tocarla, y al cerrarlo se vuelve exactamente a donde se estaba.
   function aplicarModoFallidos(){
     const enRepartidor = stateFallidos.modo === "repartidor";
+    const enDescontar = stateFallidos.modo === "descontar";
     const detalle = enRepartidor && !!stateFallidos.choferSeleccionado;
     document.getElementById("fallidos-chofer-lista-card").hidden = !enRepartidor;
-    document.getElementById("fallidos-card-principal").hidden = enRepartidor;
+    document.getElementById("fallidos-card-principal").hidden = enRepartidor || enDescontar;
+    document.getElementById("fallidos-card-descontar").hidden = !enDescontar;
     const yaEstabaAbierto = !document.getElementById("modal-detalle-fallidos").hidden;
     document.getElementById("modal-detalle-fallidos").hidden = !detalle;
     if(detalle){
@@ -785,14 +967,17 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   // última carga falló (ver stateFallidos.errorCarga en cargarFallidos()),
   // nunca mostrar "Sin casos" como si fuera un dato real en esos 2 casos
   // (CLAUDE.md §4).
-  function textoEstadoVacioFallidos(textoVacioReal){
-    if(stateFallidos.cargando) return "Cargando…";
-    if(stateFallidos.errorCarga) return 'No se pudieron cargar los datos. <button type="button" class="btn-secundario-modal btn-reintentar-fallidos" style="padding:4px 10px;">Reintentar</button>';
+  function textoEstadoVacioFallidos(textoVacioReal, opts = {}){
+    const { cargando = stateFallidos.cargando, error = stateFallidos.errorCarga, retryClass = "btn-reintentar-fallidos" } = opts;
+    if(cargando) return "Cargando…";
+    if(error) return `No se pudieron cargar los datos. <button type="button" class="btn-secundario-modal ${retryClass}" style="padding:4px 10px;">Reintentar</button>`;
     return textoVacioReal;
   }
 
   document.addEventListener("click", (e)=>{
     if(e.target.closest(".btn-reintentar-fallidos")) cargarFallidos({ permitirCache: false });
+    if(e.target.closest(".btn-reintentar-fallidos-busqueda")) buscarFallidosGlobal(stateFallidos.search);
+    if(e.target.closest(".btn-reintentar-fallidos-descontar")) cargarFallidosDescontar();
   });
 
   function claveSeleccionFallido(f){
@@ -805,10 +990,10 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   // título del modal). `colspanVacio` tiene que matchear la cantidad de
   // columnas de cada thead (15 en Todos, 14 en el modal — cuentan el
   // checkbox de selección y Dirección, agregados 2026-11-19).
-  function renderTablaFallidos(filas, tbodyId, { incluirRepartidor, colspanVacio, checkTodosId, btnCerrarId, countId }){
+  function renderTablaFallidos(filas, tbodyId, { incluirRepartidor, colspanVacio, checkTodosId, btnCerrarId, countId, textoVacio }){
     const tbody = document.getElementById(tbodyId);
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="${colspanVacio}" class="sin-datos">${textoEstadoVacioFallidos("Sin casos en este filtro.")}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${colspanVacio}" class="sin-datos">${textoVacio || textoEstadoVacioFallidos("Sin casos en este filtro.")}</td></tr>`;
       actualizarToolbarSeleccionFallidos([], checkTodosId, btnCerrarId, countId);
       return;
     }
@@ -960,24 +1145,44 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       return;
     }
 
+    if(stateFallidos.modo === "descontar"){
+      renderKpisFallidos(stateFallidos.filas);
+      renderTablaFallidosDescontar();
+      return;
+    }
+
     // modo "todos"
+    renderKpisFallidos(stateFallidos.filas);
+
+    // Pedido 2026-12-12: con una búsqueda activa (2+ caracteres), se
+    // ignoran Tipo/Destino/Estatus y la ventana de 21 días -- los
+    // resultados vienen de fallidos_buscar() (ver buscarFallidosGlobal()),
+    // que ya busca en TODO el historial del servidor.
+    const infoBusqueda = document.getElementById("fallidos-busqueda-info");
+    const textoBuscado = stateFallidos.search;
+    if(textoBuscado.length >= 2){
+      infoBusqueda.hidden = false;
+      infoBusqueda.textContent = stateFallidos.buscandoGlobal
+        ? `Buscando "${textoBuscado}" en todo el historial…`
+        : `Mostrando resultados de "${textoBuscado}" en todo el historial, ignorando los filtros de Tipo/Destino/Estatus.`;
+      let filas = [...(stateFallidos.resultadoBusqueda || [])].sort((a, b) => (b.dias ?? -1) - (a.dias ?? -1));
+      renderTablaFallidos(filas, "tabla-fallidos", {
+        incluirRepartidor: true, colspanVacio: 15,
+        checkTodosId: "check-todos-fallidos", btnCerrarId: "btn-cerrar-seleccionados-fallidos", countId: "fallidos-seleccionados-count",
+        textoVacio: textoEstadoVacioFallidos("Sin resultados para esta búsqueda en todo el historial.", {
+          cargando: stateFallidos.buscandoGlobal, error: stateFallidos.errorBusquedaGlobal, retryClass: "btn-reintentar-fallidos-busqueda",
+        }),
+      });
+      return;
+    }
+    infoBusqueda.hidden = true;
+
     let filas = stateFallidos.filas;
     if(stateFallidos.tipo !== "todos") filas = filas.filter(f => f.tipo === stateFallidos.tipo);
     if(stateFallidos.destino) filas = filas.filter(f => f.destino === stateFallidos.destino);
     if(stateFallidos.estatus === "pendiente") filas = filas.filter(f => f.estatus === "pendiente");
     else if(stateFallidos.estatus === "cerrados") filas = filas.filter(f => f.estatus !== "pendiente");
 
-    renderKpisFallidos(stateFallidos.filas);
-
-    const q = stateFallidos.search;
-    if(q){
-      filas = filas.filter(f =>
-        (f.envio.cadete || "").toLowerCase().includes(q) ||
-        (f.envio.cliente || "").toLowerCase().includes(q) ||
-        (f.envio.localidad || "").toLowerCase().includes(q) ||
-        (f.envio.tracking || "").toLowerCase().includes(q)
-      );
-    }
     filas = [...filas].sort((a, b) => (b.dias ?? -1) - (a.dias ?? -1));
     renderTablaFallidos(filas, "tabla-fallidos", { incluirRepartidor: true, colspanVacio: 15, checkTodosId: "check-todos-fallidos", btnCerrarId: "btn-cerrar-seleccionados-fallidos", countId: "fallidos-seleccionados-count" });
   }
@@ -991,6 +1196,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     stateFallidos.choferSeleccionado = null;
     aplicarModoFallidos();
     renderFallidos();
+    if(valor === "descontar" && !stateFallidos.descontarCargado) cargarFallidosDescontar();
   });
   document.getElementById("buscar-fallidos-repartidor").addEventListener("input", (e)=>{
     stateFallidos.searchRepartidor = e.target.value.trim().toLowerCase();
@@ -1014,9 +1220,26 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     aplicarModoFallidos();
     renderFallidos();
   });
+  // Pedido 2026-12-12: antes esto solo filtraba en JS las filas YA
+  // cargadas (ventana de 21 días, cerrados solo si estaban cargados) --
+  // bug reportado: buscar algo que existía (ej. por dirección) devolvía
+  // "sin resultados" porque ni siquiera estaba en memoria. Ahora, con 2+
+  // caracteres, dispara buscarFallidosGlobal() (RPC fallidos_buscar,
+  // todo el historial, ignora Tipo/Destino/Estatus); con menos de 2
+  // caracteres vuelve al listado normal con los filtros de siempre.
+  let buscarFallidosTimeout = null;
   document.getElementById("buscar-fallidos").addEventListener("input", (e)=>{
-    stateFallidos.search = e.target.value.trim().toLowerCase();
-    renderFallidos();
+    const texto = e.target.value.trim();
+    stateFallidos.search = texto.toLowerCase();
+    clearTimeout(buscarFallidosTimeout);
+    if(texto.length < 2){
+      stateFallidos.resultadoBusqueda = null;
+      stateFallidos.buscandoGlobal = false;
+      stateFallidos.errorBusquedaGlobal = false;
+      renderFallidos();
+      return;
+    }
+    buscarFallidosTimeout = setTimeout(() => buscarFallidosGlobal(texto), 300);
   });
   crearPopoverGenerico("popover-filtros-fallidos");
   crearComboGenerico("combo-tipo-fallidos", (valor)=>{ stateFallidos.tipo = valor; renderFallidos(); });

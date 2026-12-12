@@ -1765,6 +1765,7 @@
               <ul class="combo-filtro-lista" role="listbox" hidden>
                 <li data-valor="repartidor" aria-selected="true">Por repartidor</li>
                 <li data-valor="todos">Por Envíos</li>
+                <li data-valor="descontar">A descontar</li>
               </ul>
             </div>
           </div>
@@ -1815,7 +1816,7 @@
 
         <div class="card" id="fallidos-card-principal" hidden>
           <div class="buscar-mas-filtrar" id="fallidos-buscar-wrap">
-            <input id="buscar-fallidos" class="buscador" placeholder="Buscar por repartidor, cliente, localidad o tracking…" />
+            <input id="buscar-fallidos" class="buscador" placeholder="Buscar por repartidor, cliente, localidad, dirección, tracking u observaciones…" />
             <span class="campo-fecha-con-limpiar">
               <input type="date" id="fallidos-dia" title="Filtrar por un día específico (Fecha Mercadopacks). Vacío = últimos 21 días." />
               <button type="button" id="btn-fallidos-dia-limpiar" title="Quitar filtro de día (volver a los últimos 21 días)" hidden><i data-lucide="x"></i></button>
@@ -1871,6 +1872,14 @@
               <span id="fallidos-scan-todos-feedback"></span>
             </div>
           </div>
+          <!-- Pedido 2026-12-12: cuando hay una búsqueda activa (2+
+               caracteres), buscar-fallidos deja de filtrar lo ya cargado y
+               pasa a traer resultados de TODO el historial del servidor
+               (RPC fallidos_buscar), ignorando Tipo/Destino/Estatus -- este
+               aviso evita que el usuario crea que esos filtros siguen
+               aplicando mientras busca (CLAUDE.md §4, estados siempre
+               visibles). -->
+          <div id="fallidos-busqueda-info" class="texto-muted" style="font-size:12px;" hidden></div>
           <div class="tabla-scroll tabla-fallidos-compacta" id="tabla-fallidos-scroll">
             <table>
               <thead>
@@ -1893,6 +1902,43 @@
                 </tr>
               </thead>
               <tbody id="tabla-fallidos"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Vista "A descontar" (pedido 2026-12-12): todos los casos
+             marcados estatus="descontar", sin tope de 21 días (historial
+             completo) -- una vez "Liquidado" el caso queda de solo
+             consulta (se oculta la edición, solo queda "Desmarcar" para
+             corregir un error). -->
+        <div class="card" id="fallidos-card-descontar" hidden>
+          <div class="buscar-mas-filtrar">
+            <div class="combo-filtro" id="combo-filtro-descontar">
+              <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Pendientes de liquidar</button>
+              <ul class="combo-filtro-lista" role="listbox" hidden>
+                <li data-valor="pendientes" aria-selected="true">Pendientes de liquidar</li>
+                <li data-valor="liquidados">Ya liquidados</li>
+                <li data-valor="todos">Todos</li>
+              </ul>
+            </div>
+          </div>
+          <div class="tabla-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-compacta">Fecha cierre</th>
+                  <th class="col-compacta">Tracking</th>
+                  <th>Cliente</th>
+                  <th>Localidad</th>
+                  <th>Dirección</th>
+                  <th>Repartidor</th>
+                  <th class="col-compacta">Monto a descontar</th>
+                  <th>Observaciones / Motivo</th>
+                  <th class="col-compacta">Estado</th>
+                  <th class="col-opciones">Opciones</th>
+                </tr>
+              </thead>
+              <tbody id="tabla-fallidos-descontar"></tbody>
             </table>
           </div>
         </div>
@@ -2241,6 +2287,7 @@
                 </button>
                 <div class="panel-filtros-ruta panel-acciones-imprimir" hidden>
                   <button type="button" class="btn-accion-popover" id="btn-imprimir-rutas-pendientes"><i data-lucide="route"></i>Hojas de ruta pendientes</button>
+                  <button type="button" class="btn-accion-popover" id="btn-imprimir-rutas-todas"><i data-lucide="refresh-cw"></i>Hojas de ruta — reimprimir todas</button>
                   <button type="button" class="btn-accion-popover" id="btn-imprimir-listado-confirmados"><i data-lucide="list-checks"></i>Listado de asistencia confirmada</button>
                 </div>
               </div>

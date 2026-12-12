@@ -709,6 +709,21 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     await imprimirAsignacionesDeRuta(pendientes);
   });
 
+  // Pedido 2026-12-12: antes la única forma de reimprimir algo YA marcado
+  // "Impreso" era entrar al detalle de CADA repartidor uno por uno (botón
+  // Reimprimir en modal-detalle-asistencia-reimprimir) — útil para un caso
+  // puntual, pero no para recuperarse de un problema de impresora que
+  // afectó a todos los de hoy de una. Esta opción reimprime TODOS los que
+  // asisten hoy (estén o no ya marcados "Impreso"), de nuevo en una sola
+  // tanda.
+  document.getElementById("btn-imprimir-rutas-todas").addEventListener("click", async ()=>{
+    cerrarPopoverImprimirAsistencia();
+    const todas = stateAsistencia.filas.filter(f => f.asiste_soporte);
+    if(!todas.length){ await mostrarAviso("No hay repartidores que asistan hoy."); return; }
+    if(!(await mostrarConfirmacion(`¿Reimprimir las ${todas.length} asignación(es) de ruta de hoy (estén o no ya impresas)?`))) return;
+    await imprimirAsignacionesDeRuta(todas);
+  });
+
   // Listado de asistencia confirmada, agrupado por turno (y, si hay más de
   // una zona elegida, también por zona) — pedido explícito 2026-12-07 (no
   // es una hoja por repartidor como la de rutas, es una sola planilla para
