@@ -1,0 +1,22 @@
+-- Bug real 2026-12-12: 2 repartidores activos (Pablo Shuartzberg, Mario
+-- Valverde) quedaron con el MISMO turno cargado 2-3 veces en
+-- choferes_roster_turno (filas idénticas -- probablemente doble clic en
+-- "Agregar turno" del modal de Repartidores, ver js/admin/choferes.js,
+-- que no validaba duplicados antes de este commit). Eso rompió "Cargar
+-- repartidores" de Asistencia: genera 1 fila de asistencia_diaria por
+-- turno, así que el mismo chofer+turno duplicado produce 2 filas con la
+-- misma clave (fecha, nombre, turno) DENTRO del mismo insert, lo que
+-- choca contra asistencia_diaria_fecha_nombre_turno_key y Postgres
+-- rechaza el lote COMPLETO con 409 ("No se pudo agregar a todos los
+-- repartidores."). Los duplicados ya se borraron a mano (ver chat); esta
+-- unique es la barrera en la base para que no vuelva a pasar, aunque
+-- algún otro camino (no solo el modal de Repartidores) intente insertar
+-- el mismo turno dos veces para el mismo chofer.
+--
+-- `turno` ya es `not null` (confirmado contra prod antes de escribir
+-- esto), así que no hay que lidiar con el caso de NULL no siendo igual a
+-- NULL para esta unique (a diferencia de asistencia_diaria_fecha_nombre_
+-- turno_key, que sí tiene esa laguna -- ver comentario de
+-- ejecutarCargaRepartidores() en js/pantallas/asistencia.js).
+alter table public.choferes_roster_turno
+  add constraint choferes_roster_turno_chofer_id_turno_key unique (chofer_id, turno);

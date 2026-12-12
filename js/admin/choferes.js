@@ -428,7 +428,6 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     if(!vals.nombre){ await mostrarAviso("El nombre es obligatorio."); return; }
 
     if(choferModalId == null){
-      vals.convocar = true; // nuevo repartidor: convocado por defecto (ver asistencia.js)
       const { data, error } = await sb.from("choferes_roster").insert(vals).select().single();
       if(error){ console.error(error); await mostrarAviso("No se pudo agregar (¿ya existe ese nombre?)."); return; }
       adminChoferesData.push(data);
@@ -471,6 +470,16 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     const localidades = document.getElementById("modal-chofer-turno-localidades").dataset.valorActual || null;
     const modo_pago_colecta = document.getElementById("modal-chofer-turno-modo-pago-colecta").value || null;
     if(!turno){ await mostrarAviso("El turno es obligatorio."); return; }
+
+    // Bug real 2026-12-12: sin este chequeo, un doble clic acá (o volver a
+    // elegir el mismo horario sin querer) cargaba el mismo turno 2-3 veces
+    // para el mismo chofer -- "Cargar repartidores" de Asistencia genera 1
+    // fila de asistencia_diaria por turno, así que el duplicado rompía ESE
+    // insert entero (clave fecha+nombre+turno repetida dentro del mismo
+    // lote, 409 de Postgres). Ver migración 2026-12-12_unique_choferes_
+    // roster_turno.sql para la barrera equivalente en la base.
+    const yaExiste = turnosModalChofer.some((t, i) => t.turno === turno && i !== turnoEditandoIndex);
+    if(yaExiste){ await mostrarAviso("Ese turno ya está cargado para este repartidor."); return; }
 
     if(turnoEditandoIndex == null){
       turnosModalChofer.push({ id: `tmp${++contadorTmpTurno}`, turno, zona, localidades, modo_pago_colecta });

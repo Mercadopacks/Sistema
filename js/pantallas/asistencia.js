@@ -28,7 +28,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   // CABA + Zona Norte a la vez) — por eso son arrays acá, no strings;
   // array vacío = sin filtro (se muestra todo), igual que antes "" vacío.
   const stateAsistencia = {
-    fecha: fechaART(0), search: "", zona: [], filas: [], convocarPorNombre: {},
+    fecha: fechaART(0), search: "", zona: [], filas: [],
     filtrosCol: {
       vehiculo: [], estado: [],
       asiste_soporte: "", pallet_listo_deposito: "", confirma_retiro_soporte: "",
@@ -198,20 +198,6 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     });
   });
 
-  // Pedido 2026-12-09: "Convocar" (independiente de "Activo", ver
-  // choferes_roster.convocar) se tilda ACÁ, en la operación diaria -- no en
-  // el ABM de Configuración, que no se abre a diario. Se resuelve por
-  // nombre (misma clave que usa el resto de esta pantalla) contra
-  // choferes_roster, en vez de agregar una columna nueva a asistencia_diaria
-  // (es un dato del repartidor, no de esta fila puntual del día).
-  async function cargarConvocarPorNombre(nombres){
-    stateAsistencia.convocarPorNombre = {};
-    if(!nombres.length) return;
-    const { data, error } = await sb.from("choferes_roster").select("id,nombre,convocar").in("nombre", nombres);
-    if(error){ console.error("Error cargando convocar de choferes_roster:", error); return; }
-    (data || []).forEach(r => { stateAsistencia.convocarPorNombre[r.nombre] = { id: r.id, convocar: r.convocar }; });
-  }
-
   let iconosEstadoPrecalentados = false;
 
   export async function cargarAsistencia(){
@@ -226,11 +212,6 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     stateAsistencia.filas = filas || [];
     renderAsistencia();
     suscribirRealtimeAsistencia(fecha);
-
-    const nombresDeHoy = [...new Set(stateAsistencia.filas.map(f => f.nombre).filter(Boolean))];
-    cargarConvocarPorNombre(nombresDeHoy).then(()=>{
-      if(fechaAsistenciaActual() === fecha) solicitarRenderAsistencia();
-    });
 
     // cargarFallidos() ya NO bloquea el primer pintado de la tabla — bug
     // real 2026-12-03: antes se esperaba (Promise.all) junto con
@@ -467,10 +448,7 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
       html += `<td class="celda-texto-solo${f.zona ? "" : " muted"}" data-col="zona" title="${(f.zona || "").replace(/"/g, "&quot;")}">${f.zona ? tituloTexto(f.zona) : "—"}</td>`;
       html += `<td class="celda-texto-solo${f.localidades ? "" : " muted"}" data-col="localidades" title="${(f.localidades || "").replace(/"/g, "&quot;")}">${f.localidades ? tituloTexto(f.localidades) : "—"}</td>`;
       html += `<td data-col="observaciones"><input class="cel-input ancho" data-campo="observaciones" placeholder="Ej: no asiste hoy" value="${(f.observaciones || "").replace(/"/g, "&quot;")}" /></td>`;
-      const convocarInfo = stateAsistencia.convocarPorNombre[f.nombre];
-      html += `<td style="text-align:center;" data-col="convocar">${convocarInfo
-        ? `<input type="checkbox" class="cel-input-convocar" data-chofer-id="${convocarInfo.id}" ${convocarInfo.convocar ? "checked" : ""} />`
-        : `<span class="texto-muted" data-tip="No se encontró en Configuración → Repartidores">—</span>`}</td>`;
+      html += `<td style="text-align:center;" data-col="convocar"><input type="checkbox" class="cel-input" data-campo="convocar" ${f.convocar ? "checked" : ""} /></td>`;
       html += `<td style="text-align:center;" data-col="asiste_soporte"><input type="checkbox" class="cel-input" data-campo="asiste_soporte" ${f.asiste_soporte ? "checked" : ""} /></td>`;
       html += `<td style="text-align:center;" data-col="pallet_listo_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_listo_deposito" ${f.pallet_listo_deposito ? "checked" : ""} /></td>`;
       html += `<td class="celda-texto-solo${f.hora_pallet_listo ? "" : " muted"}" data-col="hora_pallet_listo">${f.hora_pallet_listo ? f.hora_pallet_listo.slice(0,5) : "—"}</td>`;
@@ -535,24 +513,6 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     }
 
     guardarCambiosAsistencia(id, cambios);
-  });
-
-  // "Convocar" escribe directo en choferes_roster (es un dato del
-  // repartidor, no de la fila del día) — clase propia (cel-input-convocar)
-  // para no entrar por el delegado de arriba, que guarda en asistencia_diaria.
-  document.getElementById("tabla-asistencia").addEventListener("change", async (e)=>{
-    const input = e.target.closest(".cel-input-convocar");
-    if(!input) return;
-    const choferId = Number(input.dataset.choferId);
-    const valor = input.checked;
-    const fila = stateAsistencia.filas.find(f => stateAsistencia.convocarPorNombre[f.nombre]?.id === choferId);
-    if(fila) stateAsistencia.convocarPorNombre[fila.nombre].convocar = valor;
-    const { error } = await sb.from("choferes_roster").update({ convocar: valor }).eq("id", choferId);
-    if(error){
-      console.error("Error guardando convocar:", error);
-      input.checked = !valor;
-      if(fila) stateAsistencia.convocarPorNombre[fila.nombre].convocar = !valor;
-    }
   });
 
   // Flush del repintado que haya quedado pendiente (ver renderDiferidoAsistencia
@@ -917,9 +877,15 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
   //
   // Pedido 2026-12-10 (aclaración de la regla real): la carga NO filtra
   // por "convocar" -- solo mira `activo`. "Convocar" no decide quién se
-  // carga, es un check aparte que se tilda día a día ACÁ, en la grilla,
-  // una vez que el repartidor ya está cargado (queda en true por default
-  // apenas se crea la fila, ver choferes_roster.convocar).
+  // carga, es un check aparte que se tilda día a día ACÁ, en la grilla.
+  // Bug real 2026-12-12: "convocar" vivía en choferes_roster (dato del
+  // REPARTIDOR), así que destildarlo un día lo dejaba destildado para
+  // CUALQUIER otro día -- justo lo contrario de la intención original
+  // ("la convocatoria cambia día a día", ver 2026-12-09_choferes_roster_
+  // turno_y_convocar.sql). Se movió a asistencia_diaria.convocar (default
+  // true, ver migración 2026-12-12b) -- un día nuevo SIEMPRE arranca con
+  // todos tildados, y de ahí se destilda a mano para ESE día nada más,
+  // igual que el resto de los checks de esta pantalla.
   //   1. Trae todos los repartidores ACTIVOS.
   //   2. Por cada uno, una fila por cada turno que tenga configurado (con
   //      su propia zona/localidades) -- si la fila del día ya existe, se
