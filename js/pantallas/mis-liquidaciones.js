@@ -22,7 +22,7 @@ import { crearComboGenerico } from "../ui/combos.js";
 import { fechaART, lunesDeSemana } from "../core/fechas.js";
 import { stateSesion } from "../core/sesion.js";
 import { abmCordones } from "../admin/abm-simple.js";
-import { montarVistaLiquidacion, renderResumenLiquidacion, cargarFilasDetalle, agruparFilasResumen, generarPdfLiquidacion } from "../ui/liquidacion-vista.js";
+import { montarVistaLiquidacion, renderResumenLiquidacion, cargarFilasDetalle, agruparFilasResumen, generarPdfLiquidacion, cargarExtrasPorDiaLiquidacion } from "../ui/liquidacion-vista.js";
 
 const stateMisLiquidaciones = { clientes: [], didActual: null, servicio: "ultima_milla", fechaReferencia: null };
 let vistaMisLiqMontada = false;
@@ -228,10 +228,11 @@ async function cargarPeriodoActual(){
   const filasDetalle = detalle || [];
   cargarFilasDetalle("mis-liq", estadoDetalleMisLiq, filasDetalle);
 
+  const filasExtras = await cargarExtrasPorDiaLiquidacion(did, p.inicio, p.fin);
   ultimoPeriodoCargado = {
     cliente: (stateMisLiquidaciones.clientes.find(c => c.did === did) || {}).nombre_fantasia || "",
     servicio: stateMisLiquidaciones.servicio, fechaInicio: p.inicio, fechaFin: p.fin,
-    filasResumen, filasDetalle, totalPaquetes: cantidadPaquetes, montoAPagar: montoAPagar || 0,
+    filasResumen, filasDetalle, filasExtras, totalPaquetes: cantidadPaquetes, montoAPagar: montoAPagar || 0,
   };
 }
 

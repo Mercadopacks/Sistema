@@ -1087,6 +1087,7 @@
   }
   .btn-filtrar svg{width:15px; height:15px;}
   .btn-filtrar[aria-expanded="true"]{border-color:var(--dorado);}
+  .btn-filtrar.btn-dorado{background:var(--dorado); border-color:var(--dorado); color:var(--negro);}
   .panel-filtros-ruta{
     position:absolute; top:calc(100% + 6px); right:0; z-index:40; width:220px;
     background:#fff; border:1px solid var(--borde); border-radius:10px;
@@ -1585,7 +1586,7 @@
                 </div>
               </div>
             </div>
-            <button type="button" class="btn-filtrar" id="btn-ir-extras-liquidacion-clientes"><i data-lucide="list-plus"></i>Adicionales</button>
+            <button type="button" class="btn-filtrar btn-dorado" id="btn-ir-extras-liquidacion-clientes"><i data-lucide="list-plus"></i>Adicionales</button>
           </div>
           <div class="tabla-scroll" style="margin-top:12px;">
             <table>
@@ -1750,7 +1751,7 @@
       <div id="vista-liquidacion-repartidores" hidden>
         <div class="card">
           <div class="buscar-mas-filtrar">
-            <button type="button" class="btn-filtrar" id="btn-ir-extras-liquidacion-repartidores"><i data-lucide="list-plus"></i>Adicionales</button>
+            <button type="button" class="btn-filtrar btn-dorado" id="btn-ir-extras-liquidacion-repartidores"><i data-lucide="list-plus"></i>Adicionales</button>
           </div>
           <p class="texto-muted">El resto de esta pantalla (liquidación por repartidor) todavía está en desarrollo.</p>
         </div>
@@ -3579,6 +3580,22 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     return permitida ? permitida.clave : "envios";
   }
 
+  // Pedido 2026-12-13: al recargar la página (F5) siempre volvía al
+  // Dashboard de Envíos, sin importar en qué pantalla estuviera trabajando
+  // el usuario -- `seleccionarVista()` guarda acá la última vista
+  // elegida, y esto decide con qué arrancar la app en vez de
+  // primeraVistaPermitida() a secas. "detalle-liquidacion-cliente" queda
+  // afuera a propósito: depende de un `periodo` en memoria (la liquidación
+  // que se estaba viendo) que se pierde con el reload, así que se vuelve a
+  // su pantalla de lista (`volver`) en vez de a un detalle roto.
+  const CLAVE_ULTIMA_VISTA = "mp_ultima_vista";
+  function vistaInicial(){
+    const guardada = localStorage.getItem(CLAVE_ULTIMA_VISTA);
+    if(!guardada || !vistas[guardada]) return primeraVistaPermitida();
+    const clave = guardada === "detalle-liquidacion-cliente" ? vistas[guardada].volver : guardada;
+    return puedeVerVista(clave) ? clave : primeraVistaPermitida();
+  }
+
   const loginView = document.getElementById("login-view");
   const appView = document.getElementById("app-view");
   const loginForm = document.getElementById("login-form");
@@ -3646,7 +3663,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
         if(stateSesion.bloqueado) return; // cargarPerfilSesion ya deslogueó
         mostrarAppView();
         actualizarIndicadorUsuario(session && session.user ? session.user.email : "—");
-        seleccionarVista(primeraVistaPermitida());
+        seleccionarVista(vistaInicial());
         // Vehículos/Zonas/Turnos/Localidades se usan en los modales de
         // "Agregar/Editar chofer" de Asistencia, aunque el usuario nunca
         // haya entrado a Administración.
@@ -3776,6 +3793,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
   }
 
   function seleccionarVista(v){
+    localStorage.setItem(CLAVE_ULTIMA_VISTA, v);
     document.querySelectorAll(".nav-item, .nav-subitem").forEach(b=>b.classList.toggle("activo", b.dataset.vista === v));
     document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').classList.toggle("activo", v === "fallidos" || v === "remitos");
     document.querySelector('.nav-group-label[data-grupo="repartidores"]').classList.toggle("activo", v === "repa-ruta" || v === "repa-asistencia" || v === "repa-vivo");

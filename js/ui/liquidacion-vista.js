@@ -9,6 +9,7 @@
 // (NUNCA <select> nativo, regla del proyecto) con las fechas reales del
 // período, columna "ID Venta" en el detalle, y zona como badge. Se saca
 // el botón de "Vista previa PDF" (pedido explícito, solo queda Descargar).
+import { sb } from "../core/supabase.js";
 import { formatearFecha, formatearMoneda, tituloTexto } from "../core/formato.js";
 import { crearComboGenerico, agregarOpcionesCombo } from "./combos.js";
 
@@ -458,28 +459,85 @@ export function montarVistaLiquidacion(contenedorId, prefijo, opciones){
 
 // ===================== PDF =====================
 
-// Arma el detalle diario agregado (Fecha x Zona x Tamaño) a partir del
-// detalle itemizado YA CARGADO en pantalla (pedido explícito: el PDF sale
-// de los datos que se tienen en pantalla, no de un cálculo nuevo).
-// Simplificaciones documentadas (no hay datos para más que esto hoy):
-// "Colectas" y "Observaciones" por día no están disponibles en el detalle
-// itemizado (son datos de período, no por envío) — quedan en 0/vacío acá;
-// si hace falta ese detalle día por día habría que extenderlo aparte.
-function armarDetalleDiarioPdf(filasDetalle, zonas){
+// Pedido 2026-12-13: Adicionales/Descuentos/Colectas SÍ tienen fecha
+// propia -- viven en liquidacion_extras_clientes (una fila por carga,
+// con su `fecha`), solo que detalle_liquidacion_cliente() (de donde sale
+// `filasDetalle`) nunca las trae porque esa función solo emite Envío/
+// Turbo -- hoy esas 3 categorías solo se ven como total del PERÍODO
+// completo, en el resumen por zonas. Para el detalle diario del PDF se
+// consultan aparte vía RPC (extras_por_dia_liquidacion_cliente, security
+// definer con el mismo guard que el resto de esta pantalla) -- NUNCA un
+// select directo a liquidacion_extras_clientes desde acá: esta misma
+// función la usa "Mis Liquidaciones" (pantalla de CLIENTE), y la RLS de
+// esa tabla es "select to authenticated using (true)" sin filtrar por
+// did_cliente (pensada para la pantalla admin, que ya está protegida por
+// el permiso de vista) -- un select directo desde un rol cliente quedaría
+// sin ningún control real de autorización. "Colectas" se distingue por
+// nombre del tipo de extra (igual criterio que el resumen, ver
+// 2026-11-25e_colectas_desde_extras.sql) -- el módulo de Colectas todavía
+// se está armando (pedido del usuario), así que hoy esto puede devolver
+// 0 para esa categoría sin que sea un error: la estructura ya queda
+// lista para cuando ese módulo cargue filas acá.
+export async function cargarExtrasPorDiaLiquidacion(didCliente, fechaInicio, fechaFin){
+  if(!didCliente) return [];
+  const { data, error } = await sb.rpc("extras_por_dia_liquidacion_cliente", {
+    p_did_cliente: didCliente, p_fecha_inicio: fechaInicio, p_fecha_fin: fechaFin,
+  });
+  if(error){ console.error("Error cargando extras por día para el PDF de liquidación:", error); return []; }
+  return (data || []).map(e => ({
+    fecha: e.fecha,
+    importe: Number(e.importe) || 0,
+    esColecta: e.nombre === "Colectas",
+    signo: e.signo,
+  }));
+}
+
+// Arma el detalle diario agregado (Fecha x Zona x Tamaño, + Turbos/
+// Colectas/Adicionales/Descuentos del día) a partir del detalle itemizado
+// YA CARGADO en pantalla (`filasDetalle`, Envío/Turbo) más los extras por
+// día consultados aparte (`filasExtras`, ver cargarExtrasPorDiaLiquidacion).
+// Todos los días del período, incluso si no tuvieron movimiento -- pedido
+// 2026-12-13 (4ta vuelta, plantilla): "mostrá siempre todos los días del
+// período, de la fecha de inicio a la de fin, incluso si el día tiene todo
+// en cero". Aritmética en UTC a propósito (evita el corrimiento de un día
+// típico de parsear "YYYY-MM-DD" con new Date() en horario local).
+function generarRangoFechas(fechaInicio, fechaFin){
+  const fechas = [];
+  const [yi, mi, di] = fechaInicio.split("-").map(Number);
+  const [yf, mf, df] = fechaFin.split("-").map(Number);
+  let cursor = Date.UTC(yi, mi - 1, di);
+  const fin = Date.UTC(yf, mf - 1, df);
+  while(cursor <= fin){
+    const d = new Date(cursor);
+    fechas.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`);
+    cursor += 86400000;
+  }
+  return fechas;
+}
+
+function armarDetalleDiarioPdf(filasDetalle, filasExtras, zonas, fechaInicio, fechaFin){
   const porFecha = new Map();
-  for(const f of filasDetalle){
+  const diaDe = (fecha) => {
+    if(!porFecha.has(fecha)) porFecha.set(fecha, { fecha, porZonaTamano: {}, turbo: 0, colectas: 0, adicional: 0, descuento: 0 });
+    return porFecha.get(fecha);
+  };
+  if(fechaInicio && fechaFin) generarRangoFechas(fechaInicio, fechaFin).forEach(diaDe);
+  for(const f of (filasDetalle || [])){
     if(!f.fecha) continue;
-    if(!porFecha.has(f.fecha)) porFecha.set(f.fecha, { fecha: f.fecha, porZonaTamano: {}, turbo: 0, adicional: 0 });
-    const reg = porFecha.get(f.fecha);
+    const reg = diaDe(f.fecha);
     if(f.tipo === "Envío"){
       const clave = `${f.zona || ""}|${f.tamano || ""}`;
       reg.porZonaTamano[clave] = (reg.porZonaTamano[clave] || 0) + 1;
     } else if(f.tipo === "Turbo"){
       reg.turbo += 1;
-    } else {
-      // Adicional/Descuento (lo que no sea Envío/Turbo)
-      reg.adicional += Number(f.monto) || 0;
     }
+  }
+  for(const e of (filasExtras || [])){
+    if(!e.fecha) continue;
+    const reg = diaDe(e.fecha);
+    if(e.esColecta) reg.colectas += 1;
+    else if(e.signo === "descuento") reg.descuento += e.importe;
+    else reg.adicional += e.importe;
   }
   const fechas = [...porFecha.keys()].sort();
   return fechas.map(fecha => {
@@ -487,18 +545,62 @@ function armarDetalleDiarioPdf(filasDetalle, zonas){
     const pequenos = zonas.map(z => reg.porZonaTamano[`${z}|Pequeños`] || 0);
     const grandes = zonas.map(z => reg.porZonaTamano[`${z}|Grandes`] || 0);
     const totalPaquetes = pequenos.reduce((a,b)=>a+b,0) + grandes.reduce((a,b)=>a+b,0);
-    return { fecha, pequenos, grandes, totalPaquetes, turbo: reg.turbo, adicional: reg.adicional };
+    return { fecha, pequenos, grandes, totalPaquetes, turbo: reg.turbo, colectas: reg.colectas, adicional: reg.adicional, descuento: reg.descuento };
   });
 }
 
-// Paleta de marca (Manual de Marca Mercado Packs, ver index.html --dorado/
-// --negro) en RGB para jsPDF, que no entiende variables CSS ni hex directo
-// en todas sus APIs.
-const PDF_DORADO = [245, 177, 6];   // #F5B106
-const PDF_NEGRO = [17, 17, 17];     // #111
-const PDF_NEGRO_SOFT = [40, 40, 40];
-const PDF_GRIS_TEXTO = [110, 110, 110];
-const PDF_GRIS_CLARO = [239, 239, 239]; // #EFEFEF, fondo secundario del manual
+// Paleta ÚNICA de la plantilla (pedido 2026-12-13, 4ta vuelta -- rediseño
+// completo): amarillo/negro/blanco + 3 grises neutros. Nada de gris oscuro
+// de tarjeta, amarillo claro de subencabezado ni beige de pills -- eso
+// queda afuera a propósito.
+const PDF_DORADO = [245, 177, 6];    // #F5B106 -- acento
+const PDF_NEGRO = [0, 0, 0];         // #000000 -- texto, tarjetas, encabezados
+const PDF_BLANCO = [255, 255, 255];
+const PDF_GRIS_FILA = [245, 245, 245];  // #F5F5F5 -- filas alternas
+const PDF_GRIS_LINEA = [224, 224, 224]; // #E0E0E0 -- líneas finas
+const PDF_GRIS_TEXTO = [107, 107, 107]; // #6B6B6B -- texto secundario
+
+// Única pastilla permitida (fondo blanco, borde amarillo 1pt, texto negro)
+// -- antes había una variante gris y una dorada, afuera de la paleta.
+const CHIP_BASE = { bg: PDF_BLANCO, color: PDF_NEGRO, borde: PDF_DORADO };
+
+// Escala tipográfica única del documento (pedido 2026-12-13, 4ta vuelta) --
+// nunca se reduce para que algo entre, se ajustan anchos/saltos de línea.
+const PDF_PT_NOMBRE_CLIENTE = 16;
+const PDF_PT_TITULO_SECCION = 12;
+const PDF_PT_TABLA_CUERPO = 9;
+const PDF_PT_TABLA_HEAD = 9;
+const PDF_PT_ETIQUETA = 8;
+const PDF_PT_VALOR_TARJETA = 15;
+
+// Pastilla tipo .liq-chip de pantalla (CSS: padding 3px 10px, border-radius
+// 20px, font-size 11px bold) -- jsPDF no tiene un primitivo de "chip", se
+// arma a mano con un roundedRect + texto. Devuelve el x donde termina, para
+// poder encadenar varios chips uno al lado del otro.
+function dibujarChip(doc, texto, x, yTop, estilo){
+  doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_ETIQUETA);
+  const padX = 2.6, alto = 5.4;
+  const ancho = doc.getTextWidth(texto) + padX * 2;
+  doc.setFillColor(...estilo.bg);
+  doc.setDrawColor(...estilo.borde); doc.setLineWidth(0.25);
+  doc.roundedRect(x, yTop, ancho, alto, alto / 2, alto / 2, "FD");
+  doc.setTextColor(...estilo.color);
+  doc.text(texto, x + padX, yTop + alto / 2 + 1.1);
+  return x + ancho;
+}
+
+// Ícono de calendario dibujado a mano (sin fuente de íconos disponible en
+// jsPDF) -- reproduce a trazo simple el ícono Lucide "calendar" que se ve en
+// pantalla junto a las fechas. `yBase` es la línea base del texto que lo
+// acompaña.
+function dibujarIconoCalendario(doc, x, yBase){
+  doc.setDrawColor(...PDF_GRIS_TEXTO);
+  doc.setLineWidth(0.25);
+  doc.roundedRect(x, yBase - 2.6, 3.4, 3, 0.4, 0.4);
+  doc.line(x, yBase - 1.5, x + 3.4, yBase - 1.5);
+  doc.line(x + 0.7, yBase - 3, x + 0.7, yBase - 2.2);
+  doc.line(x + 2.7, yBase - 3, x + 2.7, yBase - 2.2);
+}
 
 // El logo es un <img> normal del propio index.html (misma imagen que usa
 // el sidebar) — se espera a que termine de cargar (puede no estarlo
@@ -513,149 +615,443 @@ function cargarLogoPdf(){
   });
 }
 
-// Encabezado de marca + pie de página, iguales en todas las páginas del
-// PDF — se registra como callback de autoTable (`didDrawPage`) en vez de
-// dibujarse una sola vez al final, porque el detalle diario puede ocupar
-// más de una página y cada una necesita su propio encabezado/pie.
-function dibujarMarcoPagina(doc, logo, cliente, servicio, fechaInicio, fechaFin){
-  const anchoPagina = doc.internal.pageSize.getWidth();
-  const altoPagina = doc.internal.pageSize.getHeight();
-
-  // Banda superior (igual altura/estilo en toda página) con logo +
-  // nombre de marca a la izquierda, tipo de liquidación a la derecha.
-  doc.setFillColor(...PDF_NEGRO);
-  doc.roundedRect(10, 8, anchoPagina - 20, 20, 2, 2, "F");
-  if(logo) doc.addImage(logo, "PNG", 14, 11.5, 13, 13);
-  doc.setTextColor(255, 255, 255);
-  doc.setFont(undefined, "bold"); doc.setFontSize(13);
-  doc.text("MERCADO", 31, 16.5);
-  doc.setTextColor(...PDF_DORADO);
-  doc.text("PACKS", 31 + doc.getTextWidth("MERCADO "), 16.5);
-  doc.setTextColor(200, 200, 200);
-  doc.setFont(undefined, "normal"); doc.setFontSize(7);
-  doc.text("Av. San Juan Bautista de la Salle 2262, CABA · (+54) 9 11 3305 1991", 31, 21.5);
-
-  const tipoLabel = servicio === "fulfillment" ? "Liquidación Mensual" : "Liquidación Semanal";
-  doc.setFont(undefined, "bold"); doc.setFontSize(10);
-  doc.setTextColor(...PDF_DORADO);
-  doc.text(tipoLabel.toUpperCase(), anchoPagina - 14, 16, { align: "right" });
-  doc.setTextColor(200, 200, 200); doc.setFont(undefined, "normal"); doc.setFontSize(8);
-  doc.text(`${formatearFecha(fechaInicio)} a ${formatearFecha(fechaFin)}`, anchoPagina - 14, 21.5, { align: "right" });
-
-  // Pie de página: nombre del cliente (repetido, útil si se imprime
-  // suelta una hoja del medio) + número de página.
-  const pagina = doc.internal.getNumberOfPages();
-  doc.setFontSize(7.5); doc.setTextColor(...PDF_GRIS_TEXTO); doc.setFont(undefined, "normal");
-  doc.text(`Mercado Packs · Liquidación ${tituloTexto(cliente) || ""}`, 10, altoPagina - 7);
-  doc.text(`Página ${pagina}`, anchoPagina - 10, altoPagina - 7, { align: "right" });
-}
-
-export async function generarPdfLiquidacion({ cliente, servicio, fechaInicio, fechaFin, filasResumen, filasDetalle, totalPaquetes, montoAPagar, accion }){
-  const { jsPDF } = window.jspdf;
-  // Pedido 2026-11-27: formato vertical en vez de horizontal -- la tabla
-  // de detalle diario (la que más columnas tiene, 2 por cordón) es la que
-  // más sufre el cambio, pero con fuente chica (6.5pt) entra igual hasta
-  // 4-5 cordones; si el cliente tuviera más, autoTable sigue el salto de
-  // página solo (su comportamiento de siempre), nunca recorta contenido.
-  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-  const anchoPagina = doc.internal.pageSize.getWidth();
-  const zonas = agruparFilasResumen(filasResumen || []).filter(g => g.grupo !== "Extras").map(g => g.grupo);
-  const logo = await cargarLogoPdf();
-  const dibujarMarco = () => dibujarMarcoPagina(doc, logo, cliente, servicio, fechaInicio, fechaFin);
-
-  dibujarMarco();
-
-  // Línea "Cliente" + chip de servicio, debajo de la banda de marca.
+// Encabezado de marca, igual en todas las páginas del PDF -- se registra
+// como callback de autoTable (`didDrawPage`) porque cualquiera de las 3
+// tablas puede ocupar más de una página y cada una necesita su propio
+// encabezado. El pie de página (número de página) NO se dibuja acá: se
+// hace en una pasada final sobre todo el documento ya armado (ver
+// generarPdfLiquidacion), porque "Página X de Y" necesita conocer el total
+// de páginas, que no se sabe todavía mientras se va generando.
+// Pedido 2026-12-13 (4ta vuelta): el logo queda alineado al margen
+// izquierdo de las tablas (antes quedaba "sangrado" hacia adentro), y
+// vuelve la línea amarilla de 2pt debajo de todo el encabezado.
+function dibujarMarcoPagina(doc, logo, margen, anchoContenido){
+  if(logo) doc.addImage(logo, "PNG", margen, 9, 13, 13);
   doc.setTextColor(...PDF_NEGRO);
   doc.setFont(undefined, "bold"); doc.setFontSize(13);
-  doc.text(tituloTexto(cliente) || "", 10, 36);
-  doc.setFont(undefined, "normal"); doc.setFontSize(9);
+  doc.text("MERCADO", margen + 17, 15);
+  doc.setTextColor(...PDF_DORADO);
+  doc.text("PACKS", margen + 17 + doc.getTextWidth("MERCADO "), 15);
   doc.setTextColor(...PDF_GRIS_TEXTO);
-  doc.text(servicio === "fulfillment" ? "Servicio de Fulfillment" : "Servicio de Última Milla", 10, 41);
+  doc.setFont(undefined, "normal"); doc.setFontSize(PDF_PT_ETIQUETA);
+  doc.text("Av. San Juan Bautista de la Salle 2262, CABA · (+54) 9 11 3305 1991", margen + 17, 20);
 
-  // Las mismas 2 tarjetas destacadas que ya se ven en pantalla (Total
-  // envíos / Monto total a pagar), mismo criterio visual (fondo negro,
-  // número en dorado) — para que el PDF se sienta igual que la pantalla
-  // de la que sale.
-  const anchoTarjeta = (anchoPagina - 20 - 6) / 2;
-  const yTarjetas = 45;
-  [
+  doc.setFillColor(...PDF_DORADO);
+  doc.rect(margen, 25.5, anchoContenido, 0.7, "F");
+}
+
+// Tarjeta del cliente (nombre + chips de servicio/tipo + fechas a la
+// izquierda, tarjetas de totales a la derecha) -- pedido 2026-12-13 (4ta
+// vuelta): las 2 columnas comparten el mismo padding arriba/abajo y quedan
+// centradas verticalmente una respecto de la otra, sin importar si el
+// nombre del cliente ocupa 1 o 2 líneas ni cuántos dígitos tenga el monto
+// -- todo se calcula a partir del contenido real, nunca un valor fijo
+// pensado para un cliente puntual. Devuelve el Y donde termina la tarjeta.
+function dibujarTarjetaCliente(doc, { cliente, servicio, fechaInicio, fechaFin, totalPaquetes, montoAPagar, x, y, ancho }){
+  // Pedido 2026-12-13 (5ta vuelta): "como estaba antes" -- nombre + chips
+  // en la MISMA línea (no cada uno en su propia fila) y fechas debajo, 2
+  // líneas en total -- la versión de 3 filas apiladas (nombre / chips /
+  // fechas) de la vuelta anterior quedaba demasiado alta. Se mantiene el
+  // recuadro con borde y el ancho dinámico de las tarjetas de totales
+  // (eso sí estaba bien).
+  const PAD = 4;
+  const servicioLabel = servicio === "fulfillment" ? "Fulfillment" : "Última milla";
+  const tipoLabel = servicio === "fulfillment" ? "Liquidación Mensual" : "Liquidación Semanal";
+
+  // Columna derecha: ambas tarjetas de totales con el MISMO ancho, lo
+  // bastante grande como para no cortar ni la etiqueta más larga ni el
+  // valor más largo de las 2 (crece solo, nunca se achica la letra).
+  const tarjetasInfo = [
     { label: "TOTAL ENVÍOS", valor: String(totalPaquetes || 0) },
     { label: "MONTO TOTAL A PAGAR", valor: formatearMoneda(montoAPagar || 0) },
-  ].forEach((t, i) => {
-    const x = 10 + i * (anchoTarjeta + 6);
-    doc.setFillColor(...PDF_NEGRO_SOFT);
-    doc.roundedRect(x, yTarjetas, anchoTarjeta, 16, 2, 2, "F");
-    doc.setTextColor(200, 200, 200); doc.setFont(undefined, "bold"); doc.setFontSize(7.5);
-    doc.text(t.label, x + 5, yTarjetas + 6);
-    doc.setTextColor(...PDF_DORADO); doc.setFont(undefined, "bold"); doc.setFontSize(13);
-    doc.text(t.valor, x + 5, yTarjetas + 12.5);
+  ];
+  let anchoTarjeta = 0;
+  tarjetasInfo.forEach(t => {
+    doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_ETIQUETA);
+    const wLabel = doc.getTextWidth(t.label);
+    doc.setFontSize(PDF_PT_VALOR_TARJETA);
+    const wValor = doc.getTextWidth(t.valor);
+    anchoTarjeta = Math.max(anchoTarjeta, wLabel, wValor);
+  });
+  anchoTarjeta += 10;
+  const gapTarjetas = 4;
+  const altoTarjeta = 15;
+  const anchoColumnaDerecha = anchoTarjeta * 2 + gapTarjetas;
+
+  // Pedido 2026-12-13 (7ma vuelta): "no debe quedar en 3 líneas" -- nunca
+  // se pasan los chips a una segunda línea. Nombre + chip de servicio
+  // ("Última milla"/"Fulfillment") son fijos en la primera línea; el chip
+  // de TIPO de liquidación ("Liquidación Semanal/Mensual") se dibuja solo
+  // si entra en lo que queda de esa línea -- si no entra (monto grande =
+  // tarjetas más anchas = columna izquierda más angosta), se omite en vez
+  // de romper el layout a 2/3 líneas.
+  const gapColumnas = 6;
+  const anchoColumnaIzquierda = ancho - 2 * PAD - anchoColumnaDerecha - gapColumnas;
+  const PAD_CHIP = 2.6; // mismo padX que dibujarChip()
+  doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_NOMBRE_CLIENTE);
+  const nombreTexto = tituloTexto(cliente) || "";
+  const anchoNombre = doc.getTextWidth(nombreTexto);
+  doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_ETIQUETA);
+  const anchoChip1 = doc.getTextWidth(servicioLabel) + PAD_CHIP * 2;
+  const anchoChip2 = doc.getTextWidth(tipoLabel) + PAD_CHIP * 2;
+  const anchoConAmbosChips = anchoNombre + 4 + anchoChip1 + 3 + anchoChip2;
+  const mostrarChipTipo = anchoConAmbosChips <= anchoColumnaIzquierda;
+
+  const altoLineaNombre = 7;
+  const altoChips = 5.4;
+  const altoFila1 = Math.max(altoLineaNombre, altoChips);
+  const altoFechas = 5;
+  const gapFilas = 2.5;
+  const altoColumnaIzquierda = altoFila1 + gapFilas + altoFechas;
+
+  const altoContenido = Math.max(altoColumnaIzquierda, altoTarjeta);
+  const RADIO = 2.2; // "mismo radio (8px) que las tarjetas internas"
+  const altoCaja = altoContenido + PAD * 2;
+
+  doc.setDrawColor(...PDF_GRIS_LINEA);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(x, y, ancho, altoCaja, RADIO, RADIO, "S");
+
+  // --- columna izquierda, centrada verticalmente ---
+  let yIzq = y + PAD + (altoContenido - altoColumnaIzquierda) / 2;
+  doc.setTextColor(...PDF_NEGRO); doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_NOMBRE_CLIENTE);
+  doc.text(nombreTexto, x + PAD, yIzq + altoLineaNombre * 0.72);
+  let xChip = x + PAD + anchoNombre + 4;
+  const yChipTop = yIzq + (altoFila1 - altoChips) / 2;
+  xChip = dibujarChip(doc, servicioLabel, xChip, yChipTop, CHIP_BASE) + 3;
+  if(mostrarChipTipo) dibujarChip(doc, tipoLabel, xChip, yChipTop, CHIP_BASE);
+  yIzq += altoFila1 + gapFilas;
+
+  // Pedido 2026-12-13 (7ma vuelta): separación entre "Fecha inicio" y
+  // "Fecha fin" más chica (antes 4mm a cada lado del "|", 8mm en total).
+  const yFechaBase = yIzq + altoFechas * 0.8;
+  dibujarIconoCalendario(doc, x + PAD, yFechaBase);
+  doc.setFont(undefined, "normal"); doc.setFontSize(9); doc.setTextColor(...PDF_GRIS_TEXTO);
+  let xFecha = x + PAD + 5;
+  const textoFechaInicio = `Fecha inicio: ${formatearFecha(fechaInicio)}`;
+  doc.text(textoFechaInicio, xFecha, yFechaBase);
+  xFecha += doc.getTextWidth(textoFechaInicio) + 2;
+  doc.text("|", xFecha, yFechaBase);
+  xFecha += doc.getTextWidth("|") + 2;
+  doc.text(`Fecha fin: ${formatearFecha(fechaFin)}`, xFecha, yFechaBase);
+
+  // --- columna derecha, centrada verticalmente -- fondo negro, etiqueta
+  // blanca, valor amarillo, igual que en pantalla ---
+  const xDerecha = x + ancho - PAD - anchoColumnaDerecha;
+  const yTarjetas = y + PAD + (altoContenido - altoTarjeta) / 2;
+  tarjetasInfo.forEach((t, i) => {
+    const xT = xDerecha + i * (anchoTarjeta + gapTarjetas);
+    const xCentro = xT + anchoTarjeta / 2;
+    doc.setFillColor(...PDF_NEGRO);
+    doc.roundedRect(xT, yTarjetas, anchoTarjeta, altoTarjeta, RADIO, RADIO, "F");
+    doc.setTextColor(...PDF_BLANCO); doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_ETIQUETA);
+    doc.text(t.label, xCentro, yTarjetas + 5.8, { align: "center" });
+    doc.setTextColor(...PDF_DORADO); doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_VALOR_TARJETA);
+    doc.text(t.valor, xCentro, yTarjetas + 11.8, { align: "center" });
   });
 
-  let y = yTarjetas + 16 + 8;
-  doc.setTextColor(...PDF_NEGRO); doc.setFont(undefined, "bold"); doc.setFontSize(10);
-  doc.text("RESUMEN POR ZONAS Y EXTRAS", 10, y);
-  y += 4;
+  return y + altoCaja;
+}
 
-  // "Grupo" combinado con rowSpan real (no texto vacío repetido) — una
-  // sola celda alta por grupo, igual que antes.
-  const filasResumenPdf = [];
-  agruparFilasResumen(filasResumen || []).forEach(g => {
+// Un único didDrawCell combinado para cada tabla: la barra amarilla de 2pt
+// debajo de la última fila de encabezado (`filaHeadConLinea`, 0-based
+// dentro de `head`) + las líneas horizontales del cuerpo (finas entre
+// ítems, gruesas para separar grupos). Siempre ancladas a UNA sola columna
+// que exista en TODAS las filas (nunca la primera, por si tiene una celda
+// combinada con rowSpan que no exista en todas) para que la línea salga de
+// punta a punta sin cortes.
+function hookLineasTabla(doc, { x, ancho, columnaAncla, filaHeadConLinea = 0, filaTotal, esSeparadorGrueso, anchoDesdeColumna }){
+  return (data) => {
+    if(data.section === "head" && data.row.index === filaHeadConLinea && data.column.index === columnaAncla){
+      doc.setFillColor(...PDF_DORADO);
+      doc.rect(x, data.cell.y + data.cell.height - 0.7, ancho, 0.7, "F");
+      return;
+    }
+    if(data.section === "body" && data.column.index === columnaAncla){
+      if(filaTotal != null && data.row.index === filaTotal) return;
+      const grueso = esSeparadorGrueso ? esSeparadorGrueso(data.row.index) : false;
+      // Bug real (8va vuelta): las líneas finas entre ítems de un mismo
+      // grupo (ej. Turbos/Colectas/Adicionales/Descuentos bajo "Extras") NO
+      // arrancan en la columna de Grupo -- si entraran ahí, para cualquier
+      // tamaño de grupo terminaban cruzando (o, si se las saltaba del todo,
+      // haciendo ver "sueltos" a un par de ítems en el medio) el texto
+      // centrado verticalmente de la celda combinada (rowSpan). Arrancando
+      // recién en la columna siguiente (Item), la celda de Grupo nunca tiene
+      // una línea adentro, sea cual sea N, y los 4 ítems se ven igual de
+      // "combinados" entre sí. La línea gruesa (fin de grupo) sí va de punta
+      // a punta -- ahí no hay texto centrado que pueda cortar.
+      const xInicio = grueso || anchoDesdeColumna == null ? x : data.row.cells[anchoDesdeColumna].x;
+      doc.setDrawColor(...(grueso ? PDF_NEGRO : PDF_GRIS_LINEA));
+      doc.setLineWidth(grueso ? 0.35 : 0.25);
+      doc.line(xInicio, data.cell.y + data.cell.height, x + ancho, data.cell.y + data.cell.height);
+    }
+  };
+}
+
+// Tabla "RESUMEN POR ZONAS Y EXTRAS" -- encabezado negro/blanco con línea
+// amarilla debajo, Grupo/Item a la izquierda y Cant./Precio Unit./Monto a
+// la derecha (en cabecera Y filas), filas alternas blanco/#F5F5F5, línea
+// fina gris entre ítems y línea negra de 1pt entre un grupo y el
+// siguiente, fila TOTAL final en amarillo. 100% dinámica: la cantidad de
+// grupos/zonas la define `filasResumen`, nunca un valor fijo.
+function dibujarTablaResumen(doc, { filasResumen, totalPaquetes, montoAPagar, x, y, ancho, dibujarEncabezado }){
+  const grupos = agruparFilasResumen(filasResumen || []);
+  const filas = [];
+  const esUltimaDeGrupo = [];
+  grupos.forEach(g => {
+    const n = g.filas.length;
     g.filas.forEach((f, i) => {
-      const fila = [f.item, f.cantidad == null ? "-" : f.cantidad, f.precio == null ? "-" : formatearMoneda(f.precio), formatearMoneda(f.monto)];
-      if(i === 0) fila.unshift({ content: g.grupo, rowSpan: g.filas.length, styles: { valign: "middle", fontStyle: "bold" } });
-      filasResumenPdf.push(fila);
+      const fila = [
+        f.item,
+        f.cantidad == null ? "-" : f.cantidad,
+        f.precio == null ? "-" : formatearMoneda(f.precio),
+        formatearMoneda(f.monto),
+      ];
+      // Bug real (4ta vuelta): acá había un `: ""` para las filas de
+      // continuación del grupo -- jspdf-autotable espera que esas filas
+      // tengan MENOS elementos (el hueco lo cubre el rowSpan de la fila de
+      // arriba), nunca una celda vacía propia. Esa celda de más corría
+      // todas las columnas siguientes una posición a la derecha.
+      if(i === 0) fila.unshift({ content: g.grupo, rowSpan: n, styles: { valign: "middle", fontStyle: "bold", halign: "left" } });
+      filas.push(fila);
+      esUltimaDeGrupo.push(i === n - 1);
     });
   });
+  const estiloTotal = { fontStyle: "bold", fillColor: PDF_DORADO, textColor: PDF_NEGRO };
+  filas.push([
+    { content: "TOTAL", colSpan: 2, styles: { ...estiloTotal, halign: "left" } },
+    { content: String(totalPaquetes || 0), styles: { ...estiloTotal, halign: "right" } },
+    { content: "-", styles: { ...estiloTotal, halign: "right" } },
+    { content: formatearMoneda(montoAPagar || 0), styles: { ...estiloTotal, halign: "right" } },
+  ]);
+  const indiceFilaTotal = filas.length - 1;
+
   doc.autoTable({
     startY: y,
-    margin: { top: 32, bottom: 14, left: 10, right: 10 },
-    head: [["Grupo", "Item", "Cant.", "Precio Unit.", "Monto"]],
-    body: filasResumenPdf,
-    styles: { fontSize: 8, cellPadding: 2.2, textColor: PDF_NEGRO },
-    headStyles: { fillColor: PDF_DORADO, textColor: PDF_NEGRO, fontStyle: "bold" },
-    alternateRowStyles: { fillColor: PDF_GRIS_CLARO },
-    theme: "grid",
-    didDrawPage: dibujarMarco,
+    margin: { top: 32, bottom: 14, left: x, right: x },
+    head: [[
+      { content: "Grupo", styles: { halign: "left" } },
+      { content: "Item", styles: { halign: "left" } },
+      { content: "Cant.", styles: { halign: "right" } },
+      { content: "Precio Unit.", styles: { halign: "right" } },
+      { content: "Monto", styles: { halign: "right" } },
+    ]],
+    body: filas,
+    columnStyles: { 0: { halign: "left" }, 1: { halign: "left" }, 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" } },
+    styles: { font: "helvetica", fontSize: PDF_PT_TABLA_CUERPO, cellPadding: 1.8, minCellHeight: MIN_ALTO_FILA, textColor: PDF_NEGRO, lineWidth: 0 },
+    headStyles: { fillColor: PDF_NEGRO, textColor: PDF_BLANCO, fontStyle: "bold", fontSize: PDF_PT_TABLA_HEAD, cellPadding: 1.8, minCellHeight: MIN_ALTO_FILA_HEAD },
+    alternateRowStyles: { fillColor: PDF_GRIS_FILA },
+    theme: "plain",
+    didDrawCell: hookLineasTabla(doc, { x, ancho, columnaAncla: 4, filaTotal: indiceFilaTotal, esSeparadorGrueso: (i) => esUltimaDeGrupo[i], anchoDesdeColumna: 1 }),
+    didDrawPage: dibujarEncabezado,
+  });
+  return doc.lastAutoTable.finalY;
+}
+
+// Pedido 2026-12-13 (5ta vuelta): "más compacta, no con bordes y alturas
+// excesivas" -- filas y encabezados de las 3 tablas se achican (antes
+// 7.2mm con 2.2-2.4mm de padding, ahora 6mm con 1.8mm).
+const MIN_ALTO_FILA = 6;
+const MIN_ALTO_FILA_HEAD = 6;
+
+function estimarAltoTabla(cantFilas, cantFilasHead){
+  return (cantFilas + cantFilasHead) * MIN_ALTO_FILA + 10;
+}
+
+// Antes de escribir el título + tabla de una sección, si NO entra entera en
+// lo que queda de la página actual pero SÍ entraría entera en una página
+// nueva, se fuerza el salto -- así ninguna tabla se parte "a mitad" cuando
+// podría evitarse, y ningún título queda huérfano al pie de una página.
+function asegurarSeccionEntera(doc, { y, alturaEstimada, altoPaginaDoc, margenInferior, dibujarEncabezado, yInicialPagina }){
+  const espacioRestante = altoPaginaDoc - margenInferior - y;
+  const espacioPaginaCompleta = altoPaginaDoc - margenInferior - yInicialPagina;
+  if(espacioRestante < alturaEstimada && alturaEstimada <= espacioPaginaCompleta){
+    doc.addPage();
+    dibujarEncabezado();
+    return yInicialPagina;
+  }
+  return y;
+}
+
+// Tabla A "ENVÍOS POR DÍA" -- Fecha + Peq./Gra. por cada zona (la cantidad
+// de zonas la define el cliente, nunca hardcodeada), fila TOTAL que debe
+// coincidir con el resumen.
+function dibujarTablaEnvios(doc, { diario, zonas, x, y, ancho, dibujarEncabezado }){
+  const headFila1 = [{ content: "Fecha", rowSpan: 2, styles: { valign: "middle", halign: "left" } }];
+  zonas.forEach(z => headFila1.push({ content: z, colSpan: 2, styles: { halign: "center" } }));
+  const headFila2 = [];
+  zonas.forEach(() => {
+    // Pedido 2026-12-13 (5ta vuelta): el subencabezado iba en #1A1A1A para
+    // distinguirse de la fila de arriba, pero con la fila ya achicada se
+    // veía como un error (negro en unas celdas, gris en otras) -- las 2
+    // filas de encabezado quedan en el mismo negro sólido.
+    headFila2.push({ content: "Peq.", styles: { halign: "center" } });
+    headFila2.push({ content: "Gra.", styles: { halign: "center" } });
   });
 
-  y = (doc.lastAutoTable ? doc.lastAutoTable.finalY : y) + 10;
-  doc.setTextColor(...PDF_NEGRO); doc.setFont(undefined, "bold"); doc.setFontSize(10);
-  doc.text("DETALLE DIARIO", 10, y);
-  y += 4;
+  const totales = zonas.map(() => ({ peq: 0, gra: 0 }));
+  const body = diario.map(d => {
+    const fila = [formatearFecha(d.fecha)];
+    zonas.forEach((z, i) => {
+      fila.push(d.pequenos[i] || 0);
+      fila.push(d.grandes[i] || 0);
+      totales[i].peq += d.pequenos[i] || 0;
+      totales[i].gra += d.grandes[i] || 0;
+    });
+    return fila;
+  });
+  const estiloTotal = { fontStyle: "bold", fillColor: PDF_DORADO, textColor: PDF_NEGRO };
+  const filaTotal = [{ content: "TOTAL", styles: { ...estiloTotal, halign: "left" } }];
+  totales.forEach(t => {
+    filaTotal.push({ content: String(t.peq), styles: { ...estiloTotal, halign: "center" } });
+    filaTotal.push({ content: String(t.gra), styles: { ...estiloTotal, halign: "center" } });
+  });
+  body.push(filaTotal);
+  const indiceTotal = body.length - 1;
 
-  const diario = armarDetalleDiarioPdf(filasDetalle || [], zonas);
-  // "Pequeños"/"Grandes" van con colSpan/rowSpan reales -- una sola celda
-  // ancha arriba de sus zonas, no se repite por cada una.
+  const totalColumnas = 1 + zonas.length * 2;
   doc.autoTable({
     startY: y,
-    margin: { top: 32, bottom: 14, left: 10, right: 10 },
-    head: [
-      [
-        { content: "Fecha", rowSpan: 2 },
-        { content: "Pequeños", colSpan: zonas.length, styles: { halign: "center" } },
-        { content: "Grandes", colSpan: zonas.length, styles: { halign: "center" } },
-        { content: "Total", rowSpan: 2 },
-        { content: "Turbo", rowSpan: 2 },
-        { content: "Adicional", rowSpan: 2 },
-      ],
-      [...zonas, ...zonas],
-    ],
-    body: diario.map(d => [
-      formatearFecha(d.fecha),
-      ...d.pequenos.map(n => n || ""),
-      ...d.grandes.map(n => n || ""),
-      d.totalPaquetes || "",
-      d.turbo || "",
-      d.adicional ? formatearMoneda(d.adicional) : "",
-    ]),
-    styles: { fontSize: 6.5, cellPadding: 1.3, halign: "center", textColor: PDF_NEGRO },
+    margin: { top: 32, bottom: 14, left: x, right: x },
+    head: [headFila1, headFila2],
+    body,
     columnStyles: { 0: { halign: "left" } },
-    headStyles: { fillColor: PDF_DORADO, textColor: PDF_NEGRO, halign: "center", fontStyle: "bold" },
-    alternateRowStyles: { fillColor: PDF_GRIS_CLARO },
-    theme: "grid",
-    didDrawPage: dibujarMarco,
+    styles: { font: "helvetica", fontSize: PDF_PT_TABLA_CUERPO, cellPadding: 1.8, minCellHeight: MIN_ALTO_FILA, textColor: PDF_NEGRO, halign: "center", lineWidth: 0 },
+    headStyles: { fillColor: PDF_NEGRO, textColor: PDF_BLANCO, fontStyle: "bold", fontSize: PDF_PT_TABLA_HEAD, cellPadding: 1.8, minCellHeight: MIN_ALTO_FILA_HEAD },
+    alternateRowStyles: { fillColor: PDF_GRIS_FILA },
+    theme: "plain",
+    // La línea amarilla va debajo de la 2da fila de encabezado (Peq./Gra.)
+    // -- la columna ancla es la ÚLTIMA (nunca la 0 = "Fecha", que tiene
+    // rowSpan:2 y por eso no genera una celda propia en esa fila).
+    didDrawCell: hookLineasTabla(doc, { x, ancho, columnaAncla: totalColumnas - 1, filaHeadConLinea: 1, filaTotal: indiceTotal }),
+    didDrawPage: dibujarEncabezado,
   });
+  return doc.lastAutoTable.finalY;
+}
+
+// Tabla B "EXTRAS POR DÍA" -- Turbos/Colectas en 0 cuando no hay dato,
+// Adicionales/Descuentos en "-" cuando no hay dato (mismo criterio en
+// cualquier cliente, incluso uno sin ningún extra en todo el período: se
+// ve igual, solo que todo en cero/"-").
+function dibujarTablaExtras(doc, { diario, x, y, ancho, dibujarEncabezado }){
+  let totTurbo = 0, totColectas = 0, totAdic = 0, totDesc = 0;
+  const body = diario.map(d => {
+    totTurbo += d.turbo || 0; totColectas += d.colectas || 0; totAdic += d.adicional || 0; totDesc += d.descuento || 0;
+    return [
+      formatearFecha(d.fecha),
+      String(d.turbo || 0),
+      String(d.colectas || 0),
+      d.adicional ? formatearMoneda(d.adicional) : "-",
+      d.descuento ? formatearMoneda(d.descuento) : "-",
+    ];
+  });
+  const estiloTotal = { fontStyle: "bold", fillColor: PDF_DORADO, textColor: PDF_NEGRO };
+  body.push([
+    { content: "TOTAL", styles: { ...estiloTotal, halign: "left" } },
+    { content: String(totTurbo), styles: { ...estiloTotal, halign: "center" } },
+    { content: String(totColectas), styles: { ...estiloTotal, halign: "center" } },
+    { content: totAdic ? formatearMoneda(totAdic) : "-", styles: { ...estiloTotal, halign: "center" } },
+    { content: totDesc ? formatearMoneda(totDesc) : "-", styles: { ...estiloTotal, halign: "center" } },
+  ]);
+  const indiceTotal = body.length - 1;
+
+  doc.autoTable({
+    startY: y,
+    margin: { top: 32, bottom: 14, left: x, right: x },
+    head: [[
+      { content: "Fecha", styles: { halign: "left" } },
+      { content: "Turbos", styles: { halign: "center" } },
+      { content: "Colectas", styles: { halign: "center" } },
+      { content: "Adicionales", styles: { halign: "center" } },
+      { content: "Descuentos", styles: { halign: "center" } },
+    ]],
+    body,
+    columnStyles: { 0: { halign: "left" }, 1: { halign: "center" }, 2: { halign: "center" }, 3: { halign: "center" }, 4: { halign: "center" } },
+    styles: { font: "helvetica", fontSize: PDF_PT_TABLA_CUERPO, cellPadding: 1.8, minCellHeight: MIN_ALTO_FILA, textColor: PDF_NEGRO, lineWidth: 0 },
+    headStyles: { fillColor: PDF_NEGRO, textColor: PDF_BLANCO, fontStyle: "bold", fontSize: PDF_PT_TABLA_HEAD, cellPadding: 1.8, minCellHeight: MIN_ALTO_FILA_HEAD },
+    alternateRowStyles: { fillColor: PDF_GRIS_FILA },
+    theme: "plain",
+    didDrawCell: hookLineasTabla(doc, { x, ancho, columnaAncla: 4, filaTotal: indiceTotal }),
+    didDrawPage: dibujarEncabezado,
+  });
+  return doc.lastAutoTable.finalY;
+}
+
+export async function generarPdfLiquidacion({ cliente, servicio, fechaInicio, fechaFin, filasResumen, filasDetalle, filasExtras, totalPaquetes, montoAPagar, accion }){
+  const { jsPDF } = window.jspdf;
+  // Formato vertical -- si el cliente tiene muchas zonas o el período es
+  // largo (ej. mensuales de Fulfillment), autoTable sigue el salto de
+  // página solo, nunca recorta contenido ni reduce letra para que entre.
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const anchoPagina = doc.internal.pageSize.getWidth();
+  const altoPaginaDoc = doc.internal.pageSize.getHeight();
+  const MARGEN = 10;
+  const Y_INICIAL_PAGINA = 32;
+  const MARGEN_INFERIOR = 14;
+  const anchoContenido = anchoPagina - MARGEN * 2;
+  // "Fulfillment" (Almacenamiento/Armado) no es una zona de envíos -- se
+  // excluye acá igual que "Extras", para que no aparezca como una columna
+  // Peq./Gra. más (siempre en cero) en la tabla "Envíos por día".
+  const zonas = agruparFilasResumen(filasResumen || []).filter(g => g.grupo !== "Extras" && g.grupo !== "Fulfillment").map(g => g.grupo);
+  const logo = await cargarLogoPdf();
+  const dibujarEncabezado = () => dibujarMarcoPagina(doc, logo, MARGEN, anchoContenido);
+
+  dibujarEncabezado();
+  let y = Y_INICIAL_PAGINA;
+
+  // Pedido 2026-12-13 (5ta vuelta): el espacio ANTES de cada título de
+  // sección tiene que alcanzar para su propio ascendente (12pt bold) sin
+  // quedar pegado a la tabla de arriba -- antes la separación entre tabla
+  // A y B media literal "20px" (5mm) y el título quedaba encima de la
+  // grilla. Un solo valor consistente para las 3 secciones.
+  const SEPARACION_SECCION = 9;
+
+  // ---- Tarjeta del cliente ----
+  y = dibujarTarjetaCliente(doc, { cliente, servicio, fechaInicio, fechaFin, totalPaquetes, montoAPagar, x: MARGEN, y, ancho: anchoContenido });
+  y += SEPARACION_SECCION;
+
+  // ---- RESUMEN POR ZONAS Y EXTRAS ----
+  const grupos = agruparFilasResumen(filasResumen || []);
+  const cantFilasResumen = grupos.reduce((acc, g) => acc + g.filas.length, 0) + 1 /* TOTAL */;
+  y = asegurarSeccionEntera(doc, { y, alturaEstimada: estimarAltoTabla(cantFilasResumen, 1) + 10, altoPaginaDoc, margenInferior: MARGEN_INFERIOR, dibujarEncabezado, yInicialPagina: Y_INICIAL_PAGINA });
+  doc.setTextColor(...PDF_NEGRO); doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_TITULO_SECCION);
+  doc.text("RESUMEN POR ZONAS Y EXTRAS", MARGEN, y);
+  y += 6;
+  y = dibujarTablaResumen(doc, { filasResumen, totalPaquetes, montoAPagar, x: MARGEN, y, ancho: anchoContenido, dibujarEncabezado });
+  y += SEPARACION_SECCION;
+
+  // ---- ENVÍOS POR DÍA / EXTRAS POR DÍA (tablas separadas) ----
+  const diario = armarDetalleDiarioPdf(filasDetalle || [], filasExtras || [], zonas, fechaInicio, fechaFin);
+  // Pedido 2026-12-13: un día sin ningún movimiento real (todo en cero) no
+  // se muestra -- se filtra de forma INDEPENDIENTE para cada tabla, porque
+  // un día puede tener envíos sin extras (o al revés) en el mismo período.
+  const diarioEnvios = diario.filter(d => d.totalPaquetes > 0);
+  const diarioExtras = diario.filter(d => (d.turbo || 0) > 0 || (d.colectas || 0) > 0 || (d.adicional || 0) > 0 || (d.descuento || 0) > 0);
+
+  const cantFilasEnvios = diarioEnvios.length + 1;
+  y = asegurarSeccionEntera(doc, { y, alturaEstimada: estimarAltoTabla(cantFilasEnvios, 2) + 10, altoPaginaDoc, margenInferior: MARGEN_INFERIOR, dibujarEncabezado, yInicialPagina: Y_INICIAL_PAGINA });
+  doc.setTextColor(...PDF_NEGRO); doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_TITULO_SECCION);
+  doc.text("ENVÍOS POR DÍA", MARGEN, y);
+  y += 6;
+  y = dibujarTablaEnvios(doc, { diario: diarioEnvios, zonas, x: MARGEN, y, ancho: anchoContenido, dibujarEncabezado });
+  y += SEPARACION_SECCION;
+
+  const cantFilasExtras = diarioExtras.length + 1;
+  y = asegurarSeccionEntera(doc, { y, alturaEstimada: estimarAltoTabla(cantFilasExtras, 1) + 10, altoPaginaDoc, margenInferior: MARGEN_INFERIOR, dibujarEncabezado, yInicialPagina: Y_INICIAL_PAGINA });
+  doc.setTextColor(...PDF_NEGRO); doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_TITULO_SECCION);
+  doc.text("EXTRAS POR DÍA", MARGEN, y);
+  y += 6;
+  dibujarTablaExtras(doc, { diario: diarioExtras, x: MARGEN, y, ancho: anchoContenido, dibujarEncabezado });
+
+  // ---- Pie de página en una pasada final -- recién acá se conoce el total
+  // de páginas, necesario para "Página X de Y" ----
+  const totalPaginas = doc.internal.getNumberOfPages();
+  for(let p = 1; p <= totalPaginas; p++){
+    doc.setPage(p);
+    doc.setFontSize(PDF_PT_ETIQUETA); doc.setTextColor(...PDF_GRIS_TEXTO); doc.setFont(undefined, "normal");
+    doc.text(`Mercado Packs · Liquidación ${tituloTexto(cliente) || ""}`, MARGEN, altoPaginaDoc - 7);
+    doc.text(`Página ${p} de ${totalPaginas}`, anchoPagina - MARGEN, altoPaginaDoc - 7, { align: "right" });
+  }
 
   const nombreArchivo = `Liquidacion ${tituloTexto(cliente) || ""} ${fechaInicio} a ${fechaFin}.pdf`;
   if(accion === "descargar") doc.save(nombreArchivo);

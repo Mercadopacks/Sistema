@@ -9,7 +9,7 @@ import { fechaART, lunesDeSemana } from "../core/fechas.js";
 import { navegarA } from "../core/navegacion.js";
 import { abmCordones } from "../admin/abm-simple.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
-import { montarVistaLiquidacion, renderResumenLiquidacion, cargarFilasDetalle, generarPdfLiquidacion } from "../ui/liquidacion-vista.js";
+import { montarVistaLiquidacion, renderResumenLiquidacion, cargarFilasDetalle, generarPdfLiquidacion, cargarExtrasPorDiaLiquidacion } from "../ui/liquidacion-vista.js";
 
 // Bug real 2026-11-26 (seguimiento): "Monto total a pagar" y las
 // tarjetas de resumen salían de 2 consultas SQL independientes
@@ -423,11 +423,37 @@ async function asegurarVistaLiqClienteMontada(){
 
 async function abrirOGenerarPdf(accion){
   const periodo = liquidacionClienteAbriendo;
-  if(!periodo || !periodo.matrizFilas) return;
+  if(!periodo) return;
+  if(periodo.cargaInicial) await periodo.cargaInicial;
+  if(!periodo.matrizFilas) return;
+  const filasExtras = await cargarExtrasPorDiaLiquidacion(periodo.did_cliente, periodo.fecha_inicio, periodo.fecha_fin);
+  // Bug real 2026-12-13: el panel "Servicio de Fulfillment" (Almacenamiento/
+  // Armado Última Milla/Armado Correo, ver renderResumenMatrizLiquidacion)
+  // se arma 100% en pantalla porque sus cantidades no salen de
+  // resumen_matriz_liquidacion_cliente() (pallets y envíos por Correo se
+  // cargan a mano, no de Lightdata) -- nunca llegaba al PDF, que solo
+  // recibía periodo.matrizFilas. Se arman acá las mismas 3 filas, con la
+  // misma cuenta que usa la pantalla, como un grupo "Fulfillment" más
+  // dentro del resumen que recibe el PDF.
+  let filasResumen = periodo.matrizFilas;
+  if(periodo.tipo_servicio === "fulfillment"){
+    const t = totalesDesdeMatriz(periodo.matrizFilas);
+    const precioDespacho = periodo.precioDespacho || 0;
+    const precioDeposito = periodo.precioDeposito || 0;
+    const cantidadDespachoUltimaMilla = (t.cantidad_envios || 0) + (t.cantidad_turbo || 0);
+    const cantidadCorreo = periodo.cantidadCorreo || 0;
+    const pallets = periodo.pallets || 0;
+    filasResumen = [
+      ...periodo.matrizFilas,
+      { grupo: "Fulfillment", item: "Almacenamiento (pallets)", cantidad: pallets, precio: precioDeposito, monto: pallets * precioDeposito, orden: 500 },
+      { grupo: "Fulfillment", item: "Armado (Última Milla)", cantidad: cantidadDespachoUltimaMilla, precio: precioDespacho, monto: cantidadDespachoUltimaMilla * precioDespacho, orden: 501 },
+      { grupo: "Fulfillment", item: "Armado (Correo)", cantidad: cantidadCorreo, precio: precioDespacho, monto: cantidadCorreo * precioDespacho, orden: 502 },
+    ];
+  }
   await generarPdfLiquidacion({
     cliente: periodo.cliente, servicio: periodo.tipo_servicio,
     fechaInicio: periodo.fecha_inicio, fechaFin: periodo.fecha_fin,
-    filasResumen: periodo.matrizFilas, filasDetalle: periodo.detalleFilas || [],
+    filasResumen, filasDetalle: periodo.detalleFilas || [], filasExtras,
     totalPaquetes: document.getElementById("liq-cliente-total-paquetes").textContent,
     montoAPagar: periodo.montoTotalCalculado, accion,
   });
@@ -488,7 +514,15 @@ async function abrirPantallaLiquidacionCliente(periodo){
   // paralelo — un render final (después de que las 2 terminaron) evita
   // que uno pinte antes de que el otro esté listo, sin importar el orden
   // en que resuelvan.
-  await Promise.all([cargarConfigPreciosLiquidacion(), cargarResumenMatrizLiquidacion(), cargarDetalleItemizadoLiquidacion()]);
+  // Bug real 2026-12-13: el resumen (12 filas) y el detalle itemizado
+  // (miles de filas en clientes grandes, ej. Mix Store) corren en paralelo
+  // pero NO tardan lo mismo -- si se pide el PDF (abrirOGenerarPdf) antes
+  // de que el detalle termine, periodo.detalleFilas todavía es undefined y
+  // "Envíos por día" sale en cero aunque el resumen ya tenga datos
+  // correctos. Guardar la promesa acá para que abrirOGenerarPdf pueda
+  // esperarla, sin importar cuándo se apriete "Descargar".
+  periodo.cargaInicial = Promise.all([cargarConfigPreciosLiquidacion(), cargarResumenMatrizLiquidacion(), cargarDetalleItemizadoLiquidacion()]);
+  await periodo.cargaInicial;
   renderResumenMatrizLiquidacion();
 }
 
