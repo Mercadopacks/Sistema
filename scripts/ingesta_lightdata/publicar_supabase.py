@@ -193,10 +193,26 @@ def main():
     df = cargar_export(ruta)
     print(f"{len(df)} filas en el export crudo.")
 
+    # Pedido 2026-12-13: la corrida de madrugada (ventana 21:00-01:00 ART,
+    # ver cron en .github/workflows/publicar_supabase.yml) a veces trae un
+    # export legítimamente VACÍO de LightData -- típicamente justo después
+    # de medianoche ART, cuando FECHA_DESCARGA ya pasó al día nuevo y
+    # todavía no entró ningún envío. Antes esto se trataba igual que
+    # cualquier otra falla (exit code 1, corrida marcada en rojo en
+    # Actions) aunque no hay nada roto: el archivo se descargó bien, solo
+    # que no había datos para esa fecha/hora. Se distingue de una falla
+    # real: si el export tiene 0 filas de entrada, no es un error (no hay
+    # nada que subir, listo); si en cambio TIENE filas pero ninguna trae
+    # un "ID (Interno)" válido, eso sí es sospechoso (cambió el formato
+    # del export, o se leyó mal el archivo) y se sigue tratando como falla.
+    if len(df) == 0:
+        print("El export vino vacío -- no hay envíos para la fecha/hora consultada (esperable en la franja de madrugada). No es un error, no hay nada para subir.")
+        return
+
     filas = construir_filas(df)
     print(f"{len(filas)} filas válidas (con ID (Interno)) para subir a Supabase.")
     if not filas:
-        sys.exit("Nada para subir.")
+        sys.exit("El export tenía filas pero ninguna con ID (Interno) válido -- revisar si cambió el formato de LightData.")
 
     filas_contacto = construir_filas_contacto(df)
 
