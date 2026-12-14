@@ -1281,8 +1281,16 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   });
 
   function abrirEdicionFallido(idInterno, idSeg){
+    // Bug real 2026-12-14: `idSeg` llega del dataset del botón (siempre
+    // string, ej. "42"), pero `f.seguimiento.id` es un número (bigint de
+    // la base) -- la comparación estricta `42 === "42"` siempre daba
+    // false para CUALQUIER caso que ya tuviera una fila en
+    // fallidos_seguimiento (la inmensa mayoría de los "pendientes" ya
+    // tiene una, aunque sea con estatus "pendiente"), así que `fila`
+    // quedaba undefined y el modal nunca abría -- a cualquier usuario,
+    // no por un tema de permisos.
     const fila = stateFallidos.filas.find(f =>
-      f.envio.id_interno === idInterno && (f.seguimiento ? f.seguimiento.id : "") === idSeg
+      f.envio.id_interno === idInterno && String(f.seguimiento ? f.seguimiento.id : "") === String(idSeg)
     );
     if(!fila) return;
     abrirModalAbm(`Caso: ${fila.envio.tracking || idInterno}`, [

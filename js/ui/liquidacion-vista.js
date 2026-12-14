@@ -11,7 +11,7 @@
 // el botón de "Vista previa PDF" (pedido explícito, solo queda Descargar).
 import { sb } from "../core/supabase.js";
 import { formatearFecha, formatearMoneda, tituloTexto } from "../core/formato.js";
-import { crearComboGenerico, agregarOpcionesCombo } from "./combos.js";
+import { crearComboGenerico, agregarOpcionesCombo, crearPopoverGenerico } from "./combos.js";
 
 // ===================== Tarjetas de resumen (zonas + extras) =====================
 
@@ -135,7 +135,18 @@ export function renderResumenLiquidacion(prefijo, filasResumen){
 
 // ===================== Detalle: buscador + filtros + paginación (client-side) =====================
 
-const COLUMNAS_DETALLE = ["N°", "Fecha", "Tipo", "Cuenta", "ID Venta", "Dirección", "Localidad", "Zona", "Tamaño", "Importe"];
+const COLUMNAS_DETALLE = ["N°", "Fecha", "Tipo", "Cuenta", "ID Venta", "Dirección", "Localidad", "Zona", "Tamaño", "Detalle", "Importe"];
+
+// Pedido 2026-12-14: el filtro "Tipo" pasa a ser el CONCEPTO general
+// (Envío/Turbo/Adicional/Descuento, que ya trae así detalle_liquidacion_
+// cliente() desde la migración 2026-12-14) -- el nombre puntual del
+// extra (ej. "Fletes", "Descuento por paquete perdido o extraviado") se
+// mostró antes ACÁ, mezclado con la categoría, y ahora se muestra aparte
+// en la columna "Detalle" de la grilla (ver renderDetalle). Solo cambia
+// la ETIQUETA mostrada en el combo -- el valor que se compara para
+// filtrar sigue siendo el singular que ya trae la base, igual criterio
+// que "Envío"/"Turbo".
+const ETIQUETA_TIPO_DETALLE = { "Envío": "Envíos", "Turbo": "Turbos", "Adicional": "Adicionales", "Descuento": "Descuentos" };
 const BADGES_ZONA = ["negro", "dorado", "gris", "azul", "verde"];
 
 export function crearEstadoDetalle(){
@@ -181,7 +192,7 @@ function repoblarComboTipo(prefijo, estado){
       <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Tipo: Todos</button>
       <ul class="combo-filtro-lista" role="listbox" hidden>
         <li data-valor="" aria-selected="true">Todos</li>
-        ${tipos.map(t => `<li data-valor="${t}">${t}</li>`).join("")}
+        ${tipos.map(t => `<li data-valor="${t}">${ETIQUETA_TIPO_DETALLE[t] || t}</li>`).join("")}
       </ul>
     </div>
   `;
@@ -211,7 +222,7 @@ function renderDetalle(prefijo, estado){
   const conColumnaOpciones = estado.conEdicion && !estado.soloLectura;
   const thOpciones = document.getElementById(`${prefijo}-th-opciones`);
   if(thOpciones) thOpciones.hidden = !conColumnaOpciones;
-  const colspan = 10 + (conColumnaOpciones ? 1 : 0);
+  const colspan = 11 + (conColumnaOpciones ? 1 : 0);
   // Solo Envío/Turbo tienen un envío real detrás para corregir -- las
   // filas de Extras (Adicionales/Descuentos/Colectas) no.
   const puedeEditarFila = f => conColumnaOpciones && (f.tipo === "Envío" || f.tipo === "Turbo");
@@ -228,6 +239,7 @@ function renderDetalle(prefijo, estado){
           <td>${tituloTexto(f.localidad) || "—"}</td>
           <td>${f.zona ? `<span class="badge-zona-detalle ${colorZona(f.zona, ordenZonas)}">${f.zona}</span>` : "—"}</td>
           <td>${f.tamano || "—"}</td>
+          <td>${f.detalle || "—"}</td>
           <td class="col-num">${formatearMoneda(f.monto)}</td>
           ${conColumnaOpciones ? `<td class="col-num">${puedeEditarFila(f) ? `
             <button type="button" class="btn-icono-chico editar" data-id-interno="${f.id_interno || ""}" title="Corregir cordón/tamaño"><i data-lucide="pencil"></i></button>
@@ -241,9 +253,6 @@ function renderDetalle(prefijo, estado){
     total ? `Mostrando ${desdeFila}–${hastaFila} de ${total} registros` : "Sin registros para este filtro.";
   document.getElementById(`${prefijo}-btn-detalle-anterior`).disabled = estado.pagina <= 0;
   document.getElementById(`${prefijo}-btn-detalle-siguiente`).disabled = estado.pagina >= totalPaginas - 1;
-  const btnLimpiar = document.getElementById(`${prefijo}-btn-detalle-limpiar`);
-  const hayFiltro = !!(estado.busqueda || estado.fecha || estado.zona || estado.tamano || estado.tipo);
-  btnLimpiar.hidden = !hayFiltro;
 
   // Bug real 2026-11-25 (5ta vuelta): el chip de cantidad contaba TODAS
   // las filas del detalle (envíos + turbos + colectas + adicionales +
@@ -290,6 +299,12 @@ export function cargarFilasDetalle(prefijo, estado, filas){
 
 // Engancha los controles UNA SOLA VEZ (se llama desde montarVistaLiquidacion).
 function vincularDetalle(prefijo, estado, zonasDisponibles){
+  // Pedido 2026-12-14: Fecha/Tipo/Zona/Tamaño dejan de mostrarse como 4
+  // combos sueltos uno al lado del otro -- se unifican en el mismo botón
+  // "Filtrar" (crearPopoverGenerico) que usa el resto de la plataforma.
+  // Ese popover agrega SOLO (ver agregarLimpiarFiltros en combos.js) su
+  // propio "Limpiar filtros" -- ya no hace falta el botón manual de antes.
+  crearPopoverGenerico(`${prefijo}-popover-filtros-detalle`);
   let debounce = null;
   document.getElementById(`${prefijo}-detalle-buscar`).addEventListener("input", (e)=>{
     estado.busqueda = e.target.value.trim();
@@ -315,9 +330,6 @@ function vincularDetalle(prefijo, estado, zonasDisponibles){
   document.getElementById(`${prefijo}-btn-detalle-siguiente`).addEventListener("click", ()=>{
     const totalPaginas = Math.max(1, Math.ceil(estado.filtradas.length / estado.tamanoPagina));
     if(estado.pagina >= totalPaginas - 1) return; estado.pagina++; renderDetalle(prefijo, estado);
-  });
-  document.getElementById(`${prefijo}-btn-detalle-limpiar`).addEventListener("click", ()=>{
-    cargarFilasDetalle(prefijo, estado, estado.filas);
   });
   // Delegado una sola vez acá (no en renderDetalle, que se llama en cada
   // filtro/página) -- igual criterio que el resto de los listeners de esta
@@ -405,27 +417,41 @@ export function montarVistaLiquidacion(contenedorId, prefijo, opciones){
       </div>
       <div class="buscar-mas-filtrar" style="margin-bottom:10px;">
         <input id="${prefijo}-detalle-buscar" class="buscador" placeholder="Buscar por dirección, localidad o N°…" />
-        <div class="combo-filtro" id="${prefijo}-combo-fecha">
-          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Fecha: Todas</button>
-          <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Todas</li></ul>
+        <div class="combo-filtro" id="${prefijo}-popover-filtros-detalle">
+          <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">
+            <i data-lucide="sliders-horizontal"></i>Filtrar
+          </button>
+          <div class="panel-filtros-ruta" hidden>
+            <div class="panel-filtros-ruta-campo">Fecha
+              <div class="combo-filtro" id="${prefijo}-combo-fecha">
+                <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Fecha: Todas</button>
+                <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Todas</li></ul>
+              </div>
+            </div>
+            <div class="panel-filtros-ruta-campo">Tipo
+              <div class="combo-filtro" id="${prefijo}-combo-tipo">
+                <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Tipo: Todos</button>
+                <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Todos</li></ul>
+              </div>
+            </div>
+            <div class="panel-filtros-ruta-campo">Zona
+              <div class="combo-filtro" id="${prefijo}-combo-zona">
+                <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Zona</button>
+                <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Todas</li></ul>
+              </div>
+            </div>
+            <div class="panel-filtros-ruta-campo">Tamaño
+              <div class="combo-filtro" id="${prefijo}-combo-tamano">
+                <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Tamaño</button>
+                <ul class="combo-filtro-lista" role="listbox" hidden>
+                  <li data-valor="" aria-selected="true">Todos</li>
+                  <li data-valor="Pequeños">Pequeños</li>
+                  <li data-valor="Grandes">Grandes</li>
+                </ul>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="combo-filtro" id="${prefijo}-combo-tipo">
-          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Tipo: Todos</button>
-          <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Todos</li></ul>
-        </div>
-        <div class="combo-filtro" id="${prefijo}-combo-zona">
-          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Zona</button>
-          <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Todas</li></ul>
-        </div>
-        <div class="combo-filtro" id="${prefijo}-combo-tamano">
-          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Tamaño</button>
-          <ul class="combo-filtro-lista" role="listbox" hidden>
-            <li data-valor="" aria-selected="true">Todos</li>
-            <li data-valor="Pequeños">Pequeños</li>
-            <li data-valor="Grandes">Grandes</li>
-          </ul>
-        </div>
-        <button type="button" class="btn-filtrar" id="${prefijo}-btn-detalle-limpiar" hidden><i data-lucide="x"></i>Limpiar filtros</button>
       </div>
       <div class="tabla-scroll">
         <table class="tabla-detalle-liquidacion">

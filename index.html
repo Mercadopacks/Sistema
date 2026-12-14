@@ -3086,24 +3086,6 @@
         <input type="text" inputmode="decimal" id="extra-liquidacion-importe" class="cel-input input-moneda" placeholder="$ 0,00" />
       </label>
 
-      <!-- Visible solo si el tipo elegido tiene requiere_envio=true (ej.
-           "Descuento por paquete perdido/extraviado") — se busca por
-           tracking o ID de venta, siempre dentro de los envíos del
-           cliente ya elegido arriba. -->
-      <div id="extra-liquidacion-campo-envio" hidden class="campo-span-completo">
-        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="package-search"></i>Envío (tracking o ID de venta)</span>
-          <input type="text" id="extra-liquidacion-buscar-envio" class="cel-input" placeholder="Escribí y presioná Enter…" />
-        </label>
-        <div id="extra-liquidacion-envio-resultado" style="margin-top:6px;"></div>
-      </div>
-
-      <!-- Visible si el tipo NO requiere envío (ej. "Adicional por flete"). -->
-      <div id="extra-liquidacion-campo-direccion" hidden class="campo-span-completo">
-        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="map-pin"></i>Dirección</span>
-          <input type="text" id="extra-liquidacion-direccion" class="cel-input" />
-        </label>
-      </div>
-
       <label class="modal-abm-label campo-span-completo"><span class="label-con-icono"><i data-lucide="message-square"></i>Observaciones</span>
         <input type="text" id="extra-liquidacion-observaciones" class="cel-input" />
       </label>

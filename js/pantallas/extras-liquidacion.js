@@ -180,7 +180,6 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
   // ----- Modal compartido de carga/edición -----
   let extraLiquidacionModoActivo = "cliente";
   let extraLiquidacionEditandoId = null;
-  let extraLiquidacionEnvioSeleccionado = null; // { id_interno, tracking, id_venta_ml }
   let extraLiquidacionOnGuardado = null; // callback(filaGuardada) de la pantalla que abrió el modal
 
   // Repuebla el combo de Concepto según Signo elegido + modo activo
@@ -214,69 +213,17 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
     cont.dataset.valorActual = "";
     crearComboGenerico("combo-extra-liquidacion-tipo", (valor)=>{
       document.getElementById("combo-extra-liquidacion-tipo").dataset.valorActual = valor;
-      actualizarCamposSegunTipoExtra();
     });
-  }
-
-  function tipoExtraSeleccionado(){
-    const valor = document.getElementById("combo-extra-liquidacion-tipo").dataset.valorActual;
-    return (abmTiposExtra.obtenerActivosConId(extraLiquidacionModoActivo) || []).find(t => String(t.valor) === String(valor));
-  }
-
-  function actualizarCamposSegunTipoExtra(){
-    const tipo = tipoExtraSeleccionado();
-    // Pedido 2026-11-24: Dirección ya NO es "lo que se muestra cuando no
-    // pide envío" — es su propio flag (requiere_direccion), para que un
-    // concepto que no es envío NI flete (ej. "Adelanto" de un repartidor)
-    // no muestre ningún campo de más.
-    document.getElementById("extra-liquidacion-campo-envio").hidden = !(tipo && tipo.requiereEnvio);
-    document.getElementById("extra-liquidacion-campo-direccion").hidden = !(tipo && tipo.requiereDireccion);
-  }
-
-  async function buscarEnvioParaExtra(texto){
-    const cont = document.getElementById("extra-liquidacion-envio-resultado");
-    if(!texto){ return; }
-    const b = texto.replace(/[%,]/g, "");
-    let q = sb.from("envios").select("id_interno,tracking,id_venta_ml,fecha_mercadopacks,cadete")
-      .or(`tracking.ilike.%${b}%,id_venta_ml.ilike.%${b}%`)
-      .order("fecha_mercadopacks", { ascending: false })
-      .limit(8);
-    if(extraLiquidacionModoActivo === "cliente"){
-      const didCliente = Number(document.getElementById("combo-extra-liquidacion-cliente").dataset.valorActual);
-      if(!didCliente){ cont.innerHTML = `<p class="sin-datos">Elegí primero el cliente.</p>`; return; }
-      q = q.eq("did_cliente", didCliente);
-    }
-    const { data, error } = await q;
-    if(error){ console.error("Error buscando envíos:", error); cont.innerHTML = `<p class="sin-datos">Error buscando.</p>`; return; }
-    if(!data || !data.length){ cont.innerHTML = `<p class="sin-datos">Sin resultados.</p>`; return; }
-    cont.innerHTML = `<div class="lista-multiselect" style="max-height:160px;">${data.map(e => `
-      <div class="picking-item" style="cursor:pointer;" data-id="${e.id_interno}" data-tracking="${e.tracking || ""}" data-venta="${e.id_venta_ml || ""}">
-        ${e.tracking || "—"} ${e.id_venta_ml ? `· venta ${e.id_venta_ml}` : ""} <span class="texto-muted">(${formatearFecha(e.fecha_mercadopacks)})</span>
-      </div>
-    `).join("")}</div>`;
-  }
-
-  function seleccionarEnvioParaExtra(idInterno, tracking, idVenta){
-    extraLiquidacionEnvioSeleccionado = { id_interno: idInterno, tracking, id_venta_ml: idVenta };
-    document.getElementById("extra-liquidacion-envio-resultado").innerHTML = `
-      <div class="picking-item ok">Elegido: ${tracking || idVenta || idInterno}
-        <button type="button" class="btn-icono-chico" id="btn-quitar-envio-extra" title="Elegir otro"><i data-lucide="x"></i></button>
-      </div>`;
-    lucide.createIcons();
   }
 
   function abrirModalExtraLiquidacionCompartido(modo, fila){
     extraLiquidacionEditandoId = fila ? fila.id : null;
-    extraLiquidacionEnvioSeleccionado = null;
     const esCliente = modo === "cliente";
 
     document.getElementById("modal-extra-liquidacion-titulo").textContent = fila ? "Editar extra/descuento" : "Agregar extra/descuento";
     document.getElementById("extra-liquidacion-fecha").value = fila ? fila.fecha : fechaART(0);
-    document.getElementById("extra-liquidacion-direccion").value = fila ? (fila.direccion || "") : "";
     document.getElementById("extra-liquidacion-observaciones").value = fila ? (fila.observaciones || "") : "";
     document.getElementById("extra-liquidacion-importe").value = formatearMoneda(fila ? fila.importe : null);
-    document.getElementById("extra-liquidacion-envio-resultado").innerHTML = "";
-    document.getElementById("extra-liquidacion-buscar-envio").value = "";
 
     document.getElementById("extra-liquidacion-campo-cliente").hidden = !esCliente;
     document.getElementById("extra-liquidacion-campo-repartidor").hidden = esCliente;
@@ -312,32 +259,9 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
     if(tipoObj) comboTipo.querySelector(".combo-filtro-btn").textContent = tipoObj.texto;
     comboTipo.querySelectorAll("li").forEach(li => li.setAttribute("aria-selected", String(li.dataset.valor === String(tipoActual))));
 
-    actualizarCamposSegunTipoExtra();
-    if(fila && fila.envios){
-      const envio = envioDeExtra(fila);
-      if(envio) seleccionarEnvioParaExtra(fila.envio_id_interno, envio.tracking, envio.id_venta_ml);
-    }
-
     document.getElementById("modal-extra-liquidacion").hidden = false;
   }
 
-  document.getElementById("extra-liquidacion-buscar-envio").addEventListener("keypress", (e)=>{
-    if(e.key !== "Enter") return;
-    e.preventDefault();
-    buscarEnvioParaExtra(e.target.value.trim());
-  });
-  document.getElementById("extra-liquidacion-envio-resultado").addEventListener("click", (e)=>{
-    const item = e.target.closest("[data-id]");
-    if(item){
-      seleccionarEnvioParaExtra(item.dataset.id, item.dataset.tracking, item.dataset.venta);
-      return;
-    }
-    if(e.target.closest("#btn-quitar-envio-extra")){
-      extraLiquidacionEnvioSeleccionado = null;
-      document.getElementById("extra-liquidacion-envio-resultado").innerHTML = "";
-      document.getElementById("extra-liquidacion-buscar-envio").value = "";
-    }
-  });
   document.getElementById("modal-extra-liquidacion").addEventListener("focusout", (e)=>{
     if(e.target.id === "extra-liquidacion-importe") e.target.value = formatearMoneda(parsearMoneda(e.target.value));
   });
@@ -356,21 +280,18 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
     const tipoId = Number(document.getElementById("combo-extra-liquidacion-tipo").dataset.valorActual) || null;
     const fecha = document.getElementById("extra-liquidacion-fecha").value;
     const importe = parsearMoneda(document.getElementById("extra-liquidacion-importe").value);
-    const tipo = tipoExtraSeleccionado();
 
     if(!entidadId || !tipoId || !fecha || importe == null){
       await mostrarAviso(`Completá fecha, ${esCliente ? "cliente" : "repartidor"}, tipo e importe.`);
       return;
     }
-    if(tipo && tipo.requiereEnvio && !extraLiquidacionEnvioSeleccionado){
-      await mostrarAviso("Este tipo requiere elegir un envío.");
-      return;
-    }
 
+    // Pedido 2026-12-14 (simplificación del paso): este modal ya no
+    // captura envío/dirección -- se sacan del payload (no se mandan en
+    // null a la fuerza) para no pisar el dato histórico de una fila
+    // vieja que sí los tenía cargados, si se la edita desde acá.
     const payload = {
       fecha, [campoEntidadPara(modo)]: entidadId, tipo_extra_id: tipoId, importe,
-      envio_id_interno: tipo && tipo.requiereEnvio ? extraLiquidacionEnvioSeleccionado.id_interno : null,
-      direccion: tipo && tipo.requiereDireccion ? (document.getElementById("extra-liquidacion-direccion").value.trim() || null) : null,
       observaciones: document.getElementById("extra-liquidacion-observaciones").value.trim() || null,
     };
 
