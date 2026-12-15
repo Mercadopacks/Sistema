@@ -108,7 +108,10 @@
      scrolleaba todo junto (sidebar incluido) en vez de scrollear solo el
      contenido (bug real reportado 2026-11-16). Ver #contenido y main más
      abajo para el scroll interno real. */
-  html, body{height:100%;}
+  /* RWD regla general (ver CLAUDE.md "Responsive"): nunca debe aparecer
+     scroll horizontal de toda la página -- cada contenedor ancho (tabla,
+     fila de tarjetas) scrollea por sí mismo, no el body entero. */
+  html, body{height:100%; overflow-x:hidden;}
   #app-view{display:flex; height:100vh; overflow:hidden; opacity:0; transition:opacity .2s ease;}
   #app-view.visible{opacity:1;}
 
@@ -149,6 +152,33 @@
     overflow:hidden; height:100%;
   }
   .sidebar.colapsado{width:var(--sidebar-w-colapsado);}
+
+  /* RWD (ver CLAUDE.md "Responsive"): bajo 768px el sidebar deja de ser
+     una columna fija que empuja el contenido -- pasa a ser un panel
+     superpuesto (overlay) oculto por defecto, con un backdrop oscuro
+     detrás. El botón hamburguesa (#sidebar-toggle) sigue siendo el mismo;
+     la diferencia de comportamiento según el ancho se resuelve en JS
+     (ver "Sidebar: navegación + colapsar"), no acá, para no duplicar el
+     breakpoint en dos lugares. */
+  @media (max-width: 768px){
+    .sidebar{
+      position:fixed; inset:0 auto 0 0; z-index:45; width:var(--sidebar-w);
+      transform:translateX(-100%); transition:transform .2s ease;
+    }
+    .sidebar.abierto-mobile{transform:translateX(0);}
+    /* En mobile el sidebar nunca queda en el modo "rail de íconos" de
+       desktop -- o está totalmente oculto, o totalmente desplegado. */
+    .sidebar.colapsado{width:var(--sidebar-w);}
+    .sidebar.colapsado .sidebar-header img,
+    .sidebar.colapsado .sidebar-header .marca-bloque{display:flex;}
+    .sidebar.colapsado .nav-item .texto,
+    .sidebar.colapsado .nav-group-label .texto,
+    .sidebar.colapsado .nav-group-label .chevron{display:unset;}
+  }
+  #sidebar-backdrop{
+    display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:44;
+  }
+  #sidebar-backdrop.visible{display:block;}
 
   .sidebar-header{
     display:flex; align-items:center; gap:12px; padding:0 16px;
@@ -274,6 +304,13 @@
   }
   #contenido header h2{font-size:16px; margin:0; font-weight:700;}
   .header-titulo{display:flex; align-items:center; gap:10px;}
+  /* RWD (ver CLAUDE.md "Responsive"): oculto en desktop -- el sidebar ya
+     está siempre visible (fijo o colapsado a rail), este botón solo tiene
+     sentido cuando el sidebar es un overlay oculto (mobile). */
+  .btn-sidebar-toggle-mobile{display:none;}
+  @media (max-width: 768px){
+    .btn-sidebar-toggle-mobile{display:flex;}
+  }
   .header-titulo svg{width:19px; height:19px; color:var(--negro);}
   /* Bug real 2026-11-24: ".header-titulo svg" de arriba (selector por
      descendiente) también alcanzaba al ícono DENTRO del botón "Volver"
@@ -286,7 +323,47 @@
     display:flex; align-items:center; gap:7px; font-size:13px; color:#555; font-weight:600;
   }
   .usuario-logueado svg{width:16px; height:16px; color:#888;}
-  main{max-width:1500px; margin:0 auto; padding:24px 28px; flex:1; overflow-y:auto; width:100%; box-sizing:border-box;}
+  /* RWD (ver CLAUDE.md "Responsive"): ancho fluido en vez de una escalera
+     de `max-width` fijos por breakpoint -- crece de forma continua con el
+     ancho de pantalla (sin el hueco vacío a los costados que dejaba el
+     escalón fijo de antes) y el tope de 2200px solo se nota en monitores
+     ultrawide reales. Logrado con PADDING (no `max-width` + `margin:0
+     auto`): bug real 2026-12-15 (laptop) -- con `margin:0 auto`, el
+     navegador deja un hueco vacío FUERA de la caja de `main` entre el
+     borde derecho de `main` (donde vive su propia scrollbar, porque es
+     `main` el que tiene `overflow-y:auto`) y el borde real de la
+     ventana, así que la scrollbar se veía "flotando", no pegada al
+     borde. Con `width:100%` y padding derecho/izquierdo que crece recién
+     pasados los 2200px (`max(28px, calc((100% - 2200px)/2 + 28px))`), la
+     caja de `main` -- y su scrollbar -- llega siempre hasta el borde
+     real de la ventana; el contenido se sigue viendo centrado/acotado
+     igual que antes, el hueco de centrado ahora es PADDING (adentro de
+     la caja que scrollea) en vez de margin (afuera de ella). */
+  /* RWD (ver CLAUDE.md "Responsive"): `overflow-x:hidden` EXPLÍCITO --
+     sin esto, como overflow-y es "auto" acá, la especificación de CSS
+     computa el overflow-x (que nunca se declaraba) también como "auto"
+     en vez de "visible" (regla real, no un detalle menor: si un eje se
+     fija a un valor que no es "visible", el otro eje que quedó en
+     "visible" pasa a computarse como "auto"). Eso convierte a `main` en
+     un contenedor scrolleable horizontalmente: cualquier contenido 1px
+     más ancho de lo esperado, o un `scrollIntoView()` de algún elemento
+     interno (ej. al cambiar de pestaña/chip), puede dejarlo con
+     scrollLeft > 0 -- la pantalla entera se ve "corrida", con el
+     principio de cada línea de texto cortado (bug real reportado
+     2026-12-15, Dashboard de Envíos, reproducible solo después de tocar
+     las pestañas de reportes). Ninguna pantalla necesita que `main`
+     scrollee horizontalmente -- el contenido ancho real (tablas) ya
+     tiene su propio `.tabla-scroll`. */
+  main{
+    width:100%; flex:1; overflow-y:auto; overflow-x:hidden; box-sizing:border-box;
+    padding-top:24px; padding-bottom:24px;
+    padding-left:28px; padding-right:28px;
+    padding-left:max(28px, calc((100% - 2200px) / 2 + 28px));
+    padding-right:max(28px, calc((100% - 2200px) / 2 + 28px));
+  }
+  @media (max-width: 768px){
+    main{padding:16px;}
+  }
   .card{
     background:#fff; border:1px solid var(--borde); border-radius:12px;
     padding:20px; margin-bottom:16px;
@@ -308,6 +385,28 @@
   .config-nav-item:hover{background:var(--fondo);}
   .config-nav-item.activo{background:var(--dorado); border-color:var(--dorado);}
   .config-contenido{flex:1; min-width:0;}
+  /* RWD (ver CLAUDE.md "Responsive"): en mobile, .config-sidebar (220px
+     fijos) le dejaba al contenido real un ancho ridículo (~135px en un
+     iPhone), partiendo cada palabra en su propia línea ("texto alargado",
+     bug real reportado 2026-12-15). Se apila: el submenú pasa a ser una
+     fila de chips que ocupa todo el ancho arriba, y el contenido debajo
+     también a todo el ancho. */
+  @media (max-width: 768px){
+    .config-layout{flex-direction:column; gap:12px;}
+    /* Patrón de franja con scroll horizontal (mismo criterio que
+       ".acciones-icono"/filas de tarjetas anchas en el resto del
+       sistema) en vez de "wrap" con crecimiento automático -- la
+       primera versión (flex-wrap + flex:1 1 auto) deformaba el ancho de
+       cada botón de forma impredecible y cortaba texto (bug real
+       reportado 2026-12-15). Acá cada botón conserva su ancho natural
+       (ninguno crece/encoge) y la fila entera scrollea si no entran
+       todos -- nunca se aprieta ni corta texto. */
+    .config-sidebar{
+      width:100%; position:static; flex-direction:row; flex-wrap:nowrap;
+      gap:8px; overflow-x:auto; padding-bottom:4px;
+    }
+    .config-sidebar .config-nav-item{width:auto; flex:0 0 auto; white-space:nowrap;}
+  }
   .kpis{display:flex; gap:16px; flex-wrap:wrap;}
   .kpi{flex:1; min-width:160px;}
   .kpi .valor{font-size:28px; font-weight:800;}
@@ -321,7 +420,12 @@
      patrón que usa dashboard_logistica.html (ver reglas_de_negocio.md
      seccion 20.9), aplicado acá vía position:sticky en vez del sistema
      de capas del dashboard viejo. */
-  .tabla-scroll{max-height:460px; overflow-y:auto; border:1px solid var(--borde); border-radius:8px;}
+  /* RWD (ver CLAUDE.md "Responsive"): overflow-x:auto acá en la base, no
+     solo en el modificador "-asistencia" -- cualquier tabla que use este
+     wrapper (el patrón establecido para tablas anchas) queda protegida
+     contra desborde horizontal en mobile por defecto, sin tener que
+     acordarse de agregar un modificador extra por pantalla. */
+  .tabla-scroll{max-height:460px; overflow-y:auto; overflow-x:auto; border:1px solid var(--borde); border-radius:8px;}
   /* Pedido 2026-11-24 (2da vuelta): resumen de liquidación rediseñado
      como lo armaría un analista de liquidaciones — por SECCIÓN (una fila
      divisoria por Cordón/Extras/Fulfillment), con su SUBTOTAL al cierre
@@ -661,6 +765,16 @@
      (border-radius:20px) es exclusiva de los chips seleccionables, nunca de
      un campo donde se escribe o se elige un valor. */
   #rango-envios, #fecha-ruta-wrap, .rango-fechas-envios-listado{display:inline-flex; align-items:center; gap:8px;}
+  /* RWD (ver CLAUDE.md "Responsive"): verificado con captura real
+     (qa_capturas_mobile.py) -- un primer intento (flex-wrap acá) dejaba
+     cada fecha en su propia línea, más disperso de lo necesario (bug
+     real reportado 2026-12-15, Envíos: "quedó peor, con 4 líneas"). Cada
+     input de fecha achicado a un ancho fijo chico alcanza para que las
+     2 fechas entren juntas en una sola línea en un celular real. */
+  @media (max-width: 768px){
+    #rango-envios input[type="date"], #fecha-ruta-wrap input[type="date"],
+    .rango-fechas-envios-listado input[type="date"]{width:128px; padding:0 6px;}
+  }
   /* Pedido 2026-12-07: el botón para limpiar el filtro de "un día
      específico" de Fallidos queda DENTRO del mismo campo (no al lado, como
      un botón separado), para que se perciba como un solo selector. */
@@ -716,20 +830,16 @@
     background:#fff; border-radius:12px; padding:22px; width:100%; max-width:1000px;
     box-shadow:0 12px 40px rgba(0,0,0,.25);
   }
-  /* Pedido 2026-12-05: en monitores grandes `main`/`.modal-card` se quedaban
-     en su tope de siempre (pensado para una pantalla chica/mediana) y
-     quedaban angostos con franjas vacías a los costados — ningún @media
-     de este archivo apuntaba a pantallas grandes, solo a chicas. Se suben
-     los topes en 2 escalones; no toca nada fluido (.card/table ya son
-     100% fluidos) ni los anchos fijos a propósito (ej. tarjetas resumen
-     de Liquidación). */
+  /* Pedido 2026-12-05, superado por el RWD de 2026-12-15 (ver CLAUDE.md
+     "Responsive"): `main` ya crece de forma continua y fluida
+     (min(96vw,2200px), ver más arriba), así que estos 2 escalones ya no
+     hacen falta para `main` -- quedan solo para `.modal-card`, que sigue
+     con tope fijo propio. */
   @media (min-width: 1700px){
-    main{ max-width: 1800px; }
     .modal-card{ max-width: 1200px; }
     .modal-card.modal-abm-card-ancha{ max-width: 900px !important; }
   }
   @media (min-width: 2300px){
-    main{ max-width: 2200px; }
     .modal-card{ max-width: 1500px; }
   }
   #tooltipFlotante{
@@ -832,7 +942,115 @@
   #tabla-asistencia-el thead tr:first-child th{
     height:52px; vertical-align:middle;
   }
-  .tabla-scroll-asistencia{overflow-x:auto;}
+  /* RWD (ver CLAUDE.md "Responsive"): patrón GLOBAL de "llenar el alto
+     disponible" para toda pantalla de listado/grilla de una sola tabla
+     principal (no solo Asistencia -- bug real reportado 2026-12-15: se
+     había arreglado primero solo ahí, dejando el resto de las pantallas
+     con el mismo problema). Un primer intento con `calc(100vh - Npx)`
+     (un número fijo estimado) mejoró pero nunca se ajusta solo a la
+     altura real de la cabecera/filtros de cada pantalla/usuario.
+     Reemplazado por `flex:1` de verdad: la vista y su/s tarjeta/s se
+     vuelven una columna flex de la altura disponible real, y la tabla
+     principal ocupa exactamente lo que sobra, sea cual sea la pantalla.
+     Selector explícito por pantalla (no un wildcard sobre
+     `div[id^="vista-"]`) porque el patrón NO aplica igual a pantallas
+     que no son "una grilla" (Dashboard de Envíos con gráficos,
+     Configuración con pestañas, el detalle de liquidación con contenido
+     tipo documento) -- si se agrega una pantalla nueva de listado,
+     sumar su id acá en vez de repetir el patrón a mano. */
+  main > #vista-envios-listado, main > #vista-picking-tamanos,
+  main > #vista-liquidacion-clientes, main > #vista-liquidacion-consolidada,
+  main > #vista-extras-liquidacion-clientes, main > #vista-extras-liquidacion-repartidores,
+  main > #vista-liquidacion-repartidores, main > #vista-fallidos,
+  main > #vista-remitos, main > #vista-repa-ruta, main > #vista-repa-asistencia{
+    height:100%; display:flex; flex-direction:column; min-height:0;
+  }
+  /* El/los `.card` que contienen la tabla principal absorben el espacio
+     sobrante. En pantallas con más de un `.card` apilado y SIEMPRE
+     visibles (ej. Liquidación Consolidada: tarjeta de cabecera +
+     tarjeta de grilla), solo el último debe crecer -- las de arriba son
+     resúmenes/encabezados de alto fijo. #vista-fallidos es la única
+     excepción real: sus 3 `.card` son vistas alternativas que se
+     muestran de a una por vez (combo "Vista") con `hidden`, así que las
+     3 necesitan poder crecer -- la que esté oculta no ocupa lugar.
+     `min-height:260px` (no `min-height:0`) es un PISO, no un número
+     mágico de alto total: bug real 2026-12-15 en laptop (pantalla más
+     baja que un monitor) -- con `min-height:0` la tarjeta/tabla se
+     achicaba hasta casi desaparecer (3 filas visibles de 15 cargadas)
+     para "ceder" todo el espacio que pedían las tarjetas de arriba
+     (KPIs/alertas), dando sensación de información faltante aunque en
+     realidad solo hacía falta scrollear un recuadro casi invisible. Con
+     el piso, la tabla nunca baja de un alto usable (~6 filas); si no
+     entra igual en pantalla, scrollea la pantalla completa (`main` ya
+     tiene `overflow-y:auto`) en vez de un recuadro diminuto. */
+  main > #vista-envios-listado > .card, main > #vista-picking-tamanos > .card,
+  main > #vista-liquidacion-clientes > .card,
+  main > #vista-liquidacion-consolidada > .card:last-child,
+  main > #vista-extras-liquidacion-clientes > .card,
+  main > #vista-extras-liquidacion-repartidores > .card,
+  main > #vista-liquidacion-repartidores > .card,
+  #vista-fallidos > .card,
+  main > #vista-remitos > .card,
+  main > #vista-repa-asistencia > .card{
+    flex:1; display:flex; flex-direction:column; min-height:260px; overflow:hidden;
+  }
+  /* Seguimiento en Ruta: el wrapper propio #ruta-main-content tiene,
+     además del toolbar/KPIs de alto fijo, 2 `.card` apiladas (alertas +
+     lista principal) -- mismo criterio que Liquidación Consolidada,
+     solo la última (la lista) crece. SIN scroll propio (bug real
+     reportado 2026-12-15, 3ra vuelta): un `overflow-y:auto` acá armaba
+     un SEGUNDO scroll anidado adentro de `main` (que ya tiene el suyo) --
+     ese scrollbar interno queda pegado al borde de la tabla/tarjeta, no
+     al borde real de la pantalla ("se ve flotando, pegado a la grilla"),
+     y como cada scroll tiene su propia posición, al cargar los datos uno
+     puede terminar desincronizado del otro (la cabecera/KPIs se ven
+     cortados con un hueco en blanco arriba, aunque `main` esté scrolleado
+     arriba del todo). Sacado el scroll propio: si el contenido no entra,
+     ahora desborda hacia `main` (el único scroll de toda la pantalla,
+     con su propia barra ya pegada al borde real de la ventana -- ver
+     nota de `main` más arriba), igual que en el resto de las pantallas
+     del sistema. */
+  #vista-repa-ruta{height:100%; display:flex; flex-direction:column; min-height:0;}
+  #ruta-main-content{flex:1; display:flex; flex-direction:column; min-height:0;}
+  /* Pedido 2026-12-15: "Repartidores en ruta" es la tarjeta más
+     importante de la pantalla y tenía poca visibilidad -- demasiado
+     padding/espaciado entre los bloques de arriba (toolbar, KPIs,
+     tarjeta de alertas) le dejaba poco lugar. Achicado SOLO acá (no en
+     `.card`/`.kpi-ruta` globales, que se usan en el resto del sistema)
+     para no cambiar el look del resto de las pantallas. Mínimo 5 filas
+     visibles en ambas tarjetas (pedido 2026-12-15, 2da vuelta) -- el
+     primer intento (90px en la tarjeta de alertas, 260px de piso en la
+     de la lista) achicaba demasiado y además el piso de la tarjeta
+     quedaba POR DEBAJO de lo que sus propios hijos no-encogibles (título
+     + buscador, que no tienen flex:1) necesitaban de mínimo -- como
+     `.card` no tenía `overflow:hidden`, la tabla se salía dibujada por
+     fuera del borde redondeado en vez de quedar contenida (bug real
+     reportado 2026-12-15). Con el piso correcto (340px = título + fila
+     de búsqueda + 230px de tabla) y `overflow:hidden` agregado arriba
+     como red de seguridad, no vuelve a pasar aunque cambie el contenido
+     de estos bloques más adelante. 230px de tabla ≈ 38px de encabezado +
+     5 filas de ~38px -- mismo criterio para la tarjeta de alertas. */
+  #ruta-toolbar-superior{margin-bottom:10px;}
+  #ruta-main-content .kpis-ruta{margin-bottom:10px; gap:10px;}
+  #ruta-main-content .kpi-ruta{padding:10px 14px;}
+  #ruta-main-content .kpi-ruta .valor{font-size:18px;}
+  #ruta-main-content > .card{padding:14px 16px; margin-bottom:10px;}
+  #ruta-main-content > .card:last-child{flex:1; display:flex; flex-direction:column; min-height:340px; margin-bottom:0;}
+  #ruta-main-content > .card h3{margin-top:0; margin-bottom:8px; font-size:15px;}
+  #ruta-main-content > .card .buscar-mas-filtrar{margin-bottom:8px;}
+  #ruta-alertas-lista{min-height:230px;}
+  main > #vista-envios-listado > .card > .tabla-scroll,
+  main > #vista-picking-tamanos > .card > .tabla-scroll,
+  main > #vista-liquidacion-clientes > .card > .tabla-scroll,
+  main > #vista-liquidacion-consolidada > .card:last-child > .tabla-scroll,
+  main > #vista-extras-liquidacion-clientes > .card > .tabla-scroll,
+  main > #vista-extras-liquidacion-repartidores > .card > .tabla-scroll,
+  main > #vista-remitos > .card > .tabla-scroll,
+  main > #vista-repa-asistencia > .card > .tabla-scroll,
+  #vista-fallidos > .card > .tabla-scroll,
+  #ruta-main-content > .card:last-child > .tabla-scroll{
+    flex:1; min-height:230px; max-height:none;
+  }
   .cel-input{
     width:100%; min-width:70px; padding:4px 6px; border:1px solid var(--borde); border-radius:5px;
     font-family:inherit; font-size:12px; color:var(--negro); background:#fff;
@@ -900,6 +1118,16 @@
   .card-header-acciones .mini-kpis{margin-bottom:0; flex:1;}
   #mini-kpis-fallidos{grid-template-columns:repeat(3, 1fr);}
   .kpi-vista-fallidos{min-width:200px; flex-shrink:0; display:flex; flex-direction:column; justify-content:center;}
+  /* RWD (ver CLAUDE.md "Responsive"): esta tarjeta vive junto a .mini-kpis
+     dentro de un `.card-header-acciones` (flex-wrap). En mobile, cuando
+     queda sola en su propia línea (porque .mini-kpis no entra al lado),
+     `min-width:200px` + `justify-content:space-between` del padre la
+     dejaba pegada a la izquierda con una franja de fondo gris sin cubrir
+     a la derecha, dentro de la misma línea (bug real reportado
+     2026-12-15, Fallidos y Cambios) -- se fuerza a ancho completo. */
+  @media (max-width: 768px){
+    .kpi-vista-fallidos{width:100%;}
+  }
   .kpi-vista-fallidos .label svg{width:13px; height:13px;}
   .kpi-vista-fallidos .combo-filtro{margin-top:2px;}
   .acciones-icono{display:flex; gap:4px;}
@@ -1079,7 +1307,49 @@
   .buscar-mas-filtrar{display:flex; align-items:center; gap:10px; margin-bottom:14px;}
   .buscar-mas-filtrar .buscador{flex:1; max-width:280px; min-width:0; margin-bottom:0;}
   .buscar-mas-filtrar .combo-filtro{width:auto; flex-shrink:0;}
+  /* #combo-cliente-envios-listado-wrap (Envíos listado) es un <div> sin
+     clase propia -- el combo real (.combo-filtro, con su width:100% de
+     base) lo arma JS adentro. Sin esto, ese .combo-filtro interno se
+     estira al 100% de un wrapper que a su vez se ajusta a SU contenido
+     (circular), y en la práctica terminaba empujando el combo "Todos" a
+     su propia línea en vez de compartir la primera con el buscador
+     (verificado con captura real, 2026-12-15). */
+  .buscar-mas-filtrar #combo-cliente-envios-listado-wrap{flex-shrink:0;}
+  .buscar-mas-filtrar #combo-cliente-envios-listado-wrap .combo-filtro{width:auto;}
   .buscar-mas-filtrar .acciones-icono{margin-left:auto;}
+  /* RWD (ver CLAUDE.md "Responsive"): el margin-left:auto de arriba
+     empuja los íconos al borde derecho de TODA la fila -- en desktop
+     queda bien (hay una sola línea ancha), pero en mobile, cuando esta
+     fila ya envolvió en varios renglones angostos, deja un hueco enorme
+     entre el botón anterior (ej. "Columnas") y los íconos en la misma
+     línea (verificado con captura real, 2026-12-15, Asistencia: "espacios
+     en blanco entre los botones"). Bajo 768px los íconos quedan pegados
+     al control anterior en vez de ir al extremo. */
+  @media (max-width: 768px){
+    .buscar-mas-filtrar .acciones-icono{margin-left:0;}
+  }
+  /* RWD (ver CLAUDE.md "Responsive"): este componente es compartido por
+     ~13 pantallas, con distinta cantidad de controles adentro (algunas
+     solo tienen buscador+Filtrar, otras suman fecha/Columnas/íconos).
+     Sin esto, en mobile se queda en una sola fila `nowrap` -- como los
+     botones tienen ancho fijo y no ceden, el buscador (único con flex:1
+     + min-width:0) es el que termina absorbiendo todo el déficit de
+     espacio, apretándose hasta casi desaparecer (bug real reportado
+     2026-12-15, visto en Asistencia de Repartidores).
+     Primer intento (flex:1 1 100% fijo): forzaba al buscador a ocupar
+     SIEMPRE toda la fila, empujando a su propio renglón a CUALQUIER
+     botón de al lado -- anduvo bien en pantallas con muchos controles
+     (Asistencia) pero en pantallas simples (buscador + Filtrar nomás,
+     ej. Seguimiento en Ruta) dejaba el botón solo en una línea aparte
+     sin necesidad (bug real reportado 2026-12-15). Con un `flex-basis`
+     chico + un piso de `min-width` (en vez de forzar 100%), el buscador
+     se encoge pero nunca desaparece, y comparte línea con lo que
+     entre -- en pantallas simples entra todo junto; en las más
+     cargadas, lo que no entra pasa solo a la línea siguiente. */
+  @media (max-width: 768px){
+    .buscar-mas-filtrar{flex-wrap:wrap; row-gap:8px;}
+    .buscar-mas-filtrar .buscador{flex:1 1 160px; min-width:140px; max-width:none;}
+  }
   .btn-filtrar{
     display:flex; align-items:center; gap:7px; background:#fff; border:1px solid var(--borde);
     color:var(--negro); border-radius:8px; padding:0 14px; height:36px; font-size:13px; font-weight:600;
@@ -1190,6 +1460,11 @@
 </div>
 
 <div id="app-view" hidden>
+  <!-- RWD (ver CLAUDE.md "Responsive"): backdrop del sidebar en mobile --
+       se muestra solo bajo 768px cuando el sidebar está abierto como
+       overlay; clickearlo lo cierra (ver listener en "Sidebar: navegación
+       + colapsar"). -->
+  <div id="sidebar-backdrop"></div>
   <div class="sidebar" id="sidebar">
     <div class="sidebar-header">
       <img src="assets/logo-mp.png" alt="Mercado Packs" />
@@ -1284,6 +1559,14 @@
   <div id="contenido">
     <header>
       <div class="header-titulo">
+        <!-- RWD (ver CLAUDE.md "Responsive"): el botón hamburguesa original
+             (#sidebar-toggle) vive ADENTRO del sidebar -- en mobile el
+             sidebar arranca oculto fuera de pantalla, así que ese botón
+             queda escondido con él y no hay forma de abrirlo (bug real
+             reportado 2026-12-15, probado en iPhone). Este botón vive acá
+             afuera, en el header (siempre visible), y solo se muestra bajo
+             768px -- ver CSS ".btn-sidebar-toggle-mobile". -->
+        <button type="button" class="btn-icono btn-sidebar-toggle-mobile" id="sidebar-toggle-mobile" title="Abrir menú"><i data-lucide="menu"></i></button>
         <button type="button" class="btn-icono" id="btn-volver-header" title="Volver" hidden><i data-lucide="chevron-left"></i></button>
         <i data-lucide="package" id="icono-titulo-vista"></i>
         <h2 id="titulo-vista">Dashboard de Envíos</h2>
@@ -2343,11 +2626,15 @@
       <div id="vista-colectas-planificacion" hidden>
         <div class="card">
           <div class="buscar-mas-filtrar">
-            <input id="buscar-colectas-planificacion" class="buscador" placeholder="Buscar tienda…" />
+            <input id="buscar-colectas-planificacion" class="buscador" placeholder="Buscar tienda o dirección…" />
+            <button type="button" class="btn-filtrar" id="btn-agregar-colecta-planificacion"><i data-lucide="plus"></i>Agregar dirección/colecta</button>
           </div>
           <div class="tabla-scroll">
             <table>
-              <thead><tr><th>Código</th><th>Tienda</th><th>Direcciones de colecta</th><th class="col-opciones">Opciones</th></tr></thead>
+              <thead><tr>
+                <th>Código</th><th>Tienda</th><th>Dirección</th><th>Turno</th><th>Días</th>
+                <th>Hora</th><th>Chofer</th><th>Precio</th><th class="col-opciones">Opciones</th>
+              </tr></thead>
               <tbody id="tabla-colectas-planificacion"></tbody>
             </table>
           </div>
@@ -3098,53 +3385,47 @@
   </div>
 </div>
 
-<div class="modal-overlay" id="modal-colectas-cliente" hidden>
-  <div class="modal-card" style="max-width:680px;">
-    <h3 id="modal-colectas-cliente-titulo" style="margin-top:0;"></h3>
-    <button type="button" class="btn-filtrar" id="btn-agregar-colecta-cliente"><i data-lucide="plus"></i>Agregar dirección/colecta</button>
-
-    <div id="form-colecta-cliente" hidden style="margin-top:16px; margin-bottom:20px; border-bottom:1px solid var(--borde); padding-bottom:16px;">
-      <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:14px 18px;">
-        <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="map-pin"></i>Dirección</span>
-          <input type="text" id="colecta-direccion" class="cel-input" />
-        </label>
-        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="map"></i>Localidad</span>
-          <input type="text" id="colecta-localidad" class="cel-input" />
-        </label>
-        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock"></i>Turno</span>
-          <select id="colecta-turno" class="cel-input"><option value="">— Sin turno —</option></select>
-        </label>
-        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="calendar-days"></i>Días</span>
-          <div class="combo-filtro" id="colecta-dias-combo" data-valor-actual="">
-            <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
-            <div class="panel-filtros-ruta panel-multiselect" hidden>
-              <div class="lista-multiselect" id="colecta-dias-opciones"></div>
-            </div>
+<!-- Alta/edición de UNA dirección/colecta — se abre siempre directo desde
+     la grilla de Colectas · Planificación (nunca anidado arriba de otro
+     modal, ver js/pantallas/colectas-planificacion.js). Chofer/Precio/Hora
+     NO están acá: se cargan directo en la grilla, este modal es solo para
+     los datos de la dirección en sí. -->
+<div class="modal-overlay" id="modal-colecta-form" hidden>
+  <div class="modal-card" style="width:min(92vw, 640px);">
+    <h3 id="modal-colecta-form-titulo" style="margin-top:0;"></h3>
+    <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:14px 18px;">
+      <label class="modal-abm-label" style="grid-column:1 / -1;" id="colecta-tienda-wrap">
+        <span class="label-con-icono"><i data-lucide="building-2"></i>Tienda</span>
+        <div id="colecta-tienda-combo-wrap"></div>
+      </label>
+      <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="map-pin"></i>Dirección</span>
+        <input type="text" id="colecta-direccion" class="cel-input" />
+      </label>
+      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="map"></i>Localidad</span>
+        <input type="text" id="colecta-localidad" class="cel-input" />
+      </label>
+      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock"></i>Turno</span>
+        <select id="colecta-turno" class="cel-input"><option value="">— Sin turno —</option></select>
+      </label>
+      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="calendar-days"></i>Días</span>
+        <div class="combo-filtro" id="colecta-dias-combo" data-valor-actual="">
+          <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
+          <div class="panel-filtros-ruta panel-multiselect" hidden>
+            <div class="lista-multiselect" id="colecta-dias-opciones"></div>
           </div>
-        </label>
-        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock-4"></i>Hora</span>
-          <input type="time" id="colecta-hora" class="cel-input" />
-        </label>
-        <label class="modal-abm-check"><input type="checkbox" id="colecta-refuerzo" /> Es refuerzo</label>
-        <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="message-square"></i>Observaciones</span>
-          <input type="text" id="colecta-observaciones" class="cel-input" />
-        </label>
-      </div>
-      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
-        <button type="button" class="btn-secundario-modal" id="btn-cancelar-colecta-cliente">Cancelar</button>
-        <button type="button" class="btn-primario" id="btn-guardar-colecta-cliente">Guardar</button>
-      </div>
+        </div>
+      </label>
+      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock-4"></i>Hora</span>
+        <input type="time" id="colecta-hora-form" class="cel-input" />
+      </label>
+      <label class="modal-abm-check"><input type="checkbox" id="colecta-refuerzo" /> Es refuerzo</label>
+      <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="message-square"></i>Observaciones</span>
+        <input type="text" id="colecta-observaciones" class="cel-input" />
+      </label>
     </div>
-
-    <div class="tabla-scroll" style="margin-bottom:14px;">
-      <table>
-        <thead><tr><th>Dirección</th><th>Localidad</th><th>Turno</th><th>Días</th><th>Refuerzo</th><th>Hora</th><th class="col-opciones">Opciones</th></tr></thead>
-        <tbody id="tabla-colectas-cliente"></tbody>
-      </table>
-    </div>
-
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
-      <button type="button" class="btn-secundario-modal" id="modal-colectas-cliente-cerrar">Cerrar</button>
+      <button type="button" class="btn-secundario-modal" id="btn-cancelar-colecta-form">Cancelar</button>
+      <button type="button" class="btn-primario" id="btn-guardar-colecta-form">Guardar</button>
     </div>
   </div>
 </div>
@@ -3708,9 +3989,36 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
   });
 
   // ===================== Sidebar: navegación + colapsar =====================
+  // RWD (ver CLAUDE.md "Responsive"): mismo botón, comportamiento distinto
+  // según el ancho -- en desktop (>768px) colapsa a rail de íconos; en
+  // mobile (<=768px) el sidebar es un overlay oculto por defecto, y este
+  // botón lo abre/cierra con un backdrop detrás (ver CSS de .sidebar y
+  // #sidebar-backdrop). Un solo breakpoint literal (768) en vez de leer la
+  // variable CSS --sidebar-w: los media queries de CSS no pueden usar
+  // variables en la condición, así que este número se repite ahí también
+  // a propósito -- si se cambia uno, cambiar el otro.
+  const BP_MOBILE = 768;
   const sidebar = document.getElementById("sidebar");
+  const sidebarBackdrop = document.getElementById("sidebar-backdrop");
+  function esMobile(){ return window.innerWidth <= BP_MOBILE; }
+  function cerrarSidebarMobile(){
+    sidebar.classList.remove("abierto-mobile");
+    sidebarBackdrop.classList.remove("visible");
+  }
   document.getElementById("sidebar-toggle").addEventListener("click", ()=>{
-    sidebar.classList.toggle("colapsado");
+    if(esMobile()){
+      sidebar.classList.toggle("abierto-mobile");
+      sidebarBackdrop.classList.toggle("visible", sidebar.classList.contains("abierto-mobile"));
+    } else {
+      sidebar.classList.toggle("colapsado");
+    }
+  });
+  sidebarBackdrop.addEventListener("click", cerrarSidebarMobile);
+  // El botón de afuera (header, siempre visible en mobile) solo necesita
+  // abrir -- cerrar ya lo cubren el backdrop y el cambio de vista.
+  document.getElementById("sidebar-toggle-mobile").addEventListener("click", ()=>{
+    sidebar.classList.add("abierto-mobile");
+    sidebarBackdrop.classList.add("visible");
   });
 
   const vistas = {
@@ -3775,6 +4083,10 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
   }
 
   function seleccionarVista(v){
+    // RWD: al navegar en mobile, el overlay del sidebar se cierra solo --
+    // si no, taparía toda la pantalla nueva hasta que el usuario lo
+    // cierre a mano.
+    cerrarSidebarMobile();
     localStorage.setItem(CLAVE_ULTIMA_VISTA, v);
     document.querySelectorAll(".nav-item, .nav-subitem").forEach(b=>b.classList.toggle("activo", b.dataset.vista === v));
     document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').classList.toggle("activo", v === "fallidos" || v === "remitos");
