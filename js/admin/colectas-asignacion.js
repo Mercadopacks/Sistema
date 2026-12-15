@@ -1,9 +1,14 @@
-// Módulo Colectas (pedido 2026-12-09/10): repartidores asignados a una
-// colecta puntual (dirección+turno de clientes_colectas), con el precio
-// que se le paga a CADA UNO (puede diferir entre repartidores de la
-// misma colecta — confirmado con el usuario). Se abre como modal
-// anidado desde el modal de "Dirección y colecta" de Clientes
-// (js/admin/clientes.js, botón "asignar-choferes").
+// Módulo Colectas (pedido 2026-12-09/10, rediseño 2026-12-15): repartidores
+// asignados a una colecta puntual (dirección+turno de clientes_colectas),
+// con el precio que se le paga a CADA UNO (puede diferir entre
+// repartidores de la misma colecta — confirmado con el usuario). Se abre
+// directo desde la grilla de Colectas · Planificación (botón "Repartidores
+// asignados" de cada fila) — NUNCA anidado arriba de otro modal (regla de
+// diseño: nunca modal sobre modal). Antes vivía adentro del modal
+// "Dirección y colecta" de Clientes; ese flujo se sacó por completo — ver
+// js/pantallas/colectas-planificacion.js, que ahora concentra toda la
+// gestión de colectas (alta/edición de dirección, chofer y horario) en una
+// sola grilla.
 //
 // El modo de pago (día completo / por punto) NO se edita acá: es una
 // configuración del repartidor/turno (choferes_roster_turno.modo_pago_
@@ -16,14 +21,20 @@ let colectaAbriendoId = null;
 let asignacionData = [];
 let choferesActivos = [];
 let asignacionEditandoId = null;
+let alCerrarAsignacion = null; // callback opcional del que abrió el modal (ver abrirAsignacionColecta)
 
 const MODO_PAGO_LABEL = { dia: "Por día", punto: "Por punto" };
 
-async function cargarChoferesActivos(){
+// Reusado por js/pantallas/colectas-planificacion.js (misma lista de
+// choferes activos, sin volver a pedirla a Supabase).
+export async function cargarChoferesActivos(){
   if(choferesActivos.length) return;
   const { data, error } = await sb.from("choferes_roster").select("id,nombre,activo").eq("activo", true).order("nombre");
   if(error){ console.error("Error cargando choferes_roster:", error); return; }
   choferesActivos = data || [];
+}
+export function obtenerChoferesActivos(){
+  return choferesActivos;
 }
 
 function modoPagoDeChofer(choferId, turnoColecta){
@@ -32,8 +43,9 @@ function modoPagoDeChofer(choferId, turnoColecta){
   return turno && turno.modo_pago_colecta ? MODO_PAGO_LABEL[turno.modo_pago_colecta] : "—";
 }
 
-export async function abrirAsignacionColecta(clientesColectasId, tituloColecta){
+export async function abrirAsignacionColecta(clientesColectasId, tituloColecta, alCerrar){
   colectaAbriendoId = clientesColectasId;
+  alCerrarAsignacion = alCerrar || null;
   document.getElementById("modal-colectas-asignacion-titulo").textContent = `Repartidores asignados — ${tituloColecta}`;
   document.getElementById("form-asignacion-colecta").hidden = true;
   await cargarChoferesActivos();
@@ -143,9 +155,12 @@ document.getElementById("btn-guardar-asignacion-colecta").addEventListener("clic
     btn.disabled = false;
   }
 });
-document.getElementById("modal-colectas-asignacion-cerrar").addEventListener("click", ()=>{
+function cerrarModalAsignacion(){
   document.getElementById("modal-colectas-asignacion").hidden = true;
-});
+  if(alCerrarAsignacion) alCerrarAsignacion();
+  alCerrarAsignacion = null;
+}
+document.getElementById("modal-colectas-asignacion-cerrar").addEventListener("click", cerrarModalAsignacion);
 document.getElementById("modal-colectas-asignacion").addEventListener("click", (e)=>{
-  if(e.target.id === "modal-colectas-asignacion") document.getElementById("modal-colectas-asignacion").hidden = true;
+  if(e.target.id === "modal-colectas-asignacion") cerrarModalAsignacion();
 });

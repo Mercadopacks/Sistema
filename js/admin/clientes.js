@@ -1,16 +1,16 @@
 // Configuración > Clientes: listado de clientes de Lightdata (solo lectura),
-// detalle con cuentas asociadas, Dirección y días de colecta (clientes_colectas)
-// y Precios por cliente (precios_cliente / _envio / _flete).
+// detalle con cuentas asociadas, y Precios por cliente (precios_cliente /
+// _envio / _flete). La gestión de Dirección y días de colecta
+// (clientes_colectas) se sacó de acá el 2026-12-15 — ahora vive entera en
+// Colectas · Planificación (js/pantallas/colectas-planificacion.js).
 // Viene de index.html (Etapa 5a de migración a ES Modules, 2026-11-25).
 // Usa el global "lucide" cargado por CDN en index.html.
 import { sb } from "../core/supabase.js";
-import { tituloTexto, formatearMoneda, parsearMoneda } from "../core/formato.js";
-import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
-import { crearComboGenerico, crearMultiSelectGenerico, crearPopoverGenerico } from "../ui/combos.js";
+import { formatearMoneda, parsearMoneda } from "../core/formato.js";
+import { mostrarAviso } from "../ui/dialogos.js";
+import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
 import { abmCordones, abmTamanosPaquete } from "./abm-simple.js";
-import { abmTurnos } from "./abm-turnos.js";
 import { nombreCliente } from "../core/catalogos.js";
-import { abrirAsignacionColecta } from "./colectas-asignacion.js";
 
   // ----- Clientes (pedido 2026-11-20) -----
   // Solo lectura: los datos vienen de Lightdata (sincronizados por
@@ -109,7 +109,6 @@ import { abrirAsignacionColecta } from "./colectas-asignacion.js";
         <td class="col-opciones">
           <span class="opciones-fila">
             <button type="button" class="btn-icono-chico ver" data-id="${c.did}" title="Ver detalle"><i data-lucide="eye"></i></button>
-            <button type="button" class="btn-icono-chico configurar-colectas" data-did="${c.did}" title="Dirección y días de colecta"><i data-lucide="map-pin"></i></button>
             <button type="button" class="btn-icono-chico configurar-precios" data-did="${c.did}" title="Configurar precios"><i data-lucide="dollar-sign"></i></button>
           </span>
         </td>
@@ -195,156 +194,6 @@ import { abrirAsignacionColecta } from "./colectas-asignacion.js";
   document.getElementById("tabla-admin-clientes").addEventListener("click", (e)=>{
     const btnPrecios = e.target.closest(".configurar-precios");
     if(btnPrecios) abrirPreciosCliente(Number(btnPrecios.dataset.did));
-    const btnColectas = e.target.closest(".configurar-colectas");
-    if(btnColectas) abrirColectasCliente(Number(btnColectas.dataset.did));
-  });
-
-  // ===================== Clientes: Dirección y días de colecta =====================
-  // Pedido 2026-11-24: puerto de la hoja "Base_Colectas" de
-  // "1. Informacion Base Repartidores.xlsx" — un mismo cliente puede
-  // tener VARIAS direcciones/turnos (confirmado con datos reales), por
-  // eso es una lista editable (clientes_colectas), no campos sueltos en
-  // lightdata_clientes. El formulario de alta/edición es un bloque
-  // inline dentro del mismo modal (no un abrirModalAbm anidado, para no
-  // lidiar con z-index de un modal arriba de otro).
-  let colectasClienteAbriendoDid = null;
-  let colectasClienteData = [];
-  let colectaEditandoId = null;
-
-  export async function abrirColectasCliente(did){
-    colectasClienteAbriendoDid = did;
-    const cliente = adminClientesData.find(c => c.did === did);
-    document.getElementById("modal-colectas-cliente-titulo").textContent = `Dirección y colecta — ${cliente ? nombreCliente(cliente) : did}`;
-    document.getElementById("form-colecta-cliente").hidden = true;
-    const { data, error } = await sb.from("clientes_colectas").select("*").eq("did_cliente", did).order("id");
-    if(error){ console.error("Error cargando clientes_colectas:", error); return; }
-    colectasClienteData = data || [];
-    renderColectasCliente();
-    document.getElementById("modal-colectas-cliente").hidden = false;
-  }
-
-  function renderColectasCliente(){
-    const tbody = document.getElementById("tabla-colectas-cliente");
-    if(!colectasClienteData.length){
-      tbody.innerHTML = `<tr><td colspan="7" class="sin-datos">Sin direcciones de colecta cargadas.</td></tr>`;
-      return;
-    }
-    tbody.innerHTML = colectasClienteData.map(f => `
-      <tr data-id="${f.id}" class="${f.activo ? "" : "fila-inactiva"}">
-        <td>${tituloTexto(f.direccion)}</td>
-        <td>${tituloTexto(f.localidad) || "—"}</td>
-        <td>${tituloTexto(f.turno) || "—"}</td>
-        <td>${tituloTexto(f.dias) || "—"}</td>
-        <td>${f.refuerzo ? "Sí" : "No"}</td>
-        <td>${f.hora ? f.hora.slice(0, 5) : "—"}</td>
-        <td class="col-opciones">
-          <span class="opciones-fila">
-            <button type="button" class="btn-icono-chico asignar-choferes" data-id="${f.id}" title="Repartidores asignados"><i data-lucide="users"></i></button>
-            <button type="button" class="btn-icono-chico editar" data-id="${f.id}" title="Editar"><i data-lucide="pencil"></i></button>
-            <button type="button" class="btn-icono-chico borrar" data-id="${f.id}" title="Borrar"><i data-lucide="trash-2"></i></button>
-          </span>
-        </td>
-      </tr>
-    `).join("");
-    lucide.createIcons();
-  }
-
-  const DIAS_SEMANA = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
-
-  function abrirFormColecta(fila){
-    colectaEditandoId = fila ? fila.id : null;
-    document.getElementById("colecta-direccion").value = fila ? fila.direccion : "";
-    document.getElementById("colecta-localidad").value = fila ? (fila.localidad || "") : "";
-
-    const turnoSel = document.getElementById("colecta-turno");
-    const turnoActual = fila ? (fila.turno || "") : "";
-    turnoSel.innerHTML = `<option value="">— Sin turno —</option>` + abmTurnos.obtenerActivos()
-      .map(h => `<option value="${h}" ${h === turnoActual ? "selected" : ""}>${h}</option>`).join("")
-      + (turnoActual && !abmTurnos.obtenerActivos().includes(turnoActual) ? `<option value="${turnoActual}" selected>${turnoActual}</option>` : "");
-
-    const diasSeleccionados = new Set((fila && fila.dias ? fila.dias.split(",") : []).map(s => s.trim()).filter(Boolean));
-    const diasCombo = document.getElementById("colecta-dias-combo");
-    diasCombo.dataset.valorActual = [...diasSeleccionados].join(", ");
-    diasCombo.querySelector(".combo-filtro-btn").textContent = diasSeleccionados.size ? [...diasSeleccionados].join(", ") : "Elegir…";
-    diasCombo.querySelectorAll("input[type=checkbox]").forEach(chk => { chk.checked = diasSeleccionados.has(chk.value); });
-
-    document.getElementById("colecta-hora").value = fila ? (fila.hora ? fila.hora.slice(0, 5) : "") : "";
-    document.getElementById("colecta-refuerzo").checked = fila ? !!fila.refuerzo : false;
-    document.getElementById("colecta-observaciones").value = fila ? (fila.observaciones || "") : "";
-    document.getElementById("form-colecta-cliente").hidden = false;
-  }
-
-  async function borrarColectaCliente(id){
-    if(!(await mostrarConfirmacion("¿Borrar esta dirección/colecta? No se puede deshacer."))) return;
-    const { error } = await sb.from("clientes_colectas").delete().eq("id", id);
-    if(error){ console.error(error); await mostrarAviso("No se pudo borrar."); return; }
-    colectasClienteData = colectasClienteData.filter(f => f.id !== id);
-    renderColectasCliente();
-  }
-
-  // Días: checkboxes fijos (7 días, no cambian), se wirean una sola vez
-  // al cargar la página — mismo criterio que el resto de los combos/
-  // multiselects (crearComboGenerico/crearMultiSelectGenerico no se
-  // pueden volver a llamar sobre el mismo contenedor).
-  document.getElementById("colecta-dias-opciones").innerHTML = DIAS_SEMANA
-    .map(d => `<label class="check-columna"><input type="checkbox" value="${d}" /> ${d}</label>`).join("");
-  crearMultiSelectGenerico("colecta-dias-combo");
-
-  document.getElementById("btn-agregar-colecta-cliente").addEventListener("click", ()=> abrirFormColecta(null));
-  document.getElementById("btn-cancelar-colecta-cliente").addEventListener("click", ()=>{
-    document.getElementById("form-colecta-cliente").hidden = true;
-  });
-  document.getElementById("tabla-colectas-cliente").addEventListener("click", (e)=>{
-    const btnEditar = e.target.closest(".btn-icono-chico.editar");
-    const btnBorrar = e.target.closest(".btn-icono-chico.borrar");
-    const btnChoferes = e.target.closest(".asignar-choferes");
-    if(btnEditar){
-      const fila = colectasClienteData.find(f => f.id === Number(btnEditar.dataset.id));
-      if(fila) abrirFormColecta(fila);
-    }
-    if(btnBorrar) borrarColectaCliente(Number(btnBorrar.dataset.id));
-    if(btnChoferes){
-      const fila = colectasClienteData.find(f => f.id === Number(btnChoferes.dataset.id));
-      if(fila) abrirAsignacionColecta(fila.id, `${tituloTexto(fila.direccion)}${fila.turno ? " — " + tituloTexto(fila.turno) : ""}`);
-    }
-  });
-  document.getElementById("btn-guardar-colecta-cliente").addEventListener("click", async ()=>{
-    const direccion = document.getElementById("colecta-direccion").value.trim();
-    if(!direccion){ await mostrarAviso("La dirección es obligatoria."); return; }
-    const payload = {
-      did_cliente: colectasClienteAbriendoDid,
-      direccion,
-      localidad: document.getElementById("colecta-localidad").value.trim() || null,
-      turno: document.getElementById("colecta-turno").value || null,
-      dias: document.getElementById("colecta-dias-combo").dataset.valorActual || null,
-      hora: document.getElementById("colecta-hora").value || null,
-      refuerzo: document.getElementById("colecta-refuerzo").checked,
-      observaciones: document.getElementById("colecta-observaciones").value.trim() || null,
-    };
-    const btn = document.getElementById("btn-guardar-colecta-cliente");
-    btn.disabled = true;
-    try {
-      const resultado = colectaEditandoId
-        ? await sb.from("clientes_colectas").update(payload).eq("id", colectaEditandoId).select().single()
-        : await sb.from("clientes_colectas").insert(payload).select().single();
-      if(resultado.error){ console.error("Error guardando clientes_colectas:", resultado.error); await mostrarAviso("No se pudo guardar."); return; }
-      if(colectaEditandoId){
-        const idx = colectasClienteData.findIndex(f => f.id === colectaEditandoId);
-        if(idx !== -1) colectasClienteData[idx] = resultado.data;
-      } else {
-        colectasClienteData.push(resultado.data);
-      }
-      renderColectasCliente();
-      document.getElementById("form-colecta-cliente").hidden = true;
-    } finally {
-      btn.disabled = false;
-    }
-  });
-  document.getElementById("modal-colectas-cliente-cerrar").addEventListener("click", ()=>{
-    document.getElementById("modal-colectas-cliente").hidden = true;
-  });
-  document.getElementById("modal-colectas-cliente").addEventListener("click", (e)=>{
-    if(e.target.id === "modal-colectas-cliente") document.getElementById("modal-colectas-cliente").hidden = true;
   });
 
   function actualizarVisibilidadFulfillment(){
