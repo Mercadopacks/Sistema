@@ -19,6 +19,10 @@ import { crearComboGenerico, crearMultiSelectGenerico, crearPopoverGenerico, agr
 import { cargarAdminClientes, obtenerAdminClientesData } from "../admin/clientes.js";
 import { nombreCliente } from "../core/catalogos.js";
 import { cargarChoferesActivos, obtenerChoferesActivos } from "../admin/colectas-asignacion.js";
+import { abrirCorreccionUbicacion } from "../ui/mapa-correccion.js";
+import { fechaART } from "../core/fechas.js";
+
+const SVG_WHATSAPP = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.74.46 3.45 1.32 4.95L2 22l5.25-1.38c1.45.79 3.08 1.2 4.78 1.2h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.05 2h-.01zm5.81 14.17c-.24.68-1.42 1.3-1.96 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.3-1.65-.6-2.91-1.26-4.8-4.18-4.95-4.38-.14-.2-1.18-1.57-1.18-2.99s.74-2.12 1-2.41c.26-.29.57-.36.76-.36.19 0 .38 0 .55.01.17.01.41-.07.64.49.24.58.81 2 .88 2.14.07.14.12.31.02.5-.1.19-.15.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.12.58.17.29.75 1.24 1.62 2.01 1.11.99 2.05 1.3 2.34 1.44.29.14.46.12.63-.07.17-.19.72-.84.92-1.13.19-.29.38-.24.64-.14.26.1 1.65.78 1.93.92.29.14.48.21.55.33.07.12.07.68-.17 1.36z"/></svg>`;
 
 // ----- Geocoding en el momento de guardar (pedido 2026-12-17): antes la
 // única forma de detectar una dirección que el mapa de Seguimiento no iba
@@ -58,13 +62,14 @@ let colectasData = []; // clientes_colectas activas (de tiendas habilitadas) + s
 let busqueda = "";
 let colectaEditandoId = null; // null = alta nueva
 let tiendaSeleccionadaAlta = null; // did elegido en el combo de Tienda (solo alta)
-let filtros = { tienda: "", localidad: "", chofer: "" };
+let filtros = { tienda: "", localidad: "", chofer: "", dias: "" };
 let orden = { key: "", dir: "asc" };
 
 export async function cargarColectasPlanificacion(){
-  await Promise.all([cargarAdminClientes(), cargarChoferesActivos()]);
+  await Promise.all([cargarAdminClientes(), cargarChoferesActivos(), cargarLocalidadesCatalogo()]);
   await cargarColectas();
   inicializarFiltrosColectasPlanificacion();
+  inicializarMensajesColectas();
 }
 
 async function cargarColectas(){
@@ -88,7 +93,7 @@ async function cargarColectas(){
   const ids = filas.map(f => f.id);
   if(ids.length){
     const { data: asigs, error: errAsig } = await sb.from("colectas_asignacion")
-      .select("id,clientes_colectas_id,chofer_id,precio,choferes_roster(nombre)")
+      .select("id,clientes_colectas_id,chofer_id,precio,choferes_roster(nombre,telefono)")
       .eq("activo", true).in("clientes_colectas_id", ids);
     if(errAsig) console.error("Error cargando colectas_asignacion:", errAsig);
     (asigs || []).forEach(a => { asignacionPorColecta[a.clientes_colectas_id] = a; });
@@ -120,6 +125,7 @@ function render(){
       const choferId = f.asignacion ? String(f.asignacion.chofer_id) : "";
       if(choferId !== filtros.chofer) return false;
     }
+    if(filtros.dias && (f.dias || "") !== filtros.dias) return false;
     return true;
   });
   if(q){
@@ -171,6 +177,7 @@ function render(){
       <td>${precio}</td>
       <td class="col-opciones">
         <span class="opciones-fila">
+          <button type="button" class="btn-icono-chico corregir-ubicacion-colecta" data-id="${f.id}" title="Corregir ubicación en el mapa"><i data-lucide="map-pin"></i></button>
           <button type="button" class="btn-icono-chico editar-colecta" data-id="${f.id}" title="Editar"><i data-lucide="pencil"></i></button>
           <button type="button" class="btn-icono-chico borrar-colecta" data-id="${f.id}" title="Eliminar"><i data-lucide="trash-2"></i></button>
         </span>
@@ -220,6 +227,12 @@ function inicializarFiltrosColectasPlanificacion(){
     .sort((a, b) => a.texto.localeCompare(b.texto));
   agregarOpcionesCombo("combo-chofer-colectas-planificacion", choferesAsignados);
   crearComboGenerico("combo-chofer-colectas-planificacion", (valor)=>{ filtros.chofer = valor; render(); });
+
+  const diasUnicos = [...new Set(colectasData.map(f => f.dias).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b))
+    .map(d => ({ valor: d, texto: tituloTexto(d) }));
+  agregarOpcionesCombo("combo-dias-colectas-planificacion", diasUnicos);
+  crearComboGenerico("combo-dias-colectas-planificacion", (valor)=>{ filtros.dias = valor; render(); });
 }
 
 // ----- Asignación de chofer/precio (1 por colecta, se guarda junto con la
@@ -240,13 +253,13 @@ async function guardarAsignacion(colectaId, asigActual, choferId, precio){
     if(asigActual.chofer_id === choferId && Number(asigActual.precio) === precio) return { ok: true, asignacion: asigActual };
     const { data, error } = await sb.from("colectas_asignacion")
       .update({ chofer_id: choferId, precio }).eq("id", asigActual.id)
-      .select("id,clientes_colectas_id,chofer_id,precio,choferes_roster(nombre)").single();
+      .select("id,clientes_colectas_id,chofer_id,precio,choferes_roster(nombre,telefono)").single();
     if(error){ console.error("Error actualizando colectas_asignacion:", error); return { ok: false, asignacion: asigActual }; }
     return { ok: true, asignacion: data };
   }
   const { data, error } = await sb.from("colectas_asignacion")
     .insert({ clientes_colectas_id: colectaId, chofer_id: choferId, precio })
-    .select("id,clientes_colectas_id,chofer_id,precio,choferes_roster(nombre)").single();
+    .select("id,clientes_colectas_id,chofer_id,precio,choferes_roster(nombre,telefono)").single();
   if(error){ console.error("Error creando colectas_asignacion:", error); return { ok: false, asignacion: null }; }
   return { ok: true, asignacion: data };
 }
@@ -254,11 +267,24 @@ async function guardarAsignacion(colectaId, asigActual, choferId, precio){
 document.getElementById("tabla-colectas-planificacion").addEventListener("click", async (e)=>{
   const btnEditar = e.target.closest(".editar-colecta");
   const btnBorrar = e.target.closest(".borrar-colecta");
+  const btnUbicacion = e.target.closest(".corregir-ubicacion-colecta");
   if(btnEditar){
     const fila = colectasData.find(f => f.id === Number(btnEditar.dataset.id));
     if(fila) abrirFormColecta(fila);
   }
   if(btnBorrar) await borrarColecta(Number(btnBorrar.dataset.id));
+  if(btnUbicacion){
+    const fila = colectasData.find(f => f.id === Number(btnUbicacion.dataset.id));
+    if(!fila) return;
+    abrirCorreccionUbicacion({
+      lat: fila.latitud, lng: fila.longitud, direccion: tituloTexto(fila.direccion),
+      onGuardar: async (lat, lng)=>{
+        const { error } = await sb.from("clientes_colectas").update({ latitud: lat, longitud: lng }).eq("id", fila.id);
+        if(error){ console.error("Error guardando ubicación corregida:", error); await mostrarAviso("No se pudo guardar la ubicación."); return; }
+        fila.latitud = lat; fila.longitud = lng;
+      },
+    });
+  }
 });
 
 async function borrarColecta(id){
@@ -272,6 +298,53 @@ async function borrarColecta(id){
 // ----- Alta/edición (dirección + chofer + precio, un solo modal, SIN
 // anidar — se abre siempre directo desde la grilla) -----
 const DIAS_SEMANA = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+
+// Pedido 2026-12-18: Localidad pasa de texto libre a desplegable, tomado
+// del ABM de Localidades (parametros_localidades) -- mismo catálogo que
+// usa Configuración, para no tener 2 fuentes de verdad de nombres de
+// localidad.
+let localidadesCatalogo = []; // [{id, nombre}]
+let localidadSeleccionadaForm = null; // nombre elegido en el modal (se guarda como texto, igual que antes)
+async function cargarLocalidadesCatalogo(){
+  if(localidadesCatalogo.length) return;
+  const { data, error } = await sb.from("parametros_localidades").select("id,nombre").order("nombre");
+  if(error){ console.error("Error cargando parametros_localidades:", error); return; }
+  localidadesCatalogo = data || [];
+}
+
+let comboLocalidadFormListo = false;
+function poblarComboLocalidadColecta(nombreActual){
+  localidadSeleccionadaForm = nombreActual || null;
+  const btn = document.querySelector("#colecta-localidad-combo .combo-filtro-btn");
+  const lista = document.querySelector("#colecta-localidad-combo .combo-filtro-lista");
+  btn.textContent = nombreActual ? tituloTexto(nombreActual) : "— Elegir —";
+  lista.innerHTML = `<li data-valor="" ${!nombreActual ? 'aria-selected="true"' : ""}>— Elegir —</li>` +
+    localidadesCatalogo.map(l => `<li data-valor="${l.nombre}" ${l.nombre === nombreActual ? 'aria-selected="true"' : ""}>${tituloTexto(l.nombre)}</li>`).join("");
+  if(!comboLocalidadFormListo){
+    comboLocalidadFormListo = true;
+    crearComboGenerico("colecta-localidad-combo", (valor)=>{ localidadSeleccionadaForm = valor || null; });
+  }
+}
+
+// Pedido 2026-12-18: Repartidor pasa de <select> nativo a combo buscable
+// (mismo componente que el resto del sistema) -- con el roster completo
+// de choferes activos, un <select> sin buscador era incómodo para elegir.
+let repartidorSeleccionadoForm = null;
+let comboRepartidorFormListo = false;
+function poblarComboRepartidorColecta(choferIdActual){
+  repartidorSeleccionadoForm = choferIdActual || null;
+  const opciones = obtenerChoferesActivos();
+  const choferActual = choferIdActual ? opciones.find(c => c.id === choferIdActual) : null;
+  const btn = document.querySelector("#colecta-repartidor-combo .combo-filtro-btn");
+  const lista = document.querySelector("#colecta-repartidor-combo .combo-filtro-lista");
+  btn.textContent = choferActual ? tituloTexto(choferActual.nombre) : "— Sin asignar —";
+  lista.innerHTML = `<li data-valor="" ${!choferIdActual ? 'aria-selected="true"' : ""}>— Sin asignar —</li>` +
+    opciones.map(c => `<li data-valor="${c.id}" ${c.id === choferIdActual ? 'aria-selected="true"' : ""}>${tituloTexto(c.nombre)}</li>`).join("");
+  if(!comboRepartidorFormListo){
+    comboRepartidorFormListo = true;
+    crearComboGenerico("colecta-repartidor-combo", (valor)=>{ repartidorSeleccionadoForm = Number(valor) || null; });
+  }
+}
 
 function poblarComboTiendaColecta(didActual){
   const wrap = document.getElementById("colecta-tienda-combo-wrap");
@@ -287,13 +360,6 @@ function poblarComboTiendaColecta(didActual){
     </div>
   `;
   crearComboGenerico("colecta-tienda-combo", (valor)=>{ tiendaSeleccionadaAlta = Number(valor) || null; });
-}
-
-function poblarComboRepartidorColecta(choferIdActual){
-  const sel = document.getElementById("colecta-repartidor");
-  const opciones = obtenerChoferesActivos();
-  sel.innerHTML = `<option value="">— Sin asignar —</option>` +
-    opciones.map(c => `<option value="${c.id}" ${choferIdActual === c.id ? "selected" : ""}>${tituloTexto(c.nombre)}</option>`).join("");
 }
 
 function abrirFormColecta(fila){
@@ -315,7 +381,7 @@ function abrirFormColecta(fila){
   }
 
   document.getElementById("colecta-direccion").value = fila ? fila.direccion : "";
-  document.getElementById("colecta-localidad").value = fila ? (fila.localidad || "") : "";
+  poblarComboLocalidadColecta(fila ? fila.localidad : null);
   document.getElementById("colecta-hora-form").value = fila ? (fila.hora ? fila.hora.slice(0, 5) : "") : "";
   document.getElementById("colecta-refuerzo").checked = fila ? !!fila.refuerzo : false;
 
@@ -347,13 +413,13 @@ document.getElementById("btn-guardar-colecta-form").addEventListener("click", as
   if(!colectaEditandoId && !tiendaSeleccionadaAlta){ await mostrarAviso("Elegí una tienda."); return; }
   if(!direccion){ await mostrarAviso("La dirección es obligatoria."); return; }
 
-  const choferId = Number(document.getElementById("colecta-repartidor").value) || null;
+  const choferId = repartidorSeleccionadoForm;
   const precioStr = document.getElementById("colecta-precio").value;
   if(choferId && precioStr === ""){ await mostrarAviso("Cargá el precio del repartidor elegido."); return; }
   const precio = precioStr === "" ? null : parseFloat(precioStr);
   if(choferId && !(precio >= 0)){ await mostrarAviso("El precio no es válido."); return; }
 
-  const localidad = document.getElementById("colecta-localidad").value.trim() || null;
+  const localidad = localidadSeleccionadaForm;
   const payload = {
     direccion,
     localidad,
@@ -408,3 +474,107 @@ document.getElementById("btn-guardar-colecta-form").addEventListener("click", as
     btn.disabled = false;
   }
 });
+
+// ----- "Generar mensajes" (pedido 2026-12-18): arma el texto que hoy se
+// escribe a mano por WhatsApp para avisarle a cada repartidor sus colectas
+// del día. El teléfono se carga en Configuración · Repartidores (es un dato
+// del chofer, no de Colectas) -- si está cargado, un botón abre WhatsApp con
+// el mensaje ya escrito (wa.me, gratis, el repartidor igual toca "Enviar");
+// sin teléfono, el único camino es copiar y pegar. Un envío sin que nadie
+// toque nada necesitaría WhatsApp Business API o un servicio pago (Twilio) --
+// no es parte de este alcance.
+let mensajesColectasListo = false;
+function textoMensajeChofer(nombreChofer, colectasDelChofer){
+  const lineas = colectasDelChofer
+    .slice()
+    .sort((a, b) => (a.hora || "99:99").localeCompare(b.hora || "99:99"))
+    .map(f => {
+      const hora = f.hora ? f.hora.slice(0, 5) : "Sin hora";
+      const tienda = tituloTexto(nombreCliente(f.lightdata_clientes || {})) || "—";
+      return `• ${hora} — ${tienda} — ${tituloTexto(f.direccion)}${f.refuerzo ? " (REFUERZO)" : ""}`;
+    });
+  return `Hola ${tituloTexto(nombreChofer)}! Estas son tus colectas asignadas:\n\n${lineas.join("\n")}`;
+}
+
+function tarjetaMensajeChofer(g, i, enviadoEn){
+  const texto = textoMensajeChofer(g.nombre, g.colectas);
+  const botonEnvio = g.telefono
+    ? `<button type="button" class="btn-icono-chico btn-whatsapp-mensaje-colecta" data-idx="${i}" data-chofer-id="${g.choferId}" title="Enviar por WhatsApp" style="color:#25D366;">${SVG_WHATSAPP}</button>`
+    : `<span class="sin-datos" style="font-size:12px;" title="Cargá el teléfono en Configuración · Repartidores para poder enviarlo con un toque">Sin teléfono cargado</span>`;
+  const estadoEnvio = enviadoEn
+    ? `<span class="badge-inactivo" style="background:#e6f7ec; color:#1f7a42;" title="${new Date(enviadoEn).toLocaleString("es-AR")}"><i data-lucide="check-circle-2" style="width:12px;height:12px;vertical-align:-2px;"></i> Enviado ${new Date(enviadoEn).toLocaleTimeString("es-AR", {hour:"2-digit", minute:"2-digit"})}</span>`
+    : "";
+  return `
+    <div class="card" style="padding:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
+        <strong>${tituloTexto(g.nombre)} (${g.colectas.length}) ${estadoEnvio}</strong>
+        <div style="display:flex; gap:8px; align-items:center;">
+          ${botonEnvio}
+          <button type="button" class="btn-filtrar btn-copiar-mensaje-colecta" data-idx="${i}"><i data-lucide="copy"></i>Copiar</button>
+        </div>
+      </div>
+      <textarea class="cel-input" rows="${g.colectas.length + 2}" readonly style="width:100%; font-family:inherit; resize:vertical;">${texto}</textarea>
+    </div>`;
+}
+
+async function renderMensajesColectas(){
+  const cont = document.getElementById("mensajes-colectas-lista");
+  const porChofer = new Map(); // chofer_id -> { choferId, nombre, telefono, colectas: [] }
+  colectasData.forEach(f => {
+    if(!f.asignacion) return;
+    const id = f.asignacion.chofer_id;
+    if(!porChofer.has(id)) porChofer.set(id, { choferId: id, nombre: f.asignacion.choferes_roster.nombre, telefono: f.asignacion.choferes_roster.telefono, colectas: [] });
+    porChofer.get(id).colectas.push(f);
+  });
+  if(!porChofer.size){
+    cont.innerHTML = `<div class="sin-datos">Ningún repartidor tiene colectas asignadas.</div>`;
+    return;
+  }
+  const grupos = [...porChofer.values()].sort((a, b) => a.nombre.localeCompare(b.nombre));
+  const hoy = fechaART(0);
+  const { data: enviados } = await sb.from("colectas_mensajes_enviados").select("chofer_id,enviado_en").eq("fecha", hoy);
+  const enviadoPorChofer = new Map((enviados || []).map(e => [e.chofer_id, e.enviado_en]));
+
+  cont.innerHTML = grupos.map((g, i) => tarjetaMensajeChofer(g, i, enviadoPorChofer.get(g.choferId))).join("");
+  lucide.createIcons();
+
+  cont.querySelectorAll(".btn-copiar-mensaje-colecta").forEach((btn, i) => {
+    btn.addEventListener("click", async ()=>{
+      await navigator.clipboard.writeText(cont.querySelectorAll("textarea")[i].value);
+      const original = btn.innerHTML;
+      btn.innerHTML = `<i data-lucide="check"></i>Copiado`;
+      lucide.createIcons();
+      setTimeout(()=>{ btn.innerHTML = original; lucide.createIcons(); }, 1500);
+    });
+  });
+  // Ventana con nombre fijo: reutiliza la misma pestaña en cada clic en vez
+  // de abrir una nueva cada vez (pedido 2026-12-18 -- antes con un <a
+  // target="_blank"> cada envío pedía abrir otra pestaña más aunque
+  // WhatsApp Web ya estuviera abierto).
+  cont.querySelectorAll(".btn-whatsapp-mensaje-colecta").forEach((btn) => {
+    btn.addEventListener("click", async ()=>{
+      const choferId = Number(btn.dataset.choferId);
+      const g = grupos.find(x => x.choferId === choferId);
+      if(!g) return;
+      const texto = textoMensajeChofer(g.nombre, g.colectas);
+      window.open(`https://wa.me/${g.telefono}?text=${encodeURIComponent(texto)}`, "colectas_whatsapp_envio");
+      await sb.from("colectas_mensajes_enviados").upsert({ chofer_id: choferId, fecha: hoy, enviado_en: new Date().toISOString() }, { onConflict: "chofer_id,fecha" });
+      renderMensajesColectas();
+    });
+  });
+}
+
+function inicializarMensajesColectas(){
+  if(mensajesColectasListo) return;
+  mensajesColectasListo = true;
+  document.getElementById("btn-generar-mensajes-colectas").addEventListener("click", ()=>{
+    renderMensajesColectas();
+    document.getElementById("modal-mensajes-colectas").hidden = false;
+  });
+  document.getElementById("btn-cerrar-mensajes-colectas").addEventListener("click", ()=>{
+    document.getElementById("modal-mensajes-colectas").hidden = true;
+  });
+  document.getElementById("modal-mensajes-colectas").addEventListener("click", (e)=>{
+    if(e.target.id === "modal-mensajes-colectas") document.getElementById("modal-mensajes-colectas").hidden = true;
+  });
+}

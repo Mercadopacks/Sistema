@@ -342,6 +342,32 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     lucide.createIcons();
   }
 
+  // Normaliza un teléfono argentino al formato que necesitan los links de
+  // WhatsApp "click to chat" (wa.me) -- pedido 2026-12-18. Ojo, esto es
+  // contraintuitivo: un contacto guardado en el teléfono se ve como
+  // "+54 9 11 ...", pero wa.me para Argentina pide el número SIN ese "9"
+  // (54 + código de área sin 0 + número sin 15) -- si se deja el "9",
+  // WhatsApp no reconoce el número y lo confunde con el de OTRO país (se
+  // vio con un número real que mostraba "+591..." -- Bolivia -- en vez de
+  // avisar que faltaba el formato correcto). Documentado por la comunidad
+  // como una particularidad real de WhatsApp para Argentina, no un bug de
+  // acá.
+  function normalizarTelefonoWhatsapp(crudo){
+    let d = (crudo || "").replace(/[^0-9]/g, "");
+    if(!d) return "";
+    if(d.startsWith("0")) d = d.replace(/^0+/, "");
+    let resto = d.startsWith("54") ? d.slice(2) : d;
+    if(resto.startsWith("15")) resto = resto.slice(2);
+    if(resto.startsWith("9")) resto = resto.slice(1);
+    return "54" + resto;
+  }
+  function actualizarPreviewTelefonoModalChofer(){
+    const crudo = document.getElementById("modal-chofer-telefono").value;
+    const preview = document.getElementById("modal-chofer-telefono-preview");
+    preview.textContent = crudo.trim() ? `Se guarda como: +${normalizarTelefonoWhatsapp(crudo)} (sin el 9, así lo necesita WhatsApp)` : "";
+  }
+  document.getElementById("modal-chofer-telefono").addEventListener("input", actualizarPreviewTelefonoModalChofer);
+
   function abrirModalChofer(fila){
     choferModalId = fila ? fila.id : null;
     // Copias propias (nunca el array cacheado directo) -- así "Cancelar"
@@ -352,6 +378,8 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
 
     document.getElementById("modal-chofer-titulo").textContent = fila ? `Editar repartidor — ${tituloNombre(fila.nombre)}` : "Agregar repartidor";
     document.getElementById("modal-chofer-nombre").value = fila ? (fila.nombre || "") : "";
+    document.getElementById("modal-chofer-telefono").value = fila ? (fila.telefono || "") : "";
+    actualizarPreviewTelefonoModalChofer();
     fijarValorCombo("modal-chofer-vehiculo", fila ? fila.tipo_vehiculo : "", "Elegir…");
     document.getElementById("modal-chofer-activo").checked = fila ? !!fila.activo : true;
     document.getElementById("modal-chofer-asiste-sabado").checked = fila ? !!fila.asiste_sabado : false;
@@ -419,6 +447,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   document.getElementById("modal-chofer-guardar").addEventListener("click", async ()=>{
     const vals = {
       nombre: document.getElementById("modal-chofer-nombre").value.trim(),
+      telefono: normalizarTelefonoWhatsapp(document.getElementById("modal-chofer-telefono").value) || null,
       tipo_vehiculo: document.getElementById("modal-chofer-vehiculo").dataset.valorActual || null,
       activo: document.getElementById("modal-chofer-activo").checked,
       asiste_sabado: document.getElementById("modal-chofer-asiste-sabado").checked,

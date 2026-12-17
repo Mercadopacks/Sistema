@@ -15,13 +15,14 @@ import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { fechaART } from "../core/fechas.js";
 import { cargarChoferesActivos, obtenerChoferesActivos } from "../admin/colectas-asignacion.js";
 import { crearComboGenerico, crearPopoverGenerico, agregarOpcionesCombo } from "../ui/combos.js";
+import { abrirCorreccionUbicacion } from "../ui/mapa-correccion.js";
 
 let fechaActual = null;
 let filas = []; // colectas_diarias del día, con chofer/dirección ya resueltos
 let colectasActivasParaExtra = []; // clientes_colectas activas, para el combo de "extra"
 let busqueda = "";
 let colectaDiariaEditandoId = null;
-let filtros = { chofer: "", estado: "" };
+let filtros = { chofer: "", estado: "", tienda: "" };
 
 // ----- Geocoding de direcciones cargadas a mano (pedido 2026-12-18) -----
 // Mismo criterio que `colectas-planificacion.js`/`scripts/geocodificar_colectas.py`
@@ -160,7 +161,7 @@ function sinAcentos(s){
 // Parser de "DIAS COLECTA" (texto libre) -- ver sección 4.3 de
 // `Modulo_Colectas_Especificacion (1).md`: rangos, listas, abreviaturas,
 // "L-V"/"L-S", "Todos los días", sin acentos/mayúsculas indistinto.
-function diaCorresponde(diasTexto, fechaDate){
+export function diaCorresponde(diasTexto, fechaDate){
   if(!diasTexto) return false;
   const texto = sinAcentos(diasTexto.toLowerCase().trim());
   const diaSemanaIdx = fechaDate.getDay(); // 0=domingo
@@ -223,6 +224,7 @@ function inicializarFiltrosColectasSeguimiento(){
     crearPopoverGenerico("popover-filtros-colectas-seguimiento");
     crearComboGenerico("combo-estado-colectas-seguimiento", (valor)=>{ filtros.estado = valor; render(); });
     crearComboGenerico("combo-chofer-colectas-seguimiento", (valor)=>{ filtros.chofer = valor; render(); });
+    crearComboGenerico("combo-tienda-colectas-seguimiento", (valor)=>{ filtros.tienda = valor; render(); });
   }
 
   const listaChofer = document.querySelector("#combo-chofer-colectas-seguimiento .combo-filtro-lista");
@@ -231,6 +233,13 @@ function inicializarFiltrosColectasSeguimiento(){
     .map(([id, c]) => ({ valor: String(id), texto: tituloTexto(c.nombre) }))
     .sort((a, b) => a.texto.localeCompare(b.texto));
   agregarOpcionesCombo("combo-chofer-colectas-seguimiento", choferesUnicos);
+
+  const listaTienda = document.querySelector("#combo-tienda-colectas-seguimiento .combo-filtro-lista");
+  listaTienda.innerHTML = `<li data-valor="" aria-selected="${!filtros.tienda}">Todas</li>`;
+  const tiendasUnicas = [...new Map(filas.filter(f => f.did_cliente).map(f => [f.did_cliente, f.lightdata_clientes])).entries()]
+    .map(([did, c]) => ({ valor: String(did), texto: tituloTexto((c && c.nombre_fantasia) || "") }))
+    .sort((a, b) => a.texto.localeCompare(b.texto));
+  agregarOpcionesCombo("combo-tienda-colectas-seguimiento", tiendasUnicas);
 }
 
 // Pedido 2026-12-17: las que ya llegaron se "pliegan" debajo de las
@@ -251,6 +260,7 @@ function tarjetaColecta(f){
         <strong title="${nombreTienda}">${nombreTienda}</strong>
         <span class="colecta-item-iconos">
           <button type="button" class="btn-icono-chico btn-llego-colecta ${pendiente ? "pendiente" : "llegada"}" data-id="${f.id}" data-llego="${f.llego}" title="${pendiente ? "Marcar llegó" : "Marcar pendiente"}"><i data-lucide="${pendiente ? "check" : "check-circle-2"}"></i></button>
+          <button type="button" class="btn-icono-chico btn-ubicacion-colecta-diaria" data-id="${f.id}" title="Corregir ubicación en el mapa"><i data-lucide="map-pin"></i></button>
           <button type="button" class="btn-icono-chico btn-editar-colecta-diaria" data-id="${f.id}" title="Editar"><i data-lucide="pencil"></i></button>
           <button type="button" class="btn-icono-chico btn-eliminar-colecta-diaria" data-id="${f.id}" title="Eliminar"><i data-lucide="trash-2"></i></button>
         </span>
@@ -286,6 +296,7 @@ function render(){
   }
   if(filtros.chofer) filasFiltradas = filasFiltradas.filter(f => String(f.chofer_id) === filtros.chofer);
   if(filtros.estado) filasFiltradas = filasFiltradas.filter(f => (filtros.estado === "llegada") === !!f.llego);
+  if(filtros.tienda) filasFiltradas = filasFiltradas.filter(f => String(f.did_cliente) === filtros.tienda);
   if(!filasFiltradas.length){
     cont.innerHTML = `<div class="sin-datos">Sin resultados para los filtros aplicados.</div>`;
     return;
@@ -387,6 +398,24 @@ document.getElementById("lista-colectas-seguimiento").addEventListener("click", 
     const { error } = await sb.from("colectas_diarias").update({ llego, hora_llegada: llego ? new Date().toISOString() : null }).eq("id", id);
     if(error){ console.error(error); await mostrarAviso("No se pudo guardar."); return; }
     await cargarDelDia();
+    return;
+  }
+  const btnUbicacion = e.target.closest(".btn-ubicacion-colecta-diaria");
+  if(btnUbicacion){
+    const id = Number(btnUbicacion.dataset.id);
+    const fila = filas.find(f => f.id === id);
+    if(!fila) return;
+    const ubic = (fila.latitud != null && fila.longitud != null)
+      ? { lat: fila.latitud, lng: fila.longitud }
+      : colectasPorDidYDireccion[`${fila.did_cliente}|${fila.direccion}`];
+    abrirCorreccionUbicacion({
+      lat: ubic ? ubic.lat : null, lng: ubic ? ubic.lng : null, direccion: tituloTexto(fila.direccion),
+      onGuardar: async (lat, lng)=>{
+        const { error } = await sb.from("colectas_diarias").update({ latitud: lat, longitud: lng }).eq("id", id);
+        if(error){ console.error("Error guardando ubicación corregida:", error); await mostrarAviso("No se pudo guardar la ubicación."); return; }
+        await cargarDelDia();
+      },
+    });
     return;
   }
   const btnEditar = e.target.closest(".btn-editar-colecta-diaria");

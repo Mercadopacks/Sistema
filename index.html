@@ -893,6 +893,14 @@
   .kpis-ruta{display:grid; grid-template-columns:repeat(6, 1fr); gap:14px; margin-bottom:16px;}
   @media (max-width: 1200px){ .kpis-ruta{grid-template-columns:repeat(3, 1fr);} }
   @media (max-width: 640px){ .kpis-ruta{grid-template-columns:repeat(2, 1fr);} }
+  /* Pedido 2026-12-18: Colectas · Historial solo tiene 4 KPIs, no 6 -- con
+     el grid de 6 columnas del resto de pantallas de Ruta, las 2 columnas
+     de más quedaban sin tarjeta (se veía el fondo de la página, #efeeea,
+     asomando a la derecha) y las 4 tarjetas reales quedaban más angostas
+     de lo necesario (el texto se cortaba en 2 líneas apenas se achicaba
+     el ancho disponible, ej. al expandir el sidebar). */
+  #kpis-colectas-historial{grid-template-columns:repeat(4, 1fr);}
+  @media (max-width: 1200px){ #kpis-colectas-historial{grid-template-columns:repeat(2, 1fr);} }
   .kpi-ruta{background:#fff; border:1px solid var(--borde); border-radius:12px; padding:14px 16px;}
   .kpi-ruta .label{font-size:12px; color:#777; margin-bottom:4px; display:flex; align-items:center; gap:5px;}
   .kpi-ruta .valor{font-size:20px; font-weight:800; display:flex; align-items:center; gap:7px;}
@@ -1568,6 +1576,9 @@
         </button>
         <button class="nav-subitem" data-vista="colectas-seguimiento">
           <i data-lucide="map-pin"></i><span class="texto">Seguimiento de Colectas</span>
+        </button>
+        <button class="nav-subitem" data-vista="colectas-historial">
+          <i data-lucide="history"></i><span class="texto">Historial de Colectas</span>
         </button>
       </div>
       <div class="nav-group">
@@ -2699,9 +2710,18 @@
                     </ul>
                   </div>
                 </div>
+                <div class="panel-filtros-ruta-campo">Días
+                  <div class="combo-filtro" id="combo-dias-colectas-planificacion">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                    </ul>
+                  </div>
+                </div>
               </div>
             </div>
             <button type="button" class="btn-filtrar" id="btn-agregar-colecta-planificacion"><i data-lucide="plus"></i>Agregar Colecta</button>
+            <button type="button" class="btn-filtrar" id="btn-generar-mensajes-colectas"><i data-lucide="message-circle"></i>Generar mensajes</button>
           </div>
           <div class="tabla-scroll">
             <table>
@@ -2736,6 +2756,14 @@
                     </ul>
                   </div>
                 </div>
+                <div class="panel-filtros-ruta-campo">Tienda
+                  <div class="combo-filtro" id="combo-tienda-colectas-seguimiento">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todas</li>
+                    </ul>
+                  </div>
+                </div>
                 <div class="panel-filtros-ruta-campo">Estado
                   <div class="combo-filtro" id="combo-estado-colectas-seguimiento">
                     <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
@@ -2749,9 +2777,11 @@
               </div>
             </div>
             <input type="date" id="fecha-colectas-seguimiento" />
-            <button type="button" class="btn-filtrar" id="btn-generar-colectas-dia"><i data-lucide="refresh-cw"></i>Generar colectas de hoy</button>
-            <button type="button" class="btn-filtrar" id="btn-agregar-colecta-extra"><i data-lucide="plus"></i>Agregar colecta</button>
             <span id="resumen-colectas-seguimiento" class="texto-muted"></span>
+            <span class="acciones-icono">
+              <button type="button" class="btn-icono btn-icono-dorado" id="btn-generar-colectas-dia" title="Generar colectas de hoy"><i data-lucide="refresh-cw"></i></button>
+              <button type="button" class="btn-icono btn-icono-dorado" id="btn-agregar-colecta-extra" title="Agregar colecta"><i data-lucide="plus"></i></button>
+            </span>
           </div>
         </div>
         <div class="grilla-seguimiento-colectas">
@@ -2763,6 +2793,75 @@
               <span class="punto-mapa-colecta pendiente"></span> Pendientes (desaparecen al marcar "Llegó")
             </div>
             <div id="mapa-colectas-seguimiento"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pedido 2026-12-17: "cuántas colectas se realizaron y el monto
+           total" de un rango (ej. la semana) -- no existía forma de verlo
+           sin sumar a mano filas de colectas_diarias. Totales agregados en
+           el servidor (colectas_historial_resumen, ver migración
+           2026-12-17_colectas_historial_resumen.sql); detalle fila por fila
+           con select directo, mismo criterio que Seguimiento. -->
+      <div id="vista-colectas-historial" hidden>
+        <div class="kpis-ruta" id="kpis-colectas-historial"></div>
+
+        <div class="card">
+          <div class="buscar-mas-filtrar">
+            <input id="buscar-colectas-historial" class="buscador" placeholder="Buscar tienda, dirección o repartidor…" />
+            <span class="rango-fechas-envios-listado">
+              <input type="date" id="colectas-historial-desde" />
+              <span style="color:#777;">a</span>
+              <input type="date" id="colectas-historial-hasta" />
+            </span>
+            <div class="combo-filtro" id="popover-filtros-colectas-historial">
+              <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false"><i data-lucide="sliders-horizontal"></i>Filtrar</button>
+              <div class="panel-filtros-ruta abre-derecha" hidden>
+                <div class="panel-filtros-ruta-campo">Repartidor
+                  <div class="combo-filtro" id="combo-chofer-colectas-historial">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Tienda
+                  <div class="combo-filtro" id="combo-tienda-colectas-historial">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todas</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Estado
+                  <div class="combo-filtro" id="combo-estado-colectas-historial">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                      <li data-valor="pendiente">Pendientes</li>
+                      <li data-valor="llegada">Realizadas</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="tabla-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Tienda</th>
+                  <th>Dirección</th>
+                  <th>Repartidor</th>
+                  <th>Hora planificada</th>
+                  <th>Hora de llegada</th>
+                  <th>Estado</th>
+                  <th>Monto</th>
+                </tr>
+              </thead>
+              <tbody id="tabla-colectas-historial"></tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -3562,7 +3661,12 @@
         <span id="colecta-direccion-estado-mapa" class="texto-muted" style="font-size:12px; display:block; margin-top:4px;"></span>
       </label>
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="map"></i>Localidad</span>
-        <input type="text" id="colecta-localidad" class="cel-input" />
+        <div class="combo-filtro" id="colecta-localidad-combo">
+          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">— Elegir —</button>
+          <ul class="combo-filtro-lista" role="listbox" hidden>
+            <li data-valor="" aria-selected="true">— Elegir —</li>
+          </ul>
+        </div>
       </label>
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock-4"></i>Hora</span>
         <input type="time" id="colecta-hora-form" class="cel-input" />
@@ -3577,7 +3681,12 @@
       </label>
       <label class="modal-abm-check" style="grid-column:1 / -1;"><input type="checkbox" id="colecta-refuerzo" /> Es refuerzo</label>
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Repartidor</span>
-        <select id="colecta-repartidor" class="cel-input"><option value="">— Sin asignar —</option></select>
+        <div class="combo-filtro" id="colecta-repartidor-combo">
+          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">— Sin asignar —</button>
+          <ul class="combo-filtro-lista" role="listbox" hidden>
+            <li data-valor="" aria-selected="true">— Sin asignar —</li>
+          </ul>
+        </div>
       </label>
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="circle-dollar-sign"></i>Precio</span>
         <input type="number" min="0" step="0.01" id="colecta-precio" class="cel-input" placeholder="$" />
@@ -3586,6 +3695,38 @@
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
       <button type="button" class="btn-secundario-modal" id="btn-cancelar-colecta-form">Cancelar</button>
       <button type="button" class="btn-primario" id="btn-guardar-colecta-form">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pedido 2026-12-18: "Generar mensajes" -- arma el texto que hoy se
+     escribe a mano por WhatsApp para avisarle a cada repartidor sus
+     colectas del día (no hay número de teléfono cargado en
+     choferes_roster, así que queda en "copiar el texto y pegarlo en
+     WhatsApp", no un envío automático). -->
+<div class="modal-overlay" id="modal-mensajes-colectas" hidden>
+  <div class="modal-card" style="width:min(92vw, 640px); max-height:85vh; display:flex; flex-direction:column;">
+    <h3 style="margin-top:0;">Generar mensajes para repartidores</h3>
+    <p style="margin-top:-6px; color:var(--texto-secundario, #6b6b6b); font-size:13px;">Según la planificación vigente para hoy.</p>
+    <div id="mensajes-colectas-lista" style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:12px;"></div>
+    <div style="display:flex; justify-content:flex-end; margin-top:16px;">
+      <button type="button" class="btn-secundario-modal" id="btn-cerrar-mensajes-colectas">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pedido 2026-12-18: corregir a mano, arrastrando un pin, la ubicación
+     de una colecta cuando el geocoding automático le erró -- compartido
+     entre Planificación y Seguimiento, ver js/ui/mapa-correccion.js. -->
+<div class="modal-overlay" id="modal-correccion-ubicacion" hidden>
+  <div class="modal-card" style="width:min(92vw, 560px);">
+    <h3 style="margin-top:0;">Corregir ubicación en el mapa</h3>
+    <p class="texto-muted" id="modal-correccion-ubicacion-direccion" style="margin-top:-8px;"></p>
+    <p class="texto-muted" style="font-size:12px;">Arrastrá el pin hasta la ubicación correcta.</p>
+    <div id="mapa-correccion-ubicacion" style="height:360px; border-radius:8px; overflow:hidden;"></div>
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+      <button type="button" class="btn-secundario-modal" id="btn-cancelar-correccion-ubicacion">Cancelar</button>
+      <button type="button" class="btn-primario" id="btn-guardar-correccion-ubicacion">Guardar ubicación</button>
     </div>
   </div>
 </div>
@@ -3759,6 +3900,10 @@
     <div class="modal-abm-grid">
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Nombre</span>
         <input class="cel-input" id="modal-chofer-nombre" />
+      </label>
+      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="phone"></i>Teléfono (WhatsApp)</span>
+        <input class="cel-input" id="modal-chofer-telefono" placeholder="Ej: 11 2233-4455 (código de área + número, sin 0 ni 15)" />
+        <small id="modal-chofer-telefono-preview" style="color:var(--texto-secundario, #6b6b6b); font-size:12px;"></small>
       </label>
       <div class="modal-abm-label"><span class="label-con-icono"><i data-lucide="car"></i>Vehículo</span>
         <div class="combo-filtro" id="modal-chofer-vehiculo" data-valor-actual="">
@@ -3958,6 +4103,7 @@ import { moduloExtrasClientes, moduloExtrasRepartidores } from "./js/pantallas/e
 // Módulo Colectas (pedido 2026-12-09/10): Planificación + Seguimiento.
 import { cargarColectasPlanificacion } from "./js/pantallas/colectas-planificacion.js";
 import { cargarColectasSeguimiento } from "./js/pantallas/colectas-seguimiento.js";
+import { cargarColectasHistorial } from "./js/pantallas/colectas-historial.js";
 import { cargarAdminUsuarios } from "./js/admin/usuarios.js";
 // Etapa 7b: Liquidación Clientes en js/.
 import { prepararLiquidacionClientes } from "./js/pantallas/liquidacion-clientes.js";
@@ -4193,6 +4339,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     "repa-vivo": { titulo: "Operación en vivo", icono: "radio", el: document.getElementById("vista-repa-vivo") },
     "colectas-planificacion": { titulo: "Colectas · Planificación", icono: "calendar-clock", el: document.getElementById("vista-colectas-planificacion") },
     "colectas-seguimiento": { titulo: "Colectas · Seguimiento", icono: "map-pin", el: document.getElementById("vista-colectas-seguimiento") },
+    "colectas-historial": { titulo: "Colectas · Historial", icono: "history", el: document.getElementById("vista-colectas-historial") },
     "liquidacion-clientes": { titulo: "Liquidación Clientes", icono: "building-2", el: document.getElementById("vista-liquidacion-clientes") },
     "liquidacion-consolidada": { titulo: "Liquidación Consolidada", icono: "layers", el: document.getElementById("vista-liquidacion-consolidada") },
     "detalle-liquidacion-cliente": { titulo: "Liquidación Clientes", icono: "building-2", el: document.getElementById("vista-detalle-liquidacion-cliente"), volver: "liquidacion-clientes" },
@@ -4251,7 +4398,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     document.querySelectorAll(".nav-item, .nav-subitem").forEach(b=>b.classList.toggle("activo", b.dataset.vista === v));
     document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').classList.toggle("activo", v === "fallidos" || v === "remitos");
     document.querySelector('.nav-group-label[data-grupo="repartidores"]').classList.toggle("activo", v === "repa-ruta" || v === "repa-asistencia" || v === "repa-vivo");
-    document.querySelector('.nav-group-label[data-grupo="colectas"]').classList.toggle("activo", v === "colectas-planificacion" || v === "colectas-seguimiento");
+    document.querySelector('.nav-group-label[data-grupo="colectas"]').classList.toggle("activo", v === "colectas-planificacion" || v === "colectas-seguimiento" || v === "colectas-historial");
     document.querySelector('.nav-group-label[data-grupo="liquidaciones"]').classList.toggle("activo", v === "mis-liquidaciones" || v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente" || v === "liquidacion-repartidores" || v === "liquidacion-consolidada" || v === "extras-liquidacion-clientes" || v === "extras-liquidacion-repartidores");
     document.querySelector('.nav-subitem[data-vista="liquidacion-clientes"]').classList.toggle("activo", v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente");
     Object.entries(vistas).forEach(([key, cfg])=>{ cfg.el.hidden = key !== v; });
@@ -4295,6 +4442,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     if(v === "repa-vivo") cargarOperacionVivo();
     if(v === "colectas-planificacion") cargarColectasPlanificacion();
     if(v === "colectas-seguimiento") cargarColectasSeguimiento();
+    if(v === "colectas-historial") cargarColectasHistorial();
     if(v === "liquidacion-clientes") prepararLiquidacionClientes();
     if(v === "liquidacion-consolidada") cargarLiquidacionConsolidada();
     if(v === "extras-liquidacion-clientes") moduloExtrasClientes.inicializar().then(()=> moduloExtrasClientes.cargar());
