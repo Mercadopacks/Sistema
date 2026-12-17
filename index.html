@@ -15,6 +15,9 @@
 <!-- Pedido 2026-11-25: PDF de Liquidación (vista previa + descarga), ver js/ui/liquidacion-vista.js -->
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
+<!-- Pedido 2026-12-16: mapa de pines en Colectas · Seguimiento, ver js/pantallas/colectas-seguimiento.js -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   :root{
     /* Pedido 2026-11-27: "Amarillo MP" del Manual de Marca es #F5B106 --
@@ -903,6 +906,48 @@
   .badge.rojo{background:#fdecea; color:#c0392b;}
   .badge.naranja{background:#fff1e0; color:#b85c00;}
   .badge.gris{background:#f0efe9; color:#777;}
+  .punto-mapa-colecta{display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle;}
+  .punto-mapa-colecta.pendiente{background:#c0392b;}
+  .icono-sin-ubicar{width:14px; height:14px; color:#c0392b; vertical-align:middle; margin-left:4px;}
+
+  /* Colectas · Seguimiento (pedido 2026-12-16/17): listado de cards
+     compactas a la izquierda, mapa a la derecha -- 2 columnas que se
+     apilan en pantallas angostas (mismo breakpoint que el resto del
+     proyecto, ver sección 6 de CLAUDE.md). Cards de máximo 3 líneas
+     (cabecera+íconos / dirección / hora·repartidor·precio) -- Precio,
+     Repartidor, Hora y Observación dejaron de ser inputs sueltos dentro
+     de la card: se editan desde el ícono de lápiz (modal), así la card no
+     crece. Sin títulos de sección redundantes (h3) -- la vista ya tiene
+     su propio título arriba, ver pedido 2026-12-17. */
+  #vista-colectas-seguimiento > .card:first-child{margin-bottom:10px; padding-bottom:12px;}
+  .grilla-seguimiento-colectas{display:grid; grid-template-columns:minmax(340px, 1fr) 1.4fr; gap:10px; align-items:stretch;}
+  @media (max-width:1100px){ .grilla-seguimiento-colectas{grid-template-columns:1fr;} }
+  .col-lista-seguimiento-colectas, .col-mapa-seguimiento-colectas{display:flex; flex-direction:column; min-height:520px; padding:12px;}
+  #lista-colectas-seguimiento{flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:6px; min-height:0;}
+  .leyenda-mapa-colectas{display:flex; align-items:center; gap:6px; font-size:12px; margin-bottom:6px;}
+  #mapa-colectas-seguimiento{flex:1; min-height:460px; border-radius:8px; overflow:hidden;}
+
+  .colecta-item-seguimiento{border:1px solid var(--borde); border-radius:8px; padding:7px 10px; background:#fff; line-height:1.35;}
+  .colecta-item-seguimiento.pendiente{border-left:3px solid #c0392b;}
+  .colecta-item-seguimiento.llegada{border-left:3px solid #1e7e3c; background:#fafaf8;}
+  .colecta-item-cabecera{display:flex; justify-content:space-between; align-items:flex-start; gap:8px;}
+  .colecta-item-cabecera strong{font-size:13.5px; flex:1 1 auto; min-width:0; white-space:normal; max-width:none; overflow:visible; text-overflow:clip;}
+  .colecta-item-iconos{display:flex; gap:2px; flex-shrink:0;}
+  .colecta-item-iconos .btn-icono-chico{width:26px; height:26px;}
+  .colecta-item-iconos .btn-llego-colecta.pendiente{color:#c0392b;}
+  .colecta-item-iconos .btn-llego-colecta.llegada{color:#1e7e3c;}
+  .colecta-item-direccion{font-size:12.5px; color:#666;}
+  .colecta-item-datos{display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; font-size:12.5px; color:#444;}
+  .colecta-item-datos .dato{display:flex; align-items:center; gap:4px;}
+  .colecta-item-datos .dato svg{width:16px; height:16px; color:#888; flex-shrink:0;}
+  .btn-toggle-llegados-colectas{
+    display:flex; align-items:center; gap:6px; width:100%; background:transparent; border:none;
+    color:#666; font-size:12.5px; padding:8px 4px; cursor:pointer; border-top:1px solid var(--borde); margin-top:4px;
+  }
+  .btn-toggle-llegados-colectas:hover{color:var(--negro);}
+  .btn-toggle-llegados-colectas svg{width:14px; height:14px; transition:transform .15s;}
+  .btn-toggle-llegados-colectas.abierto svg{transform:rotate(180deg);}
+  .colectas-llegadas-contenedor{display:flex; flex-direction:column; gap:6px;}
   .nav-contador{background:#c0392b; color:#fff; font-size:11px; font-weight:700; line-height:1; padding:2px 6px; border-radius:10px; margin-left:auto;}
   /* Alerta genérica (pedido 2026-11-23): reemplaza mostrar números sueltos
      en el ítem "Configuración" del sidebar — solo avisa QUE hay algo
@@ -2627,13 +2672,48 @@
         <div class="card">
           <div class="buscar-mas-filtrar">
             <input id="buscar-colectas-planificacion" class="buscador" placeholder="Buscar tienda o dirección…" />
-            <button type="button" class="btn-filtrar" id="btn-agregar-colecta-planificacion"><i data-lucide="plus"></i>Agregar dirección/colecta</button>
+            <div class="combo-filtro" id="popover-filtros-colectas-planificacion">
+              <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false"><i data-lucide="sliders-horizontal"></i>Filtrar</button>
+              <div class="panel-filtros-ruta abre-derecha" hidden>
+                <div class="panel-filtros-ruta-campo">Tienda
+                  <div class="combo-filtro" id="combo-tienda-colectas-planificacion">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todas</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Localidad
+                  <div class="combo-filtro" id="combo-localidad-colectas-planificacion">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todas</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Chofer asignado
+                  <div class="combo-filtro" id="combo-chofer-colectas-planificacion">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="btn-filtrar" id="btn-agregar-colecta-planificacion"><i data-lucide="plus"></i>Agregar Colecta</button>
           </div>
           <div class="tabla-scroll">
             <table>
               <thead><tr>
-                <th>Código</th><th>Tienda</th><th>Dirección</th><th>Turno</th><th>Días</th>
-                <th>Hora</th><th>Chofer</th><th>Precio</th><th class="col-opciones">Opciones</th>
+                <th class="ordenable" data-sort="tienda">Tienda<span class="flecha">↕</span></th>
+                <th class="ordenable" data-sort="direccion">Dirección<span class="flecha">↕</span></th>
+                <th class="ordenable" data-sort="localidad">Localidad<span class="flecha">↕</span></th>
+                <th class="ordenable" data-sort="dias">Días<span class="flecha">↕</span></th>
+                <th class="ordenable" data-sort="hora">Hora<span class="flecha">↕</span></th>
+                <th class="ordenable" data-sort="chofer">Chofer Asignado<span class="flecha">↕</span></th>
+                <th class="ordenable" data-sort="precio">Precio<span class="flecha">↕</span></th>
+                <th class="col-opciones">Opciones</th>
               </tr></thead>
               <tbody id="tabla-colectas-planificacion"></tbody>
             </table>
@@ -2644,20 +2724,95 @@
       <div id="vista-colectas-seguimiento" hidden>
         <div class="card">
           <div class="buscar-mas-filtrar">
+            <input id="buscar-colectas-seguimiento" class="buscador" placeholder="Buscar tienda, dirección o repartidor…" />
+            <div class="combo-filtro" id="popover-filtros-colectas-seguimiento">
+              <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false"><i data-lucide="sliders-horizontal"></i>Filtrar</button>
+              <div class="panel-filtros-ruta abre-derecha" hidden>
+                <div class="panel-filtros-ruta-campo">Repartidor
+                  <div class="combo-filtro" id="combo-chofer-colectas-seguimiento">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Estado
+                  <div class="combo-filtro" id="combo-estado-colectas-seguimiento">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                      <li data-valor="pendiente">Pendientes</li>
+                      <li data-valor="llegada">Llegaron</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
             <input type="date" id="fecha-colectas-seguimiento" />
             <button type="button" class="btn-filtrar" id="btn-generar-colectas-dia"><i data-lucide="refresh-cw"></i>Generar colectas de hoy</button>
+            <button type="button" class="btn-filtrar" id="btn-agregar-colecta-extra"><i data-lucide="plus"></i>Agregar colecta</button>
             <span id="resumen-colectas-seguimiento" class="texto-muted"></span>
           </div>
         </div>
-        <div id="grupos-colectas-seguimiento"></div>
+        <div class="grilla-seguimiento-colectas">
+          <div class="card col-lista-seguimiento-colectas">
+            <div id="lista-colectas-seguimiento"></div>
+          </div>
+          <div class="card col-mapa-seguimiento-colectas">
+            <div class="leyenda-mapa-colectas texto-muted">
+              <span class="punto-mapa-colecta pendiente"></span> Pendientes (desaparecen al marcar "Llegó")
+            </div>
+            <div id="mapa-colectas-seguimiento"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-overlay" id="modal-colecta-diaria-editar" hidden>
+        <div class="modal-card" style="max-width:480px;">
+          <h3 style="margin-top:0;">Editar colecta</h3>
+          <div style="display:grid; gap:14px;">
+            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock-4"></i>Hora</span>
+              <input type="time" id="colecta-diaria-hora" class="cel-input" />
+            </label>
+            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Repartidor</span>
+              <select id="colecta-diaria-chofer" class="cel-input"><option value="">— Sin asignar —</option></select>
+            </label>
+            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="circle-dollar-sign"></i>Precio</span>
+              <input type="number" min="0" step="0.01" id="colecta-diaria-precio" class="cel-input" />
+            </label>
+            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="message-square"></i>Observaciones</span>
+              <input type="text" id="colecta-diaria-observacion" class="cel-input" />
+            </label>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+            <button type="button" class="btn-secundario-modal" id="btn-cancelar-colecta-diaria-editar">Cancelar</button>
+            <button type="button" class="btn-primario" id="btn-guardar-colecta-diaria-editar">Guardar</button>
+          </div>
+        </div>
       </div>
 
       <div class="modal-overlay" id="modal-colecta-extra" hidden>
         <div class="modal-card" style="max-width:480px;">
           <h3 style="margin-top:0;">Agregar colecta extra</h3>
           <div style="display:grid; gap:14px;">
-            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="building-2"></i>Tienda / colecta planificada</span>
+            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Repartidor</span>
+              <div class="combo-filtro" id="combo-colecta-extra-chofer">
+                <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">— Elegir —</button>
+                <ul class="combo-filtro-lista" role="listbox" hidden>
+                  <li data-valor="" aria-selected="true">— Elegir —</li>
+                </ul>
+              </div>
+            </label>
+            <label class="modal-abm-check"><input type="checkbox" id="colecta-extra-direccion-libre" /> Dirección no registrada (cargarla a mano)</label>
+            <label class="modal-abm-label" id="campo-colecta-extra-origen"><span class="label-con-icono"><i data-lucide="building-2"></i>Tienda / colecta planificada</span>
               <select id="colecta-extra-origen" class="cel-input"><option value="">— Elegir —</option></select>
+            </label>
+            <label class="modal-abm-label" id="campo-colecta-extra-direccion-manual" hidden><span class="label-con-icono"><i data-lucide="map-pin"></i>Dirección</span>
+              <input type="text" id="colecta-extra-direccion-manual" class="cel-input" placeholder="Ej. Depósito particular — Calle y número, localidad" />
+              <span id="colecta-extra-direccion-estado-mapa" class="texto-muted" style="font-size:12px; display:block; margin-top:4px;"></span>
+            </label>
+            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock-4"></i>Hora</span>
+              <input type="time" id="colecta-extra-hora" class="cel-input" />
             </label>
             <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="banknote"></i>Precio</span>
               <input type="number" min="0" step="0.01" id="colecta-extra-precio" class="cel-input" />
@@ -3385,11 +3540,15 @@
   </div>
 </div>
 
-<!-- Alta/edición de UNA dirección/colecta — se abre siempre directo desde
-     la grilla de Colectas · Planificación (nunca anidado arriba de otro
-     modal, ver js/pantallas/colectas-planificacion.js). Chofer/Precio/Hora
-     NO están acá: se cargan directo en la grilla, este modal es solo para
-     los datos de la dirección en sí. -->
+<!-- Alta/edición de UNA colecta (dirección + chofer + precio, todo junto) —
+     se abre siempre directo desde la grilla de Colectas · Planificación
+     (nunca anidado arriba de otro modal, ver
+     js/pantallas/colectas-planificacion.js). Pedido 2026-12-16: antes
+     Chofer/Precio se cargaban inline en la grilla y este modal era solo la
+     dirección — ahora todo entra en un único modal, con los mismos campos
+     en alta y edición (la única diferencia es que editar llega
+     precargado). Tienda se puede elegir en el alta; en edición se ve
+     igual pero deshabilitada (no se reasigna de tienda una vez creada). -->
 <div class="modal-overlay" id="modal-colecta-form" hidden>
   <div class="modal-card" style="width:min(92vw, 640px);">
     <h3 id="modal-colecta-form-titulo" style="margin-top:0;"></h3>
@@ -3400,14 +3559,15 @@
       </label>
       <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="map-pin"></i>Dirección</span>
         <input type="text" id="colecta-direccion" class="cel-input" />
+        <span id="colecta-direccion-estado-mapa" class="texto-muted" style="font-size:12px; display:block; margin-top:4px;"></span>
       </label>
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="map"></i>Localidad</span>
         <input type="text" id="colecta-localidad" class="cel-input" />
       </label>
-      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock"></i>Turno</span>
-        <select id="colecta-turno" class="cel-input"><option value="">— Sin turno —</option></select>
+      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock-4"></i>Hora</span>
+        <input type="time" id="colecta-hora-form" class="cel-input" />
       </label>
-      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="calendar-days"></i>Días</span>
+      <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="calendar-days"></i>Días</span>
         <div class="combo-filtro" id="colecta-dias-combo" data-valor-actual="">
           <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
           <div class="panel-filtros-ruta panel-multiselect" hidden>
@@ -3415,12 +3575,12 @@
           </div>
         </div>
       </label>
-      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock-4"></i>Hora</span>
-        <input type="time" id="colecta-hora-form" class="cel-input" />
+      <label class="modal-abm-check" style="grid-column:1 / -1;"><input type="checkbox" id="colecta-refuerzo" /> Es refuerzo</label>
+      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Repartidor</span>
+        <select id="colecta-repartidor" class="cel-input"><option value="">— Sin asignar —</option></select>
       </label>
-      <label class="modal-abm-check"><input type="checkbox" id="colecta-refuerzo" /> Es refuerzo</label>
-      <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="message-square"></i>Observaciones</span>
-        <input type="text" id="colecta-observaciones" class="cel-input" />
+      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="circle-dollar-sign"></i>Precio</span>
+        <input type="number" min="0" step="0.01" id="colecta-precio" class="cel-input" placeholder="$" />
       </label>
     </div>
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
