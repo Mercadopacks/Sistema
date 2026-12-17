@@ -92,7 +92,10 @@ function renderMapa(){
   if(!cont || typeof L === "undefined") return; // Leaflet no cargó (CDN caído) -- no romper el resto de la pantalla.
 
   if(!mapaColectas){
-    mapaColectas = L.map(cont).setView([-34.6037, -58.3816], 10); // Buenos Aires por defecto
+    mapaColectas = L.map(cont, {
+      maxBounds: [[BUENOS_AIRES_BBOX.lat_min, BUENOS_AIRES_BBOX.lon_min], [BUENOS_AIRES_BBOX.lat_max, BUENOS_AIRES_BBOX.lon_max]],
+      maxBoundsViscosity: 1.0,
+    }).setView([-34.6037, -58.3816], 10); // Buenos Aires por defecto, no se puede panear/alejar fuera de esta caja
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap",
       maxZoom: 19,
@@ -114,6 +117,10 @@ function renderMapa(){
       ? { lat: f.latitud, lng: f.longitud }
       : colectasPorDidYDireccion[`${f.did_cliente}|${f.direccion}`];
     if(!ubic) return; // sin geocodificar todavía -- no muestra pin.
+    // Un geocoding mal resuelto (fuera de Buenos Aires) no debe mostrar
+    // pin ni, sobre todo, entrar al fitBounds -- un solo punto lejano
+    // corría toda la vista del mapa (pedido 2026-12-18).
+    if(!dentroDeBuenosAires(ubic.lat, ubic.lng)) return;
     const clave = `${ubic.lat.toFixed(5)}|${ubic.lng.toFixed(5)}`;
     (porPunto[clave] = porPunto[clave] || { lat: ubic.lat, lng: ubic.lng, colectas: [] }).colectas.push(f);
   });

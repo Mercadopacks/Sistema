@@ -927,13 +927,29 @@
      de la card: se editan desde el ícono de lápiz (modal), así la card no
      crece. Sin títulos de sección redundantes (h3) -- la vista ya tiene
      su propio título arriba, ver pedido 2026-12-17. */
-  #vista-colectas-seguimiento > .card:first-child{margin-bottom:10px; padding-bottom:12px;}
-  .grilla-seguimiento-colectas{display:grid; grid-template-columns:minmax(340px, 1fr) 1.4fr; gap:10px; align-items:stretch;}
-  @media (max-width:1100px){ .grilla-seguimiento-colectas{grid-template-columns:1fr;} }
-  .col-lista-seguimiento-colectas, .col-mapa-seguimiento-colectas{display:flex; flex-direction:column; min-height:520px; padding:12px;}
+  /* Pedido 2026-12-18: con muchas colectas cargadas, la columna de la
+     lista crecía con el contenido (no tenía alto determinado, solo
+     `min-height`) y, como el grid usa `align-items:stretch`, el mapa se
+     estiraba para igualarla -- terminaba extendiéndose muy por debajo de
+     la pantalla. El mapa debe quedar de tamaño fijo y SOLO la lista
+     scrollea adentro suyo (esto es distinto del caso de Seguimiento en
+     Ruta más abajo: ahí eran 2 tarjetas apiladas que debían compartir el
+     único scroll de `main`; acá son 2 columnas lado a lado donde el mapa
+     necesita quedarse del mismo alto siempre y la lista es la que tiene
+     que scrollear por separado). Mismo patrón que el resto de pantallas
+     de listado: la vista fija su alto a la pantalla (`height:100%`) y
+     reparte ese alto entre la tarjeta de filtros (alto natural) y el
+     grid de 2 columnas (`flex:1`), que a su vez reparte su alto fijo
+     entre las 2 columnas. */
+  #vista-colectas-seguimiento{height:100%; display:flex; flex-direction:column; min-height:0;}
+  #vista-colectas-seguimiento > .card:first-child{margin-bottom:10px; padding-bottom:12px; flex-shrink:0;}
+  .grilla-seguimiento-colectas{display:grid; grid-template-columns:minmax(340px, 1fr) 1.4fr; gap:10px; align-items:stretch; flex:1; min-height:340px;}
+  @media (max-width:1100px){ .grilla-seguimiento-colectas{grid-template-columns:1fr; flex:none; height:auto;} }
+  .col-lista-seguimiento-colectas, .col-mapa-seguimiento-colectas{display:flex; flex-direction:column; height:100%; min-height:340px; padding:12px;}
+  @media (max-width:1100px){ .col-lista-seguimiento-colectas, .col-mapa-seguimiento-colectas{height:auto;} }
   #lista-colectas-seguimiento{flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:6px; min-height:0;}
-  .leyenda-mapa-colectas{display:flex; align-items:center; gap:6px; font-size:12px; margin-bottom:6px;}
-  #mapa-colectas-seguimiento{flex:1; min-height:460px; border-radius:8px; overflow:hidden;}
+  .leyenda-mapa-colectas{display:flex; align-items:center; gap:6px; font-size:12px; margin-bottom:6px; flex-shrink:0;}
+  #mapa-colectas-seguimiento{flex:1; min-height:300px; border-radius:8px; overflow:hidden;}
 
   .colecta-item-seguimiento{border:1px solid var(--borde); border-radius:8px; padding:7px 10px; background:#fff; line-height:1.35;}
   .colecta-item-seguimiento.pendiente{border-left:3px solid #c0392b;}
