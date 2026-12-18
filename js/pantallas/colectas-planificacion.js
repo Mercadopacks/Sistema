@@ -19,44 +19,14 @@ import { crearComboGenerico, crearMultiSelectGenerico, crearPopoverGenerico, agr
 import { cargarAdminClientes, obtenerAdminClientesData } from "../admin/clientes.js";
 import { nombreCliente } from "../core/catalogos.js";
 import { cargarChoferesActivos, obtenerChoferesActivos } from "../admin/colectas-asignacion.js";
-import { abrirCorreccionUbicacion } from "../ui/mapa-correccion.js";
 import { fechaART } from "../core/fechas.js";
 
 const SVG_WHATSAPP = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.74.46 3.45 1.32 4.95L2 22l5.25-1.38c1.45.79 3.08 1.2 4.78 1.2h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.05 2h-.01zm5.81 14.17c-.24.68-1.42 1.3-1.96 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.3-1.65-.6-2.91-1.26-4.8-4.18-4.95-4.38-.14-.2-1.18-1.57-1.18-2.99s.74-2.12 1-2.41c.26-.29.57-.36.76-.36.19 0 .38 0 .55.01.17.01.41-.07.64.49.24.58.81 2 .88 2.14.07.14.12.31.02.5-.1.19-.15.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.12.58.17.29.75 1.24 1.62 2.01 1.11.99 2.05 1.3 2.34 1.44.29.14.46.12.63-.07.17-.19.72-.84.92-1.13.19-.29.38-.24.64-.14.26.1 1.65.78 1.93.92.29.14.48.21.55.33.07.12.07.68-.17 1.36z"/></svg>`;
 
-// ----- Geocoding en el momento de guardar (pedido 2026-12-17): antes la
-// única forma de detectar una dirección que el mapa de Seguimiento no iba
-// a poder ubicar era correr `scripts/geocodificar_colectas.py` a mano y
-// mirar la lista de "sin resultado" -- ahora se intenta geocodificar la
-// dirección ACÁ MISMO, al guardar, para avisar al toque si hace falta
-// corregirla (en vez de enterarse días después). Misma lógica y mismo
-// caso real resuelto que el script de Python (ver ahí el detalle de por
-// qué hace falta el filtro de país + la caja de Buenos Aires): sin esto,
-// Nominatim puede devolver una calle homónima en otra ciudad/provincia.
-const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
-const BUENOS_AIRES_BBOX = { lat_min: -36.8, lat_max: -33.0, lon_min: -61.5, lon_max: -57.0 };
-
-function dentroDeBuenosAires(lat, lon){
-  return lat >= BUENOS_AIRES_BBOX.lat_min && lat <= BUENOS_AIRES_BBOX.lat_max
-    && lon >= BUENOS_AIRES_BBOX.lon_min && lon <= BUENOS_AIRES_BBOX.lon_max;
-}
-
-async function geocodificarDireccion(direccion, localidad){
-  const consulta = localidad ? `${direccion}, ${localidad}` : direccion;
-  const params = new URLSearchParams({ q: `${consulta}, Argentina`, format: "json", limit: "5", countrycodes: "ar" });
-  try {
-    const resp = await fetch(`${NOMINATIM_URL}?${params}`);
-    if(!resp.ok) return null;
-    const resultados = await resp.json();
-    for(const r of resultados){
-      const lat = parseFloat(r.lat), lon = parseFloat(r.lon);
-      if(dentroDeBuenosAires(lat, lon)) return { lat, lon };
-    }
-  } catch(e){
-    console.error("Error geocodificando dirección:", e);
-  }
-  return null;
-}
+// Pedido 2026-12-18: el geocoding al guardar se movió a la pestaña
+// Sucursales de Configuración · Clientes (js/admin/clientes.js) -- ahí es
+// donde ahora se carga/corrige la dirección real; este modal solo ELIGE
+// una sucursal ya ubicada.
 
 let colectasData = []; // clientes_colectas activas (de tiendas habilitadas) + su única asignación activa (si tiene)
 let busqueda = "";
@@ -77,7 +47,7 @@ async function cargarColectas(){
   tbody.innerHTML = `<tr><td colspan="8" class="sin-datos">Cargando…</td></tr>`;
 
   const { data, error } = await sb.from("clientes_colectas")
-    .select("id,did_cliente,direccion,localidad,dias,hora,refuerzo,latitud,longitud,lightdata_clientes(nombre_fantasia,codigo,habilitado)")
+    .select("id,did_cliente,sucursal_id,direccion,localidad,dias,hora,refuerzo,escaneo_en_sitio,latitud,longitud,lightdata_clientes(nombre_fantasia,codigo,habilitado)")
     .eq("activo", true)
     .order("direccion");
   if(error){
@@ -166,9 +136,12 @@ function render(){
     const avisoUbicacion = sinUbicar
       ? ` <i data-lucide="alert-triangle" class="icono-sin-ubicar" title="No se pudo ubicar en el mapa — revisar la dirección"></i>`
       : "";
+    const avisoEscaneo = f.escaneo_en_sitio
+      ? ` <i data-lucide="scan-line" style="width:14px; height:14px; color:#1f6fb2; vertical-align:-2px;" title="El retiro lo escanea una persona en el local, no el chofer asignado"></i>`
+      : "";
     return `
     <tr data-id="${f.id}">
-      <td class="celda-texto-solo" title="${nombreTienda}">${nombreTienda || "—"}</td>
+      <td class="celda-texto-solo" title="${nombreTienda}">${nombreTienda || "—"}${avisoEscaneo}</td>
       <td class="celda-texto-solo" title="${direccion}">${direccion}${avisoUbicacion}</td>
       <td class="celda-texto-solo" title="${localidad}">${localidad || "—"}</td>
       <td class="celda-texto-solo" title="${dias}">${dias || "—"}</td>
@@ -177,7 +150,6 @@ function render(){
       <td>${precio}</td>
       <td class="col-opciones">
         <span class="opciones-fila">
-          <button type="button" class="btn-icono-chico corregir-ubicacion-colecta" data-id="${f.id}" title="Corregir ubicación en el mapa"><i data-lucide="map-pin"></i></button>
           <button type="button" class="btn-icono-chico editar-colecta" data-id="${f.id}" title="Editar"><i data-lucide="pencil"></i></button>
           <button type="button" class="btn-icono-chico borrar-colecta" data-id="${f.id}" title="Eliminar"><i data-lucide="trash-2"></i></button>
         </span>
@@ -267,24 +239,11 @@ async function guardarAsignacion(colectaId, asigActual, choferId, precio){
 document.getElementById("tabla-colectas-planificacion").addEventListener("click", async (e)=>{
   const btnEditar = e.target.closest(".editar-colecta");
   const btnBorrar = e.target.closest(".borrar-colecta");
-  const btnUbicacion = e.target.closest(".corregir-ubicacion-colecta");
   if(btnEditar){
     const fila = colectasData.find(f => f.id === Number(btnEditar.dataset.id));
     if(fila) abrirFormColecta(fila);
   }
   if(btnBorrar) await borrarColecta(Number(btnBorrar.dataset.id));
-  if(btnUbicacion){
-    const fila = colectasData.find(f => f.id === Number(btnUbicacion.dataset.id));
-    if(!fila) return;
-    abrirCorreccionUbicacion({
-      lat: fila.latitud, lng: fila.longitud, direccion: tituloTexto(fila.direccion),
-      onGuardar: async (lat, lng)=>{
-        const { error } = await sb.from("clientes_colectas").update({ latitud: lat, longitud: lng }).eq("id", fila.id);
-        if(error){ console.error("Error guardando ubicación corregida:", error); await mostrarAviso("No se pudo guardar la ubicación."); return; }
-        fila.latitud = lat; fila.longitud = lng;
-      },
-    });
-  }
 });
 
 async function borrarColecta(id){
@@ -299,30 +258,44 @@ async function borrarColecta(id){
 // anidar — se abre siempre directo desde la grilla) -----
 const DIAS_SEMANA = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
 
-// Pedido 2026-12-18: Localidad pasa de texto libre a desplegable, tomado
-// del ABM de Localidades (parametros_localidades) -- mismo catálogo que
-// usa Configuración, para no tener 2 fuentes de verdad de nombres de
-// localidad.
-let localidadesCatalogo = []; // [{id, nombre}]
-let localidadSeleccionadaForm = null; // nombre elegido en el modal (se guarda como texto, igual que antes)
-async function cargarLocalidadesCatalogo(){
-  if(localidadesCatalogo.length) return;
-  const { data, error } = await sb.from("parametros_localidades").select("id,nombre").order("nombre");
-  if(error){ console.error("Error cargando parametros_localidades:", error); return; }
-  localidadesCatalogo = data || [];
-}
-
-let comboLocalidadFormListo = false;
-function poblarComboLocalidadColecta(nombreActual){
-  localidadSeleccionadaForm = nombreActual || null;
-  const btn = document.querySelector("#colecta-localidad-combo .combo-filtro-btn");
-  const lista = document.querySelector("#colecta-localidad-combo .combo-filtro-lista");
-  btn.textContent = nombreActual ? tituloTexto(nombreActual) : "— Elegir —";
-  lista.innerHTML = `<li data-valor="" ${!nombreActual ? 'aria-selected="true"' : ""}>— Elegir —</li>` +
-    localidadesCatalogo.map(l => `<li data-valor="${l.nombre}" ${l.nombre === nombreActual ? 'aria-selected="true"' : ""}>${tituloTexto(l.nombre)}</li>`).join("");
-  if(!comboLocalidadFormListo){
-    comboLocalidadFormListo = true;
-    crearComboGenerico("colecta-localidad-combo", (valor)=>{ localidadSeleccionadaForm = valor || null; });
+// Pedido 2026-12-18: Dirección/Localidad dejan de cargarse sueltas acá —
+// pasan a vivir en el catálogo de Sucursales por cliente (Configuración ·
+// Clientes, clientes_sucursales), con su propio lat/lng ya geocodificado.
+// Este modal pasa a ELEGIR una sucursal en vez de tipear una dirección.
+let sucursalSeleccionadaForm = null;
+let sucursalesFormCache = []; // sucursales de la tienda elegida en ESTE modal
+let comboSucursalFormListo = false;
+async function poblarComboSucursalColecta(did, sucursalIdActual){
+  sucursalSeleccionadaForm = sucursalIdActual || null;
+  const btn = document.querySelector("#colecta-sucursal-combo .combo-filtro-btn");
+  const lista = document.querySelector("#colecta-sucursal-combo .combo-filtro-lista");
+  const estado = document.getElementById("colecta-sucursal-estado");
+  if(!did){
+    sucursalesFormCache = [];
+    btn.textContent = "— Elegí una tienda primero —";
+    lista.innerHTML = `<li data-valor="" aria-selected="true">— Elegí una tienda primero —</li>`;
+    estado.textContent = "";
+  } else {
+    btn.textContent = "Cargando…";
+    const { data, error } = await sb.from("clientes_sucursales")
+      .select("id,nombre,direccion,localidad,latitud,longitud").eq("did_cliente", did).eq("activo", true).order("nombre");
+    if(error) console.error("Error cargando clientes_sucursales:", error);
+    sucursalesFormCache = data || [];
+    const actual = sucursalIdActual ? sucursalesFormCache.find(s => s.id === sucursalIdActual) : null;
+    if(!sucursalesFormCache.length){
+      btn.textContent = "— Sin sucursales cargadas —";
+      lista.innerHTML = `<li data-valor="">— Sin sucursales cargadas —</li>`;
+      estado.textContent = "Esta tienda no tiene sucursales cargadas — agregalas en Configuración · Clientes.";
+    } else {
+      btn.textContent = actual ? `${actual.nombre} — ${actual.direccion}` : "— Elegir —";
+      lista.innerHTML = `<li data-valor="" ${!sucursalIdActual ? 'aria-selected="true"' : ""}>— Elegir —</li>` +
+        sucursalesFormCache.map(s => `<li data-valor="${s.id}" ${s.id === sucursalIdActual ? 'aria-selected="true"' : ""}>${s.nombre} — ${s.direccion}</li>`).join("");
+      estado.textContent = "";
+    }
+  }
+  if(!comboSucursalFormListo){
+    comboSucursalFormListo = true;
+    crearComboGenerico("colecta-sucursal-combo", (valor)=>{ sucursalSeleccionadaForm = Number(valor) || null; });
   }
 }
 
@@ -359,13 +332,15 @@ function poblarComboTiendaColecta(didActual){
       </ul>
     </div>
   `;
-  crearComboGenerico("colecta-tienda-combo", (valor)=>{ tiendaSeleccionadaAlta = Number(valor) || null; });
+  crearComboGenerico("colecta-tienda-combo", (valor)=>{
+    tiendaSeleccionadaAlta = Number(valor) || null;
+    poblarComboSucursalColecta(tiendaSeleccionadaAlta, null);
+  });
 }
 
-function abrirFormColecta(fila){
+async function abrirFormColecta(fila){
   colectaEditandoId = fila ? fila.id : null;
   document.getElementById("modal-colecta-form-titulo").textContent = fila ? "Editar colecta" : "Agregar Colecta";
-  document.getElementById("colecta-direccion-estado-mapa").textContent = "";
 
   const wrapTienda = document.getElementById("colecta-tienda-wrap");
   const comboTiendaBtn = () => wrapTienda.querySelector(".combo-filtro-btn");
@@ -380,10 +355,10 @@ function abrirFormColecta(fila){
     poblarComboTiendaColecta(null);
   }
 
-  document.getElementById("colecta-direccion").value = fila ? fila.direccion : "";
-  poblarComboLocalidadColecta(fila ? fila.localidad : null);
+  await poblarComboSucursalColecta(fila ? fila.did_cliente : null, fila ? fila.sucursal_id : null);
   document.getElementById("colecta-hora-form").value = fila ? (fila.hora ? fila.hora.slice(0, 5) : "") : "";
   document.getElementById("colecta-refuerzo").checked = fila ? !!fila.refuerzo : false;
+  document.getElementById("colecta-escaneo-en-sitio").checked = fila ? !!fila.escaneo_en_sitio : false;
 
   const diasSeleccionados = new Set((fila && fila.dias ? fila.dias.split(",") : []).map(s => s.trim()).filter(Boolean));
   const diasCombo = document.getElementById("colecta-dias-combo");
@@ -409,9 +384,10 @@ document.getElementById("modal-colecta-form").addEventListener("click", (e)=>{
   if(e.target.id === "modal-colecta-form") document.getElementById("modal-colecta-form").hidden = true;
 });
 document.getElementById("btn-guardar-colecta-form").addEventListener("click", async ()=>{
-  const direccion = document.getElementById("colecta-direccion").value.trim();
   if(!colectaEditandoId && !tiendaSeleccionadaAlta){ await mostrarAviso("Elegí una tienda."); return; }
-  if(!direccion){ await mostrarAviso("La dirección es obligatoria."); return; }
+  if(!sucursalSeleccionadaForm){ await mostrarAviso("Elegí una sucursal (si la tienda no tiene ninguna cargada, agregala primero desde Configuración · Clientes)."); return; }
+  const sucursal = sucursalesFormCache.find(s => s.id === sucursalSeleccionadaForm);
+  if(!sucursal) return;
 
   const choferId = repartidorSeleccionadoForm;
   const precioStr = document.getElementById("colecta-precio").value;
@@ -419,41 +395,38 @@ document.getElementById("btn-guardar-colecta-form").addEventListener("click", as
   const precio = precioStr === "" ? null : parseFloat(precioStr);
   if(choferId && !(precio >= 0)){ await mostrarAviso("El precio no es válido."); return; }
 
-  const localidad = localidadSeleccionadaForm;
+  // Pedido 2026-12-18: la dirección/localidad/lat/lng ya no se tipean acá
+  // -- se copian como snapshot desde la Sucursal elegida (mismo criterio
+  // que colectas_diarias congelando datos de clientes_colectas). Corregir
+  // una dirección mal ubicada se hace en la Sucursal (Configuración ·
+  // Clientes), no por colecta.
   const payload = {
-    direccion,
-    localidad,
+    sucursal_id: sucursal.id,
+    direccion: sucursal.direccion,
+    localidad: sucursal.localidad,
+    latitud: sucursal.latitud,
+    longitud: sucursal.longitud,
     dias: document.getElementById("colecta-dias-combo").dataset.valorActual || null,
     hora: document.getElementById("colecta-hora-form").value || null,
     refuerzo: document.getElementById("colecta-refuerzo").checked,
+    // Pedido 2026-12-18: Mix Store (y potencialmente otras tiendas de
+    // alto volumen) no hace escanear el retiro al chofer asignado, sino
+    // a una persona fija en el local que escanea todos los pedidos que
+    // van saliendo -- ahí `envios.chofer_lightdata_id` nunca va a
+    // coincidir con el chofer de la colecta, así que "Colectado" no debe
+    // exigir ese cruce para estas tiendas (ver `colectas-seguimiento.js`).
+    escaneo_en_sitio: document.getElementById("colecta-escaneo-en-sitio").checked,
   };
   if(!colectaEditandoId) payload.did_cliente = tiendaSeleccionadaAlta; // no se reasigna de tienda al editar
 
   const btn = document.getElementById("btn-guardar-colecta-form");
-  const estadoMapa = document.getElementById("colecta-direccion-estado-mapa");
   btn.disabled = true;
   try {
-    // Geocodificar al guardar (pedido 2026-12-17) -- solo si la
-    // dirección/localidad cambió (o es alta nueva), para no pegarle a
-    // Nominatim en cada edición de hora/chofer/precio sin motivo.
-    const filaPrevia = colectaEditandoId ? colectasData.find(f => f.id === colectaEditandoId) : null;
-    const direccionCambio = !filaPrevia || filaPrevia.direccion !== direccion || (filaPrevia.localidad || null) !== localidad;
-    if(direccionCambio){
-      estadoMapa.textContent = "Verificando ubicación en el mapa…";
-      const ubicacion = await geocodificarDireccion(direccion, localidad);
-      payload.latitud = ubicacion ? ubicacion.lat : null;
-      payload.longitud = ubicacion ? ubicacion.lon : null;
-      estadoMapa.textContent = ubicacion
-        ? "✓ Ubicada en el mapa."
-        : "⚠ No pudimos ubicar esta dirección en el mapa (se guarda igual, pero sin pin en Seguimiento hasta corregirla).";
-    } else {
-      estadoMapa.textContent = "";
-    }
     const resultado = colectaEditandoId
       ? await sb.from("clientes_colectas").update(payload).eq("id", colectaEditandoId)
-          .select("id,did_cliente,direccion,localidad,dias,hora,refuerzo,latitud,longitud,lightdata_clientes(nombre_fantasia,codigo,habilitado)").single()
+          .select("id,did_cliente,sucursal_id,direccion,localidad,dias,hora,refuerzo,escaneo_en_sitio,latitud,longitud,lightdata_clientes(nombre_fantasia,codigo,habilitado)").single()
       : await sb.from("clientes_colectas").insert(payload)
-          .select("id,did_cliente,direccion,localidad,dias,hora,refuerzo,latitud,longitud,lightdata_clientes(nombre_fantasia,codigo,habilitado)").single();
+          .select("id,did_cliente,sucursal_id,direccion,localidad,dias,hora,refuerzo,escaneo_en_sitio,latitud,longitud,lightdata_clientes(nombre_fantasia,codigo,habilitado)").single();
     if(resultado.error){ console.error("Error guardando clientes_colectas:", resultado.error); await mostrarAviso("No se pudo guardar."); return; }
 
     const idGuardado = colectaEditandoId || resultado.data.id;
@@ -484,16 +457,51 @@ document.getElementById("btn-guardar-colecta-form").addEventListener("click", as
 // toque nada necesitaría WhatsApp Business API o un servicio pago (Twilio) --
 // no es parte de este alcance.
 let mensajesColectasListo = false;
+// Pedido 2026-12-18: el mensaje mandaba TODAS las colectas del día en una
+// sola lista plana -- un chofer con colectas a las 10:00 y a las 13:00
+// podía malinterpretar que hace la ronda completa y recién después
+// descarga todo en depósito, en vez de volver entre tanda y tanda. Se
+// agrupan las colectas en "tandas" quebrando donde hay un salto de 2+
+// horas entre una y la siguiente (umbral ajustable) -- con 1 sola tanda
+// el mensaje queda exactamente igual que antes; con 2+ se numeran y se
+// agrega un aviso explícito de volver a depósito entre tandas.
+const MINUTOS_SALTO_TANDA = 120;
+
+function minutosDeHoraTexto(horaTexto){
+  if(!horaTexto) return null;
+  const [h, m] = horaTexto.split(":").map(Number);
+  return h * 60 + m;
+}
+
+function agruparEnTandas(colectasDelChofer){
+  const ordenadas = colectasDelChofer.slice().sort((a, b) => (a.hora || "99:99").localeCompare(b.hora || "99:99"));
+  const tandas = [];
+  ordenadas.forEach(f => {
+    const minutos = minutosDeHoraTexto(f.hora);
+    const ultima = tandas[tandas.length - 1];
+    const nuevaTanda = !ultima || ultima.finMin == null || minutos == null || (minutos - ultima.finMin) >= MINUTOS_SALTO_TANDA;
+    if(nuevaTanda) tandas.push({ items: [], finMin: null });
+    tandas[tandas.length - 1].items.push(f);
+    if(minutos != null) tandas[tandas.length - 1].finMin = minutos;
+  });
+  return tandas;
+}
+
+function lineaColecta(f){
+  const hora = f.hora ? f.hora.slice(0, 5) : "Sin hora";
+  const tienda = tituloTexto(nombreCliente(f.lightdata_clientes || {})) || "—";
+  return `• ${hora} — ${tienda} — ${tituloTexto(f.direccion)}${f.refuerzo ? " (REFUERZO)" : ""}`;
+}
+
 function textoMensajeChofer(nombreChofer, colectasDelChofer){
-  const lineas = colectasDelChofer
-    .slice()
-    .sort((a, b) => (a.hora || "99:99").localeCompare(b.hora || "99:99"))
-    .map(f => {
-      const hora = f.hora ? f.hora.slice(0, 5) : "Sin hora";
-      const tienda = tituloTexto(nombreCliente(f.lightdata_clientes || {})) || "—";
-      return `• ${hora} — ${tienda} — ${tituloTexto(f.direccion)}${f.refuerzo ? " (REFUERZO)" : ""}`;
-    });
-  return `Hola ${tituloTexto(nombreChofer)}! Estas son tus colectas asignadas:\n\n${lineas.join("\n")}`;
+  const tandas = agruparEnTandas(colectasDelChofer);
+  const cuerpo = tandas.length > 1
+    ? tandas.map((t, i) => `Tanda ${i + 1}:\n${t.items.map(lineaColecta).join("\n")}`).join("\n\n")
+    : tandas[0].items.map(lineaColecta).join("\n");
+  const aviso = tandas.length > 1
+    ? "\n\nImportante: son tandas separadas por horario — descargá en depósito la tanda anterior antes de salir a la siguiente, no las traigas todas juntas al final."
+    : "";
+  return `Hola ${tituloTexto(nombreChofer)}! Estas son tus colectas asignadas:\n\n${cuerpo}${aviso}`;
 }
 
 function tarjetaMensajeChofer(g, i, enviadoEn){

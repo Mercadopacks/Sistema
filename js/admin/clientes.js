@@ -7,10 +7,63 @@
 // Usa el global "lucide" cargado por CDN en index.html.
 import { sb } from "../core/supabase.js";
 import { formatearMoneda, parsearMoneda } from "../core/formato.js";
-import { mostrarAviso } from "../ui/dialogos.js";
+import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
 import { abmCordones, abmTamanosPaquete } from "./abm-simple.js";
 import { nombreCliente } from "../core/catalogos.js";
+import { abrirCorreccionUbicacion } from "../ui/mapa-correccion.js";
+
+// ----- Geocoding de Sucursales (pedido 2026-12-18, movido desde
+// Colectas · Planificación -- la dirección ahora se carga/corrige acá,
+// Colectas solo elige una sucursal ya ubicada): antes la única forma de
+// detectar una dirección que el mapa de Colectas · Seguimiento no iba a
+// poder ubicar era correr `scripts/geocodificar_colectas.py` a mano y
+// mirar la lista de "sin resultado" -- ahora se intenta geocodificar la
+// dirección ACÁ MISMO, al guardar, para avisar al toque si hace falta
+// corregirla. Mismo patrón (caja + provincia) que
+// `scripts/geocodificar_colectas.py`.
+const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
+const BUENOS_AIRES_BBOX = { lat_min: -35.3, lat_max: -34.2, lon_min: -59.3, lon_max: -57.85 };
+function dentroDeBuenosAires(lat, lon){
+  return lat >= BUENOS_AIRES_BBOX.lat_min && lat <= BUENOS_AIRES_BBOX.lat_max
+    && lon >= BUENOS_AIRES_BBOX.lon_min && lon <= BUENOS_AIRES_BBOX.lon_max;
+}
+function provinciaValida(address){
+  if(!address) return true;
+  const prov = address.state || "";
+  return !prov || prov === "Buenos Aires" || prov === "Ciudad Autónoma de Buenos Aires";
+}
+const RUIDO_GEOCODING = [
+  /\(([^)]*)\)/g,
+  /\b(piso|p\.?)\s*[a-z0-9]+\b/gi,
+  /\b(depto|dpto|dto)\.?\s*[a-z0-9]*\b/gi,
+  /\b(oficina|of)\.?\s*[a-z0-9]*\b/gi,
+  /\blocal\s*[a-z0-9]+\b/gi,
+  /\buf\s*[a-z0-9]+\b/gi,
+  /\btimbre\s*[a-z0-9]*\b/gi,
+  /\bporter[oa]\s*[a-z0-9]*\b/gi,
+];
+function limpiarDireccionGeocoding(direccion){
+  let limpia = direccion || "";
+  RUIDO_GEOCODING.forEach(re => { limpia = limpia.replace(re, " "); });
+  return limpia.replace(/[,\s]+/g, " ").replace(/^[\s,-]+|[\s,-]+$/g, "").trim() || direccion;
+}
+async function geocodificarDireccionSucursal(direccion, localidad){
+  const consulta = localidad ? `${limpiarDireccionGeocoding(direccion)}, ${localidad}` : limpiarDireccionGeocoding(direccion);
+  const params = new URLSearchParams({ q: `${consulta}, Argentina`, format: "json", limit: "5", countrycodes: "ar", addressdetails: "1" });
+  try {
+    const resp = await fetch(`${NOMINATIM_URL}?${params}`);
+    if(!resp.ok) return null;
+    const resultados = await resp.json();
+    for(const r of resultados){
+      const lat = parseFloat(r.lat), lon = parseFloat(r.lon);
+      if(dentroDeBuenosAires(lat, lon) && provinciaValida(r.address)) return { lat, lon };
+    }
+  } catch(e){
+    console.error("Error geocodificando dirección:", e);
+  }
+  return null;
+}
 
   // ----- Clientes (pedido 2026-11-20) -----
   // Solo lectura: los datos vienen de Lightdata (sincronizados por
@@ -108,8 +161,7 @@ import { nombreCliente } from "../core/catalogos.js";
         <td>${cab ? labelTipoServicioPrecio(cab.tipo_servicio) : '<span class="texto-muted">Sin configurar</span>'}</td>
         <td class="col-opciones">
           <span class="opciones-fila">
-            <button type="button" class="btn-icono-chico ver" data-id="${c.did}" title="Ver detalle"><i data-lucide="eye"></i></button>
-            <button type="button" class="btn-icono-chico configurar-precios" data-did="${c.did}" title="Configurar precios"><i data-lucide="dollar-sign"></i></button>
+            <button type="button" class="btn-icono-chico editar-cliente" data-did="${c.did}" title="Editar"><i data-lucide="pencil"></i></button>
           </span>
         </td>
       </tr>
@@ -126,10 +178,45 @@ import { nombreCliente } from "../core/catalogos.js";
   crearComboGenerico("combo-habilitado-admin-clientes", (valor)=>{ filtroHabilitado = valor; renderAdminClientes(); });
   crearComboGenerico("combo-tipo-servicio-admin-clientes", (valor)=>{ filtroTipoServicio = valor; renderAdminClientes(); });
 
-  async function abrirDetalleCliente(did){
+  // ----- Modal "Editar cliente" (pedido 2026-12-18): un único botón de
+  // Opciones abre un modal con 3 pestañas (Detalle/Precios/Sucursales) en
+  // vez de los 2 botones separados que había antes ("Ver detalle" +
+  // "Configurar precios"). No se agregó Activar/Inactivar: el usuario
+  // confirmó que ese estado sigue viniendo 100% de Lightdata, sin
+  // override manual — ver habilitado en la pestaña Detalle, de solo
+  // lectura.
+  let editarClienteAbriendoDid = null;
+
+  function cambiarTabCliente(tab){
+    document.querySelectorAll(".tab-modal-cliente").forEach(b => b.classList.toggle("activo", b.dataset.tab === tab));
+    document.querySelectorAll(".tab-cuerpo-cliente").forEach(d => { d.hidden = d.dataset.tabCuerpo !== tab; });
+  }
+  document.querySelectorAll(".tab-modal-cliente").forEach(btn => {
+    btn.addEventListener("click", () => cambiarTabCliente(btn.dataset.tab));
+  });
+
+  async function abrirEditarCliente(did){
+    did = Number(did);
     const c = adminClientesData.find(x => String(x.did) === String(did));
     if(!c) return;
-    document.getElementById("modal-detalle-cliente-titulo").textContent = `Cliente — ${c.nombre_fantasia || c.did}`;
+    editarClienteAbriendoDid = did;
+    document.getElementById("modal-editar-cliente-titulo").textContent = `Cliente — ${c.nombre_fantasia || c.did}`;
+    cambiarTabCliente("detalle");
+    document.getElementById("modal-editar-cliente").hidden = false;
+    await Promise.all([
+      renderDetalleCliente(c),
+      abrirPreciosCliente(did),
+      cargarSucursalesCliente(did),
+    ]);
+  }
+  document.getElementById("modal-editar-cliente-cerrar").addEventListener("click", ()=>{
+    document.getElementById("modal-editar-cliente").hidden = true;
+  });
+  document.getElementById("modal-editar-cliente").addEventListener("click", (e)=>{
+    if(e.target.id === "modal-editar-cliente") document.getElementById("modal-editar-cliente").hidden = true;
+  });
+
+  async function renderDetalleCliente(c){
     const campos = [
       { icono: "hash", label: "Código", valor: c.codigo || "—" },
       { icono: "building-2", label: "Nombre de fantasía", valor: c.nombre_fantasia || "—" },
@@ -149,13 +236,12 @@ import { nombreCliente } from "../core/catalogos.js";
       <div class="tabla-scroll tabla-cuentas-cliente-scroll"><p class="sin-datos">Cargando…</p></div>
     `;
     lucide.createIcons();
-    document.getElementById("modal-detalle-cliente").hidden = false;
 
     // Las cuentas completas (7 columnas de IDs externos) se piden recién
     // acá, para ESTE cliente puntual — no en cargarAdminClientes() para
     // los 296 clientes de la lista (ver Regla de consultas en
     // reglas_de_negocio.md, 2026-11-21).
-    const { data: cuentas, error } = await sb.from("lightdata_cuentas").select("*").eq("did_cliente", did);
+    const { data: cuentas, error } = await sb.from("lightdata_cuentas").select("*").eq("did_cliente", c.did);
     if(error) console.error("Error cargando cuentas del cliente:", error);
     const tablaCuentas = (cuentas || []).length ? `
       <table style="margin-top:10px;">
@@ -168,12 +254,6 @@ import { nombreCliente } from "../core/catalogos.js";
     const contCuentas = document.querySelector("#modal-detalle-cliente-cuerpo .tabla-cuentas-cliente-scroll");
     if(contCuentas) contCuentas.innerHTML = tablaCuentas;
   }
-  document.getElementById("modal-detalle-cliente-cerrar").addEventListener("click", ()=>{
-    document.getElementById("modal-detalle-cliente").hidden = true;
-  });
-  document.getElementById("modal-detalle-cliente").addEventListener("click", (e)=>{
-    if(e.target.id === "modal-detalle-cliente") document.getElementById("modal-detalle-cliente").hidden = true;
-  });
 
   // ----- Precios por cliente (pedido 2026-11-20, movido AL módulo de
   // Clientes el 2026-11-21 — el usuario pidió que viva ahí, ya que el
@@ -190,11 +270,6 @@ import { nombreCliente } from "../core/catalogos.js";
   function labelTipoServicioPrecio(t){
     return t === "fulfillment" ? "Fulfillment" : "Última milla";
   }
-
-  document.getElementById("tabla-admin-clientes").addEventListener("click", (e)=>{
-    const btnPrecios = e.target.closest(".configurar-precios");
-    if(btnPrecios) abrirPreciosCliente(Number(btnPrecios.dataset.did));
-  });
 
   function actualizarVisibilidadFulfillment(){
     const tipo = document.getElementById("combo-precios-cliente-tipo-servicio").dataset.valorActual;
@@ -244,7 +319,6 @@ import { nombreCliente } from "../core/catalogos.js";
       return formatearMoneda(f ? f.precio : null);
     };
 
-    document.getElementById("modal-precios-cliente-titulo").textContent = `Precios — ${nombreCliente(cliente)}`;
     const tipoServicio = cab ? cab.tipo_servicio : "ultima_milla";
     const comboTipo = document.getElementById("combo-precios-cliente-tipo-servicio");
     comboTipo.dataset.valorActual = tipoServicio;
@@ -283,7 +357,6 @@ import { nombreCliente } from "../core/catalogos.js";
         </table>
       `;
     }
-    document.getElementById("modal-precios-cliente").hidden = false;
   }
 
   // Reformatea a "$ 0.000,00" al salir del campo (delegado en el modal
@@ -291,18 +364,12 @@ import { nombreCliente } from "../core/catalogos.js";
   // apertura — ver Regla 7 de sección 1). Mientras se está escribiendo
   // se deja el valor tal cual lo tipea la persona, reformatear en cada
   // tecla saltaría el cursor al final todo el tiempo.
-  document.getElementById("modal-precios-cliente").addEventListener("focusout", (e)=>{
+  document.getElementById("modal-editar-cliente").addEventListener("focusout", (e)=>{
     if(e.target.classList && e.target.classList.contains("input-moneda")){
       e.target.value = formatearMoneda(parsearMoneda(e.target.value));
     }
   });
 
-  document.getElementById("modal-precios-cliente-cerrar").addEventListener("click", ()=>{
-    document.getElementById("modal-precios-cliente").hidden = true;
-  });
-  document.getElementById("modal-precios-cliente").addEventListener("click", (e)=>{
-    if(e.target.id === "modal-precios-cliente") document.getElementById("modal-precios-cliente").hidden = true;
-  });
   document.getElementById("modal-precios-cliente-guardar").addEventListener("click", async ()=>{
     const did = preciosClienteAbriendoDid;
     if(!did) return;
@@ -367,13 +434,128 @@ import { nombreCliente } from "../core/catalogos.js";
 
       preciosClienteCabeceraPorDid[did] = cab;
       renderAdminClientes();
-      document.getElementById("modal-precios-cliente").hidden = true;
     } finally {
       btn.disabled = false;
       btn.textContent = textoOriginal;
     }
   });
   document.getElementById("tabla-admin-clientes").addEventListener("click", (e)=>{
-    const btn = e.target.closest(".btn-icono-chico.ver");
-    if(btn) abrirDetalleCliente(btn.dataset.id);
+    const btn = e.target.closest(".editar-cliente");
+    if(btn) abrirEditarCliente(btn.dataset.did);
+  });
+
+  // ----- Sucursales por cliente (pedido 2026-12-18) -----
+  let sucursalesClienteData = [];
+
+  async function cargarSucursalesCliente(did){
+    document.getElementById("sucursal-cliente-editando-id").value = "";
+    document.getElementById("sucursal-cliente-nombre").value = "";
+    document.getElementById("sucursal-cliente-direccion").value = "";
+    document.getElementById("sucursal-cliente-localidad").value = "";
+    document.getElementById("sucursal-cliente-form-titulo").textContent = "Agregar sucursal";
+    document.getElementById("sucursal-cliente-cancelar").hidden = true;
+    const { data, error } = await sb.from("clientes_sucursales").select("*").eq("did_cliente", did).eq("activo", true).order("nombre");
+    if(error){ console.error("Error cargando clientes_sucursales:", error); sucursalesClienteData = []; }
+    else sucursalesClienteData = data || [];
+    renderSucursalesCliente();
+  }
+  function renderSucursalesCliente(){
+    const tbody = document.getElementById("tabla-sucursales-cliente");
+    if(!sucursalesClienteData.length){
+      tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Sin sucursales cargadas.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = sucursalesClienteData.map(s => `
+      <tr>
+        <td>${s.nombre}</td>
+        <td>${s.direccion}${s.latitud == null ? ' <i data-lucide="alert-triangle" style="width:13px; height:13px; color:#c0392b; vertical-align:-2px;" title="Sin ubicar en el mapa"></i>' : ""}</td>
+        <td>${s.localidad || "—"}</td>
+        <td class="col-opciones">
+          <span class="opciones-fila">
+            <button type="button" class="btn-icono-chico corregir-ubicacion-sucursal" data-id="${s.id}" title="Corregir ubicación en el mapa"><i data-lucide="map-pin"></i></button>
+            <button type="button" class="btn-icono-chico editar-sucursal" data-id="${s.id}" title="Editar"><i data-lucide="pencil"></i></button>
+            <button type="button" class="btn-icono-chico eliminar-sucursal" data-id="${s.id}" title="Eliminar"><i data-lucide="trash-2"></i></button>
+          </span>
+        </td>
+      </tr>
+    `).join("");
+    lucide.createIcons();
+  }
+  document.getElementById("tabla-sucursales-cliente").addEventListener("click", async (e)=>{
+    const btnUbicacion = e.target.closest(".corregir-ubicacion-sucursal");
+    if(btnUbicacion){
+      const s = sucursalesClienteData.find(x => String(x.id) === String(btnUbicacion.dataset.id));
+      if(!s) return;
+      abrirCorreccionUbicacion({
+        lat: s.latitud, lng: s.longitud, direccion: s.direccion,
+        onGuardar: async (lat, lng)=>{
+          const { error } = await sb.from("clientes_sucursales").update({ latitud: lat, longitud: lng }).eq("id", s.id);
+          if(error){ console.error("Error guardando ubicación corregida:", error); await mostrarAviso("No se pudo guardar la ubicación."); return; }
+          s.latitud = lat; s.longitud = lng;
+          renderSucursalesCliente();
+        },
+      });
+      return;
+    }
+    const btnEditar = e.target.closest(".editar-sucursal");
+    if(btnEditar){
+      const s = sucursalesClienteData.find(x => String(x.id) === String(btnEditar.dataset.id));
+      if(!s) return;
+      document.getElementById("sucursal-cliente-editando-id").value = s.id;
+      document.getElementById("sucursal-cliente-nombre").value = s.nombre;
+      document.getElementById("sucursal-cliente-direccion").value = s.direccion;
+      document.getElementById("sucursal-cliente-localidad").value = s.localidad || "";
+      document.getElementById("sucursal-cliente-form-titulo").textContent = "Editar sucursal";
+      document.getElementById("sucursal-cliente-cancelar").hidden = false;
+      return;
+    }
+    const btnEliminar = e.target.closest(".eliminar-sucursal");
+    if(btnEliminar){
+      if(!(await mostrarConfirmacion("¿Eliminar esta sucursal? Las colectas ya planificadas con esta dirección no se borran."))) return;
+      const { error } = await sb.from("clientes_sucursales").update({ activo: false }).eq("id", btnEliminar.dataset.id);
+      if(error){ console.error("Error eliminando clientes_sucursales:", error); await mostrarAviso("No se pudo eliminar."); return; }
+      await cargarSucursalesCliente(editarClienteAbriendoDid);
+    }
+  });
+  document.getElementById("sucursal-cliente-cancelar").addEventListener("click", ()=>{
+    document.getElementById("sucursal-cliente-editando-id").value = "";
+    document.getElementById("sucursal-cliente-nombre").value = "";
+    document.getElementById("sucursal-cliente-direccion").value = "";
+    document.getElementById("sucursal-cliente-localidad").value = "";
+    document.getElementById("sucursal-cliente-form-titulo").textContent = "Agregar sucursal";
+    document.getElementById("sucursal-cliente-cancelar").hidden = true;
+  });
+  document.getElementById("sucursal-cliente-guardar").addEventListener("click", async ()=>{
+    const did = editarClienteAbriendoDid;
+    if(!did) return;
+    const nombre = document.getElementById("sucursal-cliente-nombre").value.trim();
+    const direccion = document.getElementById("sucursal-cliente-direccion").value.trim();
+    const localidad = document.getElementById("sucursal-cliente-localidad").value.trim() || null;
+    if(!nombre || !direccion){ await mostrarAviso("Nombre y Dirección son obligatorios."); return; }
+    const editandoId = document.getElementById("sucursal-cliente-editando-id").value;
+    const btn = document.getElementById("sucursal-cliente-guardar");
+    btn.disabled = true;
+    try {
+      // Geocodificar al guardar, solo si la dirección/localidad cambió
+      // (alta nueva, o edición con otro texto) -- no pegarle a Nominatim
+      // en cada guardado sin motivo.
+      const previa = editandoId ? sucursalesClienteData.find(s => String(s.id) === String(editandoId)) : null;
+      const direccionCambio = !previa || previa.direccion !== direccion || (previa.localidad || null) !== localidad;
+      let latitud = previa ? previa.latitud : null, longitud = previa ? previa.longitud : null;
+      if(direccionCambio){
+        const ubicacion = await geocodificarDireccionSucursal(direccion, localidad);
+        latitud = ubicacion ? ubicacion.lat : null;
+        longitud = ubicacion ? ubicacion.lon : null;
+      }
+      if(editandoId){
+        const { error } = await sb.from("clientes_sucursales").update({ nombre, direccion, localidad, latitud, longitud }).eq("id", editandoId);
+        if(error){ console.error("Error actualizando clientes_sucursales:", error); await mostrarAviso("No se pudo guardar."); return; }
+      } else {
+        const { error } = await sb.from("clientes_sucursales").insert({ did_cliente: did, nombre, direccion, localidad, latitud, longitud });
+        if(error){ console.error("Error insertando clientes_sucursales:", error); await mostrarAviso("No se pudo guardar."); return; }
+      }
+      await cargarSucursalesCliente(did);
+    } finally {
+      btn.disabled = false;
+    }
   });

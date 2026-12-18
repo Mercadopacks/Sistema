@@ -916,6 +916,7 @@
   .badge.gris{background:#f0efe9; color:#777;}
   .punto-mapa-colecta{display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle;}
   .punto-mapa-colecta.pendiente{background:#c0392b;}
+  .punto-mapa-colecta.colectado{background:#1f6fb2;}
   .icono-sin-ubicar{width:14px; height:14px; color:#c0392b; vertical-align:middle; margin-left:4px;}
 
   /* Colectas · Seguimiento (pedido 2026-12-16/17): listado de cards
@@ -942,7 +943,14 @@
      grid de 2 columnas (`flex:1`), que a su vez reparte su alto fijo
      entre las 2 columnas. */
   #vista-colectas-seguimiento{height:100%; display:flex; flex-direction:column; min-height:0;}
+  /* Pedido 2026-12-18: esta tarjeta solo contiene la fila de filtros (no
+     hay tabla ni nada más adentro) -- el `margin-bottom:14px` que
+     `.buscar-mas-filtrar` trae por defecto (para separarse del contenido
+     de ABAJO en el resto de pantallas) acá no separaba nada de nada,
+     sumado al padding propio de la tarjeta dejaba un hueco en blanco bien
+     visible debajo de la fila. Se anula solo acá. */
   #vista-colectas-seguimiento > .card:first-child{margin-bottom:10px; padding-bottom:12px; flex-shrink:0;}
+  #vista-colectas-seguimiento > .card:first-child .buscar-mas-filtrar{margin-bottom:0;}
   .grilla-seguimiento-colectas{display:grid; grid-template-columns:minmax(340px, 1fr) 1.4fr; gap:10px; align-items:stretch; flex:1; min-height:340px;}
   @media (max-width:1100px){ .grilla-seguimiento-colectas{grid-template-columns:1fr; flex:none; height:auto;} }
   .col-lista-seguimiento-colectas, .col-mapa-seguimiento-colectas{display:flex; flex-direction:column; height:100%; min-height:340px; padding:12px;}
@@ -950,12 +958,30 @@
   #lista-colectas-seguimiento{flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:6px; min-height:0;}
   .leyenda-mapa-colectas{display:flex; align-items:center; gap:6px; font-size:12px; margin-bottom:6px; flex-shrink:0;}
   #mapa-colectas-seguimiento{flex:1; min-height:300px; border-radius:8px; overflow:hidden;}
+  /* Pin con número (pedido 2026-12-18): cuántas colectas quedan por
+     resolver en un mismo punto (2+ turnos en la misma tienda) -- baja de
+     a una a medida que se marcan "Llegó", mismo color que el estado
+     (rojo=pendiente, azul=colectado) que usa `renderMapa()`. */
+  .pin-colecta-multiple span{
+    display:flex; align-items:center; justify-content:center;
+    width:24px; height:24px; border-radius:50%; border:2px solid #fff;
+    color:#fff; font-size:12px; font-weight:700; box-shadow:0 1px 3px rgba(0,0,0,.4);
+  }
 
   .colecta-item-seguimiento{border:1px solid var(--borde); border-radius:8px; padding:7px 10px; background:#fff; line-height:1.35;}
-  .colecta-item-seguimiento.pendiente{border-left:3px solid #c0392b;}
-  .colecta-item-seguimiento.llegada{border-left:3px solid #1e7e3c; background:#fafaf8;}
+  /* Pedido 2026-12-18: 3 estados (antes 2) -- Pendiente=rojo, Colectado
+     (lightdata ya escaneó en la tienda, falta llegar a depósito)=azul,
+     Llegó=verde. La franja izquierda y el badge de la cabecera usan el
+     mismo color por estado. */
+  .colecta-item-seguimiento.estado-pendiente{border-left:3px solid #c0392b;}
+  .colecta-item-seguimiento.estado-colectado{border-left:3px solid #1f6fb2; background:#fafbfd;}
+  .colecta-item-seguimiento.estado-llego{border-left:3px solid #1e7e3c; background:#fafaf8;}
   .colecta-item-cabecera{display:flex; justify-content:space-between; align-items:flex-start; gap:8px;}
   .colecta-item-cabecera strong{font-size:13.5px; flex:1 1 auto; min-width:0; white-space:normal; max-width:none; overflow:visible; text-overflow:clip;}
+  .badge-estado-colecta{flex-shrink:0; font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:20px; white-space:nowrap;}
+  .badge-estado-colecta.pendiente{color:#c0392b; background:#fbeaea;}
+  .badge-estado-colecta.colectado{color:#1f6fb2; background:#e9f1fa;}
+  .badge-estado-colecta.llego{color:#1e7e3c; background:#e9f6ec;}
   .colecta-item-iconos{display:flex; gap:2px; flex-shrink:0;}
   .colecta-item-iconos .btn-icono-chico{width:26px; height:26px;}
   .colecta-item-iconos .btn-llego-colecta.pendiente{color:#c0392b;}
@@ -1333,6 +1359,14 @@
     background:#fff; color:var(--negro); border:1px solid var(--borde); padding:9px 16px;
   }
   .btn-secundario-modal:hover{background:var(--fondo);}
+  /* Pedido 2026-12-18: los campos del modal de colecta tenían alturas
+     distintas entre sí (.cel-input sin alto fijo vs. .combo-filtro-btn en
+     36px) -- se pareja acá en vez de tocar .cel-input global (se usa en
+     celdas de grillas editables de todo el sistema, un alto fijo ahí
+     rompería otras pantallas). */
+  #modal-colecta-form .cel-input{height:36px; box-sizing:border-box; padding:0 8px;}
+  .tab-modal-cliente{background:none; border:none; border-bottom:2px solid transparent; padding:8px 14px; font-size:14px; font-weight:600; color:#777; cursor:pointer;}
+  .tab-modal-cliente.activo{color:var(--negro); border-bottom-color:var(--dorado);}
   .modal-abm-label{display:flex; flex-direction:column; gap:5px; font-size:13px; font-weight:600; color:#555;}
   .modal-abm-label .label-con-icono, .modal-abm-check .label-con-icono{display:inline-flex; align-items:center; gap:6px;}
   .modal-abm-label .label-con-icono svg, .modal-abm-check .label-con-icono svg{width:14px; height:14px; color:#999; flex-shrink:0;}
@@ -2786,7 +2820,8 @@
                     <ul class="combo-filtro-lista" role="listbox" hidden>
                       <li data-valor="" aria-selected="true">Todos</li>
                       <li data-valor="pendiente">Pendientes</li>
-                      <li data-valor="llegada">Llegaron</li>
+                      <li data-valor="colectado">Colectados</li>
+                      <li data-valor="llego">Llegaron</li>
                     </ul>
                   </div>
                 </div>
@@ -2806,7 +2841,9 @@
           </div>
           <div class="card col-mapa-seguimiento-colectas">
             <div class="leyenda-mapa-colectas texto-muted">
-              <span class="punto-mapa-colecta pendiente"></span> Pendientes (desaparecen al marcar "Llegó")
+              <span class="punto-mapa-colecta pendiente"></span> Pendiente
+              <span class="punto-mapa-colecta colectado"></span> Colectado
+              <span class="texto-muted" style="font-size:11px;">— desaparece al marcar "Llegó". El número indica cuántas quedan en ese punto.</span>
             </div>
             <div id="mapa-colectas-seguimiento"></div>
           </div>
@@ -3672,21 +3709,19 @@
         <span class="label-con-icono"><i data-lucide="building-2"></i>Tienda</span>
         <div id="colecta-tienda-combo-wrap"></div>
       </label>
-      <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="map-pin"></i>Dirección</span>
-        <input type="text" id="colecta-direccion" class="cel-input" />
-        <span id="colecta-direccion-estado-mapa" class="texto-muted" style="font-size:12px; display:block; margin-top:4px;"></span>
-      </label>
-      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="map"></i>Localidad</span>
-        <div class="combo-filtro" id="colecta-localidad-combo">
-          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">— Elegir —</button>
+      <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="map-pin"></i>Sucursal</span>
+        <div class="combo-filtro" id="colecta-sucursal-combo">
+          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">— Elegí una tienda primero —</button>
           <ul class="combo-filtro-lista" role="listbox" hidden>
-            <li data-valor="" aria-selected="true">— Elegir —</li>
+            <li data-valor="" aria-selected="true">— Elegí una tienda primero —</li>
           </ul>
         </div>
+        <span id="colecta-sucursal-estado" class="texto-muted" style="font-size:12px; display:block; margin-top:4px;"></span>
       </label>
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock-4"></i>Hora</span>
         <input type="time" id="colecta-hora-form" class="cel-input" />
       </label>
+      <div></div>
       <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="calendar-days"></i>Días</span>
         <div class="combo-filtro" id="colecta-dias-combo" data-valor-actual="">
           <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
@@ -3696,6 +3731,7 @@
         </div>
       </label>
       <label class="modal-abm-check" style="grid-column:1 / -1;"><input type="checkbox" id="colecta-refuerzo" /> Es refuerzo</label>
+      <label class="modal-abm-check" style="grid-column:1 / -1;"><input type="checkbox" id="colecta-escaneo-en-sitio" /> El retiro lo escanea una persona en el local (no necesariamente el chofer asignado)</label>
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Repartidor</span>
         <div class="combo-filtro" id="colecta-repartidor-combo">
           <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">— Sin asignar —</button>
@@ -3738,6 +3774,11 @@
   <div class="modal-card" style="width:min(92vw, 560px);">
     <h3 style="margin-top:0;">Corregir ubicación en el mapa</h3>
     <p class="texto-muted" id="modal-correccion-ubicacion-direccion" style="margin-top:-8px;"></p>
+    <div style="display:flex; gap:8px; margin-bottom:8px;">
+      <input type="text" class="cel-input" id="input-buscar-correccion-ubicacion" placeholder="Buscar otra dirección para ubicarla en el mapa…" style="flex:1;" />
+      <button type="button" class="btn-filtrar" id="btn-buscar-correccion-ubicacion"><i data-lucide="search"></i>Buscar</button>
+    </div>
+    <p class="texto-muted" id="modal-correccion-ubicacion-aviso-busqueda" style="font-size:12px; margin-top:-4px;"></p>
     <p class="texto-muted" style="font-size:12px;">Arrastrá el pin hasta la ubicación correcta.</p>
     <div id="mapa-correccion-ubicacion" style="height:360px; border-radius:8px; overflow:hidden;"></div>
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
@@ -3780,51 +3821,94 @@
   </div>
 </div>
 
-<div class="modal-overlay" id="modal-precios-cliente" hidden>
+<!-- Sucursales/Detalle/Precios combinados en un único modal "Editar cliente"
+     (pedido 2026-12-18) — las 3 secciones usan los mismos ids internos que
+     tenían como modales separados, para no reescribir su lógica de
+     carga/guardado, solo se les sacó el <div class="modal-overlay"> propio
+     y ahora viven como pestañas de #modal-editar-cliente. -->
+<div class="modal-overlay" id="modal-editar-cliente" hidden>
   <div class="modal-card" style="max-width:760px;">
-    <h3 id="modal-precios-cliente-titulo" style="margin-top:0;"></h3>
+    <h3 id="modal-editar-cliente-titulo" style="margin-top:0;"></h3>
+    <div class="tabs-modal-cliente" style="display:flex; gap:4px; border-bottom:1px solid var(--borde); margin-bottom:16px;">
+      <button type="button" class="tab-modal-cliente activo" data-tab="detalle">Detalle</button>
+      <button type="button" class="tab-modal-cliente" data-tab="precios">Precios</button>
+      <button type="button" class="tab-modal-cliente" data-tab="sucursales">Sucursales</button>
+    </div>
 
-    <div class="modal-abm-label">Tipo de servicio
-      <div class="combo-filtro" id="combo-precios-cliente-tipo-servicio" data-valor-actual="ultima_milla">
-        <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Última milla</button>
-        <ul class="combo-filtro-lista" role="listbox" hidden>
-          <li data-valor="ultima_milla" aria-selected="true">Última milla</li>
-          <li data-valor="fulfillment" aria-selected="false">Fulfillment (última milla + almacenamiento)</li>
-        </ul>
+    <div class="tab-cuerpo-cliente" data-tab-cuerpo="detalle">
+      <div id="modal-detalle-cliente-cuerpo"></div>
+    </div>
+
+    <div class="tab-cuerpo-cliente" data-tab-cuerpo="precios" hidden>
+      <div class="modal-abm-label">Tipo de servicio
+        <div class="combo-filtro" id="combo-precios-cliente-tipo-servicio" data-valor-actual="ultima_milla">
+          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Última milla</button>
+          <ul class="combo-filtro-lista" role="listbox" hidden>
+            <li data-valor="ultima_milla" aria-selected="true">Última milla</li>
+            <li data-valor="fulfillment" aria-selected="false">Fulfillment (última milla + almacenamiento)</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Pedido 2026-11-23: precio fijo por envío con origen ML TURBO, no
+           depende de tamaño/cordón (igual que la planilla vieja, una sola
+           celda "totalTurbo") — aplica tanto a Última Milla como a
+           Fulfillment, por eso va fuera del bloque condicional de abajo. -->
+      <div style="display:flex; gap:16px; margin-top:14px;">
+        <label class="modal-abm-label" style="flex:1;">Precio por envío Turbo (origen ML TURBO)
+          <input type="text" inputmode="decimal" class="cel-input input-moneda" id="modal-precios-cliente-turbo" />
+        </label>
+        <label class="modal-abm-label" style="flex:1;">Precio por Colecta
+          <input type="text" inputmode="decimal" class="cel-input input-moneda" id="modal-precios-cliente-colecta" />
+        </label>
+      </div>
+
+      <div id="precios-cliente-fulfillment-campos" hidden style="display:flex; gap:16px; margin-top:14px;">
+        <label class="modal-abm-label" style="flex:1;">Precio por Pallet
+          <input type="text" inputmode="decimal" class="cel-input input-moneda" id="modal-precios-cliente-deposito" />
+        </label>
+        <label class="modal-abm-label" style="flex:1;">Precio por Despacho Unitario
+          <input type="text" inputmode="decimal" class="cel-input input-moneda" id="modal-precios-cliente-despacho" />
+        </label>
+      </div>
+
+      <h4 style="margin:18px 0 8px;">Envíos por tamaño y cordón</h4>
+      <div class="tabla-scroll" id="precios-cliente-matriz-envios"></div>
+
+      <h4 style="margin:18px 0 8px;">Flete por cordón</h4>
+      <div class="tabla-scroll" id="precios-cliente-matriz-flete"></div>
+
+      <div style="display:flex; justify-content:flex-end; margin-top:20px;">
+        <button type="button" class="btn-primario" id="modal-precios-cliente-guardar">Guardar precios</button>
       </div>
     </div>
 
-    <!-- Pedido 2026-11-23: precio fijo por envío con origen ML TURBO, no
-         depende de tamaño/cordón (igual que la planilla vieja, una sola
-         celda "totalTurbo") — aplica tanto a Última Milla como a
-         Fulfillment, por eso va fuera del bloque condicional de abajo. -->
-    <div style="display:flex; gap:16px; margin-top:14px;">
-      <label class="modal-abm-label" style="flex:1;">Precio por envío Turbo (origen ML TURBO)
-        <input type="text" inputmode="decimal" class="cel-input input-moneda" id="modal-precios-cliente-turbo" />
-      </label>
-      <label class="modal-abm-label" style="flex:1;">Precio por Colecta
-        <input type="text" inputmode="decimal" class="cel-input input-moneda" id="modal-precios-cliente-colecta" />
-      </label>
+    <div class="tab-cuerpo-cliente" data-tab-cuerpo="sucursales" hidden>
+      <div class="tabla-scroll"><table>
+        <thead><tr><th>Nombre</th><th>Dirección</th><th>Localidad</th><th class="col-opciones">Opciones</th></tr></thead>
+        <tbody id="tabla-sucursales-cliente"></tbody>
+      </table></div>
+      <h4 style="margin:18px 0 8px;" id="sucursal-cliente-form-titulo">Agregar sucursal</h4>
+      <input type="hidden" id="sucursal-cliente-editando-id" value="" />
+      <div style="display:flex; gap:16px;">
+        <label class="modal-abm-label" style="flex:1;">Nombre
+          <input type="text" id="sucursal-cliente-nombre" placeholder="Ej. CABA, Depósito Moreno…" />
+        </label>
+        <label class="modal-abm-label" style="flex:2;">Dirección
+          <input type="text" id="sucursal-cliente-direccion" />
+        </label>
+        <label class="modal-abm-label" style="flex:1;">Localidad
+          <input type="text" id="sucursal-cliente-localidad" />
+        </label>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+        <button type="button" class="btn-secundario-modal" id="sucursal-cliente-cancelar" hidden>Cancelar edición</button>
+        <button type="button" class="btn-primario" id="sucursal-cliente-guardar">Guardar sucursal</button>
+      </div>
     </div>
-
-    <div id="precios-cliente-fulfillment-campos" hidden style="display:flex; gap:16px; margin-top:14px;">
-      <label class="modal-abm-label" style="flex:1;">Precio por Pallet
-        <input type="text" inputmode="decimal" class="cel-input input-moneda" id="modal-precios-cliente-deposito" />
-      </label>
-      <label class="modal-abm-label" style="flex:1;">Precio por Despacho Unitario
-        <input type="text" inputmode="decimal" class="cel-input input-moneda" id="modal-precios-cliente-despacho" />
-      </label>
-    </div>
-
-    <h4 style="margin:18px 0 8px;">Envíos por tamaño y cordón</h4>
-    <div class="tabla-scroll" id="precios-cliente-matriz-envios"></div>
-
-    <h4 style="margin:18px 0 8px;">Flete por cordón</h4>
-    <div class="tabla-scroll" id="precios-cliente-matriz-flete"></div>
 
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
-      <button type="button" class="btn-secundario-modal" id="modal-precios-cliente-cerrar">Cerrar</button>
-      <button type="button" class="btn-primario" id="modal-precios-cliente-guardar">Guardar</button>
+      <button type="button" class="btn-secundario-modal" id="modal-editar-cliente-cerrar">Cerrar</button>
     </div>
   </div>
 </div>
@@ -4027,16 +4111,6 @@
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
       <button type="button" class="btn-secundario-modal" id="modal-imprimir-asistencia-cerrar">Cancelar</button>
       <button type="button" class="btn-primario" id="modal-imprimir-asistencia-confirmar"><i data-lucide="printer"></i> Imprimir</button>
-    </div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="modal-detalle-cliente" hidden>
-  <div class="modal-card">
-    <h3 id="modal-detalle-cliente-titulo" style="margin-top:0;"></h3>
-    <div id="modal-detalle-cliente-cuerpo"></div>
-    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
-      <button type="button" class="btn-secundario-modal" id="modal-detalle-cliente-cerrar">Cerrar</button>
     </div>
   </div>
 </div>

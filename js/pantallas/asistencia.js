@@ -13,6 +13,7 @@ import { abmLocalidades } from "../admin/abm-localidades.js";
 import { fechaART } from "../core/fechas.js";
 import { _pct, _fmtPct } from "../core/porcentajes.js";
 import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio, claveRepartidorAsistencia } from "./fallidos.js";
+import { stateSesion } from "../core/sesion.js";
 
   // ======================================================================
   // Asistencia de Repartidores — reemplaza la planilla de Google Sheets.
@@ -449,12 +450,12 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
       html += `<td class="celda-texto-solo${f.localidades ? "" : " muted"}" data-col="localidades" title="${(f.localidades || "").replace(/"/g, "&quot;")}">${f.localidades ? tituloTexto(f.localidades) : "—"}</td>`;
       html += `<td data-col="observaciones"><input class="cel-input ancho" data-campo="observaciones" placeholder="Ej: no asiste hoy" value="${(f.observaciones || "").replace(/"/g, "&quot;")}" /></td>`;
       html += `<td style="text-align:center;" data-col="convocar"><input type="checkbox" class="cel-input" data-campo="convocar" ${f.convocar ? "checked" : ""} /></td>`;
-      html += `<td style="text-align:center;" data-col="asiste_soporte"><input type="checkbox" class="cel-input" data-campo="asiste_soporte" ${f.asiste_soporte ? "checked" : ""} /></td>`;
-      html += `<td style="text-align:center;" data-col="pallet_listo_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_listo_deposito" ${f.pallet_listo_deposito ? "checked" : ""} /></td>`;
+      html += `<td style="text-align:center;" data-col="asiste_soporte"><input type="checkbox" class="cel-input" data-campo="asiste_soporte" title="${tituloAuditoriaCheck(f, "asiste_soporte")}" ${f.asiste_soporte ? "checked" : ""} /></td>`;
+      html += `<td style="text-align:center;" data-col="pallet_listo_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_listo_deposito" title="${tituloAuditoriaCheck(f, "pallet_listo_deposito")}" ${f.pallet_listo_deposito ? "checked" : ""} /></td>`;
       html += `<td class="celda-texto-solo${f.hora_pallet_listo ? "" : " muted"}" data-col="hora_pallet_listo">${f.hora_pallet_listo ? f.hora_pallet_listo.slice(0,5) : "—"}</td>`;
-      html += `<td style="text-align:center;" data-col="confirma_retiro_soporte"><input type="checkbox" class="cel-input" data-campo="confirma_retiro_soporte" ${f.confirma_retiro_soporte ? "checked" : ""} /></td>`;
-      html += `<td style="text-align:center;" data-col="llego_deposito"><input type="checkbox" class="cel-input" data-campo="llego_deposito" ${f.llego_deposito ? "checked" : ""} /></td>`;
-      html += `<td style="text-align:center;" data-col="pallet_retirado_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_retirado_deposito" ${f.pallet_retirado_deposito ? "checked" : ""} /></td>`;
+      html += `<td style="text-align:center;" data-col="confirma_retiro_soporte"><input type="checkbox" class="cel-input" data-campo="confirma_retiro_soporte" title="${tituloAuditoriaCheck(f, "confirma_retiro_soporte")}" ${f.confirma_retiro_soporte ? "checked" : ""} /></td>`;
+      html += `<td style="text-align:center;" data-col="llego_deposito"><input type="checkbox" class="cel-input" data-campo="llego_deposito" title="${tituloAuditoriaCheck(f, "llego_deposito")}" ${f.llego_deposito ? "checked" : ""} /></td>`;
+      html += `<td style="text-align:center;" data-col="pallet_retirado_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_retirado_deposito" title="${tituloAuditoriaCheck(f, "pallet_retirado_deposito")}" ${f.pallet_retirado_deposito ? "checked" : ""} /></td>`;
       html += `<td class="col-estado-asist"><span class="estado-icono-fila ${estado.color}" tabindex="0" role="img" data-tip="${estado.label.replace(/"/g, "&quot;")}"><i data-lucide="${estado.icono}"></i></span></td>`;
       html += `<td class="col-opciones"><span class="opciones-fila">`;
       html += `<button type="button" class="btn-icono-chico editar" title="Editar datos del repartidor" data-id="${f.id}"><i data-lucide="pencil"></i></button>`;
@@ -481,6 +482,17 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     pallet_retirado_deposito: "hora_pallet_retirado",
   };
 
+  // Pedido 2026-12-18: tooltip con quién tildó cada check y cuándo
+  // (auditoria_checks, jsonb) — solo existe para lo marcado DESDE que se
+  // agregó este registro, nada retroactivo.
+  function tituloAuditoriaCheck(f, campo){
+    const a = (f.auditoria_checks || {})[campo];
+    if(!a) return "Sin registro de quién lo marcó (anterior a este control).";
+    const fecha = new Date(a.hora);
+    const fechaTexto = isNaN(fecha) ? a.hora : fecha.toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    return `Marcado por ${a.usuario} el ${fechaTexto}`.replace(/"/g, "&quot;");
+  }
+
   document.getElementById("tabla-asistencia").addEventListener("change", (e)=>{
     const input = e.target.closest(".cel-input");
     if(!input) return;
@@ -506,6 +518,20 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
         fila[campoHora] = nuevaHora;
         cambios[campoHora] = nuevaHora;
       }
+    }
+
+    // Pedido 2026-12-18: se detectaron checks de "Pallet listo" tildados
+    // sin corresponder y no había forma de saber quién lo había hecho —
+    // ningún check de esta pantalla registraba usuario, solo la hora.
+    // Queda en un solo jsonb (no columnas sueltas por campo) para no
+    // tener que migrar de nuevo si se audita un check nuevo.
+    if(campoHora){
+      const p = stateSesion.perfil;
+      const usuario = p ? `${p.nombre || ""} ${p.apellido || ""}`.trim() : null;
+      const auditoria = { ...(fila.auditoria_checks || {}) };
+      auditoria[campo] = valor ? { usuario: usuario || "—", hora: new Date().toISOString() } : null;
+      fila.auditoria_checks = auditoria;
+      cambios.auditoria_checks = auditoria;
     }
 
     if(COLUMNAS_BOOL_ASISTENCIA.includes(campo)){
@@ -600,17 +626,24 @@ import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio
     const f = stateAsistencia.filas.find(x => x.id === id);
     if(!f) return;
     document.getElementById("modal-detalle-asistencia-titulo").textContent = `Detalle — ${tituloNombre(f.nombre) || "(sin nombre)"}`;
+    // Pedido 2026-12-18: quién tildó cada check (auditoria_checks) se
+    // muestra acá al lado de la hora -- solo existe para lo marcado DESDE
+    // que se agregó este registro, nada retroactivo (ver tituloAuditoriaCheck).
+    const quienMarco = (campo) => {
+      const a = (f.auditoria_checks || {})[campo];
+      return a ? ` — ${a.usuario}` : "";
+    };
     const lineas = [
-      ["Aviso de asistencia (soporte)", f.hora_aviso_soporte],
-      ["Fallidos pendientes (Fallidos y Cambios)", contarFallidosPendientesPorRepartidor().get(claveRepartidorAsistencia(f)) || 0],
-      ["Pallet listo (depósito)", f.pallet_listo_deposito ? f.hora_pallet_listo : "—"],
-      ["Confirma retiro (soporte)", f.confirma_retiro_soporte ? f.hora_confirma_retiro : "—"],
-      ["Llegó a depósito", f.llego_deposito ? f.hora_llegada : "—"],
-      ["Pallet retirado (depósito)", f.pallet_retirado_deposito ? f.hora_pallet_retirado : "—"],
-      ["Asignación de ruta impresa", f.impreso ? "Sí" : "No"],
+      ["Aviso de asistencia (soporte)", f.hora_aviso_soporte, f.asiste_soporte ? quienMarco("asiste_soporte") : ""],
+      ["Fallidos pendientes (Fallidos y Cambios)", contarFallidosPendientesPorRepartidor().get(claveRepartidorAsistencia(f)) || 0, ""],
+      ["Pallet listo (depósito)", f.pallet_listo_deposito ? f.hora_pallet_listo : "—", f.pallet_listo_deposito ? quienMarco("pallet_listo_deposito") : ""],
+      ["Confirma retiro (soporte)", f.confirma_retiro_soporte ? f.hora_confirma_retiro : "—", f.confirma_retiro_soporte ? quienMarco("confirma_retiro_soporte") : ""],
+      ["Llegó a depósito", f.llego_deposito ? f.hora_llegada : "—", f.llego_deposito ? quienMarco("llego_deposito") : ""],
+      ["Pallet retirado (depósito)", f.pallet_retirado_deposito ? f.hora_pallet_retirado : "—", f.pallet_retirado_deposito ? quienMarco("pallet_retirado_deposito") : ""],
+      ["Asignación de ruta impresa", f.impreso ? "Sí" : "No", ""],
     ];
-    document.getElementById("modal-detalle-asistencia-cuerpo").innerHTML = lineas.map(([label, valor]) => `
-      <div class="linea-detalle-asist"><span>${label}</span><span class="hora-detalle">${(valor || "—").toString().slice(0,8) || "—"}</span></div>
+    document.getElementById("modal-detalle-asistencia-cuerpo").innerHTML = lineas.map(([label, valor, quien]) => `
+      <div class="linea-detalle-asist"><span>${label}</span><span class="hora-detalle">${(valor || "—").toString().slice(0,8) || "—"}${quien}</span></div>
     `).join("");
     document.getElementById("modal-detalle-asistencia").hidden = false;
     document.getElementById("modal-detalle-asistencia-reimprimir").dataset.id = id;
