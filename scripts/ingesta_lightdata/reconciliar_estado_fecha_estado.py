@@ -177,34 +177,62 @@ def construir_mapa_canonico():
         conn.close()
 
 
-def leer_filas_excel(ruta, mapa_canonico):
+def _filas_crudas(ruta):
     """xlrd en vez de generar_reporte.cargar_export(): el export de
-    LightData para rangos amplios marca `ignore_workbook_corruption`
-    (falso positivo de xlrd con el formato que genera LightData,
-    confirmado 2026-12-10 -- el archivo abre y lee perfecto con esa
+    LightData para rangos amplios marcaba `ignore_workbook_corruption`
+    (falso positivo de xlrd con el formato que generaba LightData,
+    confirmado 2026-12-10 -- el archivo abría y leía perfecto con esa
     opción, sin necesitar la conversión de respaldo vía LibreOffice que
     usa cargar_export y que no está disponible en todos los entornos).
 
-    `mapa_canonico` (ver construir_mapa_canonico()) corrige la casing del
-    "Estado" del Excel contra la forma ya usada en la base."""
-    wb = xlrd.open_workbook(str(ruta), ignore_workbook_corruption=True)
-    sh = wb.sheet_by_index(0)
+    Actualizado 2026-12-25: LightData empezó a exportar un .xlsx real
+    (formato OOXML/zip) pero sigue nombrando el archivo con extensión
+    ".xls" -- xlrd ya no tira el falso positivo de corrupción sino el
+    error real "Excel xlsx file; not supported" (xlrd dropeó soporte de
+    xlsx hace años). openpyxl, a su vez, decide el formato SOLO por la
+    extensión del nombre de archivo (ver `_validate_archive` en
+    `openpyxl/reader/excel.py`) y rechaza cualquier ".xls" sin mirar el
+    contenido real -- por eso se le pasa un file-like (`open(ruta,"rb")`)
+    en vez de la ruta, así salta esa validación por extensión y abre el
+    zip de verdad. Mismo criterio de resiliencia que cargar_export: si
+    falla con xlrd, se reintenta con openpyxl en vez de asumir que el
+    entorno está roto."""
+    try:
+        wb = xlrd.open_workbook(str(ruta), ignore_workbook_corruption=True)
+        sh = wb.sheet_by_index(0)
+        return [sh.row_values(i) for i in range(sh.nrows)]
+    except Exception as e:
+        print(f"[aviso] No se pudo leer con xlrd ({e}); reintentando con openpyxl (LightData cambió el formato del export)...")
+        from openpyxl import load_workbook
+        with open(ruta, "rb") as f:
+            wb = load_workbook(f, read_only=True, data_only=True)
+            try:
+                ws = wb.worksheets[0]
+                return [list(fila) for fila in ws.iter_rows(values_only=True)]
+            finally:
+                wb.close()
+
+
+def leer_filas_excel(ruta, mapa_canonico):
+    """`mapa_canonico` (ver construir_mapa_canonico()) corrige la casing
+    del "Estado" del Excel contra la forma ya usada en la base."""
+    filas_crudas = _filas_crudas(ruta)
 
     fila_encabezado = None
-    for i in range(min(10, sh.nrows)):
-        valores = sh.row_values(i)
+    for i in range(min(10, len(filas_crudas))):
+        valores = filas_crudas[i]
         if valores and valores[0] == "ID (Interno)":
             fila_encabezado = i
             break
     if fila_encabezado is None:
         raise RuntimeError(f"No se encontró la fila de encabezado 'ID (Interno)' en {ruta}")
 
-    encabezados = sh.row_values(fila_encabezado)
+    encabezados = filas_crudas[fila_encabezado]
     idx = {h: i for i, h in enumerate(encabezados) if h}
 
     filas = []
-    for r in range(fila_encabezado + 1, sh.nrows):
-        valores = sh.row_values(r)
+    for r in range(fila_encabezado + 1, len(filas_crudas)):
+        valores = filas_crudas[r]
         id_interno = normalizar_id(valores[idx["ID (Interno)"]] if idx.get("ID (Interno)") is not None else None)
         if not id_interno:
             continue
