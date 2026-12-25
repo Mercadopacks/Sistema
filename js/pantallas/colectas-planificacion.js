@@ -36,7 +36,13 @@ let filtros = { tienda: "", localidad: "", chofer: "", dias: "" };
 let orden = { key: "", dir: "asc" };
 
 export async function cargarColectasPlanificacion(){
-  await Promise.all([cargarAdminClientes(), cargarChoferesActivos(), cargarLocalidadesCatalogo()]);
+  // Pedido 2026-12-19: se saca la llamada a cargarLocalidadesCatalogo() --
+  // no existía (nunca se exportó desde ningún módulo), así que el
+  // ReferenceError tiraba abajo TODA la carga de la pantalla antes de
+  // llegar a cargarColectas() (bug real: la grilla quedaba vacía aunque
+  // clientes_colectas sí tuviera datos). El combo de Localidad del editor
+  // de Sucursal (clientes.js) carga su propio catálogo por su cuenta.
+  await Promise.all([cargarAdminClientes(), cargarChoferesActivos()]);
   await cargarColectas();
   inicializarFiltrosColectasPlanificacion();
   inicializarMensajesColectas();

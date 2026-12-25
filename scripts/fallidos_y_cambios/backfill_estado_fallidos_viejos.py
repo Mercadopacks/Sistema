@@ -260,9 +260,16 @@ def main():
                         "estado_ml": texto_o_none(fila.get("estadoml")),
                         "did_cliente": entero_o_none(fila.get("didCliente")),
                     }
+                    # Bug real 2026-12-21: mismo bug que en
+                    # vincular_choferes_envios.py -- al desasignarse en
+                    # Lightdata (didcadete vacío/0) esta columna no se
+                    # mandaba, y el RPC nunca podía limpiar un chofer ya
+                    # asignado (caso real: tracking 48693581006, "Depósito
+                    # Depósito" en nuestro sistema con Lightdata ya
+                    # desasignado desde el día anterior). 0 es el sentinel
+                    # que el RPC (ver migración 2026-12-21) traduce a NULL.
                     didcadete = fila.get("didcadete")
-                    if didcadete and str(didcadete) != "0":
-                        actualizacion["chofer_lightdata_id"] = int(float(didcadete))
+                    actualizacion["chofer_lightdata_id"] = int(float(didcadete)) if didcadete and str(didcadete) != "0" else 0
                     actualizaciones.append(actualizacion)
                     if i % 25 == 0:
                         print(f"  consultados {i}/{len(candidatos)}")

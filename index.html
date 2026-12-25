@@ -804,12 +804,12 @@
      de forzar width/max-height en el modal entero generó doble scroll y
      lo angostó sin que hiciera falta — se revierte.) */
   .tabla-cuentas-cliente-scroll{max-height:220px; overflow-y:auto;}
-  /* Títulos centrados en las 2 matrices del modal de Precios por cliente
-     (pedido 2026-11-21) — también se centran los inputs de precio, tiene
-     más sentido visual en una matriz numérica que alineados a la
-     izquierda (Regla 5 de sección 1: números/checkboxes centrados). */
-  #precios-cliente-matriz-envios th, #precios-cliente-matriz-flete th{text-align:center;}
-  #precios-cliente-matriz-envios td:not(:first-child), #precios-cliente-matriz-flete td{text-align:center;}
+  /* Títulos centrados en la matriz de Precios por cliente (pedido
+     2026-11-21) — también se centran los inputs de precio, tiene más
+     sentido visual en una matriz numérica que alineados a la izquierda
+     (Regla 5 de sección 1: números/checkboxes centrados). */
+  #precios-cliente-matriz-envios th{text-align:center; white-space:nowrap;}
+  #precios-cliente-matriz-envios td:not(:first-child){text-align:center;}
   .precio-envio-input, .precio-flete-input{text-align:right;}
   .paginacion-envios-listado{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:14px; flex-wrap:wrap;}
   .paginacion-controles{display:flex; align-items:center; gap:8px;}
@@ -829,6 +829,19 @@
     display:flex; align-items:flex-start; justify-content:center;
     padding:48px 20px; overflow-y:auto;
   }
+  /* Pedido 2026-12-18: este modal se abre DESDE Colectas · Planificación/
+     Seguimiento -- con el mismo z-index que `.modal-overlay` quedaba atrás
+     o adelante según el orden en el DOM. Un z-index propio más alto lo deja
+     siempre arriba, sin depender de ese orden. (3ra vuelta: Clientes ·
+     Sucursales ya NO usa este modal -- tiene su propio editor inline, sin
+     modal-sobre-modal, ver #sucursales-cliente-vista-editar.) */
+  #modal-correccion-ubicacion{ z-index:1100; }
+  /* Pedido 2026-12-18 (3ra vuelta): el desplegable de Localidad del editor
+     inline de Sucursales quedaba atrás del mapa Leaflet de al lado (sus
+     panes internas usan z-index propio, independiente del nuestro) --
+     un z-index explícito más alto en la lista del combo lo resuelve sin
+     tocar nada de Leaflet. */
+  #combo-localidad-sucursal-cliente .combo-filtro-lista{ z-index:1200; }
   .modal-card{
     background:#fff; border-radius:12px; padding:22px; width:100%; max-width:1000px;
     box-shadow:0 12px 40px rgba(0,0,0,.25);
@@ -986,9 +999,11 @@
   .colecta-item-iconos .btn-icono-chico{width:26px; height:26px;}
   .colecta-item-iconos .btn-llego-colecta.pendiente{color:#c0392b;}
   .colecta-item-iconos .btn-llego-colecta.llegada{color:#1e7e3c;}
-  .colecta-item-direccion{font-size:12.5px; color:#666;}
+  .colecta-item-direccion{font-size:12.5px; color:#666; white-space:normal; word-break:break-word;}
   .colecta-item-datos{display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; font-size:12.5px; color:#444;}
   .colecta-item-datos .dato{display:flex; align-items:center; gap:4px;}
+  .colecta-item-observacion{display:flex; align-items:flex-start; gap:4px; font-size:12px; color:#8a6d1f; margin-top:4px; white-space:normal; word-break:break-word;}
+  .colecta-item-observacion svg{width:13px; height:13px; flex-shrink:0; margin-top:2px;}
   .colecta-item-datos .dato svg{width:16px; height:16px; color:#888; flex-shrink:0;}
   .btn-toggle-llegados-colectas{
     display:flex; align-items:center; gap:6px; width:100%; background:transparent; border:none;
@@ -1359,16 +1374,39 @@
     background:#fff; color:var(--negro); border:1px solid var(--borde); padding:9px 16px;
   }
   .btn-secundario-modal:hover{background:var(--fondo);}
-  /* Pedido 2026-12-18: los campos del modal de colecta tenían alturas
-     distintas entre sí (.cel-input sin alto fijo vs. .combo-filtro-btn en
-     36px) -- se pareja acá en vez de tocar .cel-input global (se usa en
-     celdas de grillas editables de todo el sistema, un alto fijo ahí
-     rompería otras pantallas). */
-  #modal-colecta-form .cel-input{height:36px; box-sizing:border-box; padding:0 8px;}
-  .tab-modal-cliente{background:none; border:none; border-bottom:2px solid transparent; padding:8px 14px; font-size:14px; font-weight:600; color:#777; cursor:pointer;}
-  .tab-modal-cliente.activo{color:var(--negro); border-bottom-color:var(--dorado);}
+  .tab-modal-cliente{background:none; border:none; border-bottom:3px solid transparent; margin-bottom:-1px; padding:8px 14px; font-size:14px; font-weight:600; color:#777; cursor:pointer; border-radius:6px 6px 0 0; transition:color .15s, background-color .15s;}
+  .tab-modal-cliente:hover{color:var(--negro); background:rgba(0,0,0,.03);}
+  .tab-modal-cliente.activo{color:var(--negro); border-bottom-color:var(--dorado); background:rgba(245,177,6,.08);}
   .modal-abm-label{display:flex; flex-direction:column; gap:5px; font-size:13px; font-weight:600; color:#555;}
   .modal-abm-label .label-con-icono, .modal-abm-check .label-con-icono{display:inline-flex; align-items:center; gap:6px;}
+  /* Regla general (pedido 2026-12-18, "en todo el sistema"): un campo de
+     formulario dentro de un modal (.modal-abm-label) SIEMPRE mide 36px de
+     alto, sea <input>, <select> o un .combo-filtro-btn -- misma altura que
+     ya usan los combos. Antes esto se parchaba modal por modal (ej.
+     `#modal-colecta-form .cel-input{height:36px}`, una sola pantalla) y
+     quedaba desparejo en el resto: un <input> de precio al lado de un
+     combo se veía 10px más bajo (26px vs 36px). Acá, UNA vez, para
+     cualquier campo nuevo o viejo dentro de esta clase — no scopeado a
+     celdas de grilla/tabla (`.cel-input` ahí sigue compacto a propósito). */
+  .modal-abm-label > input.cel-input, .modal-abm-label > select.cel-input{
+    height:36px; box-sizing:border-box; padding:0 8px;
+  }
+  /* El buscador de dirección del modal de mapa no está dentro de un
+     .modal-abm-label (va pegado al botón "Buscar", que es un .btn-filtrar
+     de 36px) -- mismo motivo que la regla de arriba, mismo valor. */
+  #input-buscar-correccion-ubicacion{height:36px; box-sizing:border-box; padding:0 8px;}
+  /* Pedido 2026-12-18 (2da vuelta): la etiqueta de Turbo es más larga y
+     envuelve en 2 líneas -- con min-height fijo (lo que había antes) el
+     campo de abajo igual quedaba más abajo que sus vecinos de 1 línea en
+     cuanto el contenido real superaba esa altura estimada a mano (mismo
+     error que calc(100vh - Npx) con un número fijo, ver sección 6 de
+     CLAUDE.md). Arreglo general: grid con 2 filas explícitas (etiqueta /
+     campo) y flujo por columna -- la fila 1 (etiquetas) mide lo que mida
+     la etiqueta más alta de las 3, y la fila 2 (campos) arranca siempre a
+     esa misma altura para los 3, sin estimar nada. */
+  .fila-precios-cabecera{display:grid; grid-auto-flow:column; grid-template-rows:auto 1fr; grid-template-columns:repeat(3, 1fr); column-gap:16px; row-gap:5px;}
+  .fila-precios-cabecera > .modal-abm-label{display:contents;}
+  .fila-precios-cabecera .texto-label-precios{display:flex; align-items:flex-end;}
   .modal-abm-label .label-con-icono svg, .modal-abm-check .label-con-icono svg{width:14px; height:14px; color:#999; flex-shrink:0;}
   .modal-abm-check{display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; color:#555;}
   /* Modal ABM en grilla (pedido 2026-11-19, opt-in vía opciones.grid de
@@ -2224,6 +2262,7 @@
                       <li data-valor="todos" aria-selected="true">Todos</li>
                       <li data-valor="Fallido">Fallidos</li>
                       <li data-valor="Cambio">Cambios</li>
+                      <li data-valor="Estancado">Estancados en planta</li>
                     </ul>
                   </div>
                 </div>
@@ -2234,6 +2273,7 @@
                       <li data-valor="" aria-selected="true">Todos</li>
                       <li data-valor="Vuelve a salir">Vuelve a salir</li>
                       <li data-valor="Devolver a tienda">Devolver a tienda</li>
+                      <li data-valor="Confirmar con chofer">Confirmar con chofer</li>
                     </ul>
                   </div>
                 </div>
@@ -2911,6 +2951,7 @@
                   <th>Hora de llegada</th>
                   <th>Estado</th>
                   <th>Monto</th>
+                  <th>Observaciones</th>
                 </tr>
               </thead>
               <tbody id="tabla-colectas-historial"></tbody>
@@ -2947,14 +2988,14 @@
         <div class="modal-card" style="max-width:480px;">
           <h3 style="margin-top:0;">Agregar colecta extra</h3>
           <div style="display:grid; gap:14px;">
-            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Repartidor</span>
+            <div class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Repartidor</span>
               <div class="combo-filtro" id="combo-colecta-extra-chofer">
                 <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">— Elegir —</button>
                 <ul class="combo-filtro-lista" role="listbox" hidden>
                   <li data-valor="" aria-selected="true">— Elegir —</li>
                 </ul>
               </div>
-            </label>
+            </div>
             <label class="modal-abm-check"><input type="checkbox" id="colecta-extra-direccion-libre" /> Dirección no registrada (cargarla a mano)</label>
             <label class="modal-abm-label" id="campo-colecta-extra-origen"><span class="label-con-icono"><i data-lucide="building-2"></i>Tienda / colecta planificada</span>
               <select id="colecta-extra-origen" class="cel-input"><option value="">— Elegir —</option></select>
@@ -3618,12 +3659,12 @@
 <div class="modal-overlay" id="modal-vincular-liquidaciones" hidden>
   <div class="modal-card" style="max-width:520px;">
     <h3 style="margin-top:0;">Vincular liquidaciones</h3>
-    <label class="modal-abm-label">Cuenta principal
+    <div class="modal-abm-label">Cuenta principal
       <div class="combo-filtro" id="combo-vincular-principal">
         <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegir…</button>
         <ul class="combo-filtro-lista" role="listbox" hidden></ul>
       </div>
-    </label>
+    </div>
     <div class="modal-abm-label" style="margin-top:14px; display:block;">Subcuentas (clientes)
       <input type="text" id="buscar-vincular-subcuentas" class="buscador" placeholder="Buscar cliente…" style="margin:8px 0; width:100%; box-sizing:border-box;" />
       <div id="lista-vincular-subcuentas" class="lista-multiselect" style="max-height:260px; overflow-y:auto; border:1px solid var(--borde); border-radius:8px; padding:8px;">
@@ -3705,11 +3746,11 @@
   <div class="modal-card" style="width:min(92vw, 640px);">
     <h3 id="modal-colecta-form-titulo" style="margin-top:0;"></h3>
     <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:14px 18px;">
-      <label class="modal-abm-label" style="grid-column:1 / -1;" id="colecta-tienda-wrap">
+      <div class="modal-abm-label" style="grid-column:1 / -1;" id="colecta-tienda-wrap">
         <span class="label-con-icono"><i data-lucide="building-2"></i>Tienda</span>
         <div id="colecta-tienda-combo-wrap"></div>
-      </label>
-      <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="map-pin"></i>Sucursal</span>
+      </div>
+      <div class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="map-pin"></i>Sucursal</span>
         <div class="combo-filtro" id="colecta-sucursal-combo">
           <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">— Elegí una tienda primero —</button>
           <ul class="combo-filtro-lista" role="listbox" hidden>
@@ -3717,32 +3758,31 @@
           </ul>
         </div>
         <span id="colecta-sucursal-estado" class="texto-muted" style="font-size:12px; display:block; margin-top:4px;"></span>
-      </label>
+      </div>
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="clock-4"></i>Hora</span>
         <input type="time" id="colecta-hora-form" class="cel-input" />
       </label>
-      <div></div>
-      <label class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="calendar-days"></i>Días</span>
+      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="circle-dollar-sign"></i>Precio</span>
+        <input type="number" min="0" step="0.01" id="colecta-precio" class="cel-input" placeholder="$" />
+      </label>
+      <div class="modal-abm-label" style="grid-column:1 / -1;"><span class="label-con-icono"><i data-lucide="calendar-days"></i>Días</span>
         <div class="combo-filtro" id="colecta-dias-combo" data-valor-actual="">
           <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
           <div class="panel-filtros-ruta panel-multiselect" hidden>
             <div class="lista-multiselect" id="colecta-dias-opciones"></div>
           </div>
         </div>
-      </label>
-      <label class="modal-abm-check" style="grid-column:1 / -1;"><input type="checkbox" id="colecta-refuerzo" /> Es refuerzo</label>
-      <label class="modal-abm-check" style="grid-column:1 / -1;"><input type="checkbox" id="colecta-escaneo-en-sitio" /> El retiro lo escanea una persona en el local (no necesariamente el chofer asignado)</label>
-      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Repartidor</span>
+      </div>
+      <div class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Repartidor</span>
         <div class="combo-filtro" id="colecta-repartidor-combo">
           <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">— Sin asignar —</button>
           <ul class="combo-filtro-lista" role="listbox" hidden>
             <li data-valor="" aria-selected="true">— Sin asignar —</li>
           </ul>
         </div>
-      </label>
-      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="circle-dollar-sign"></i>Precio</span>
-        <input type="number" min="0" step="0.01" id="colecta-precio" class="cel-input" placeholder="$" />
-      </label>
+      </div>
+      <label class="modal-abm-check" style="align-self:center; margin-top:18px;"><input type="checkbox" id="colecta-refuerzo" /> Es refuerzo</label>
+      <label class="modal-abm-check" style="grid-column:1 / -1;"><input type="checkbox" id="colecta-escaneo-en-sitio" /> El retiro lo escanea una persona en el local (no necesariamente el chofer asignado)</label>
     </div>
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
       <button type="button" class="btn-secundario-modal" id="btn-cancelar-colecta-form">Cancelar</button>
@@ -3763,27 +3803,6 @@
     <div id="mensajes-colectas-lista" style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:12px;"></div>
     <div style="display:flex; justify-content:flex-end; margin-top:16px;">
       <button type="button" class="btn-secundario-modal" id="btn-cerrar-mensajes-colectas">Cerrar</button>
-    </div>
-  </div>
-</div>
-
-<!-- Pedido 2026-12-18: corregir a mano, arrastrando un pin, la ubicación
-     de una colecta cuando el geocoding automático le erró -- compartido
-     entre Planificación y Seguimiento, ver js/ui/mapa-correccion.js. -->
-<div class="modal-overlay" id="modal-correccion-ubicacion" hidden>
-  <div class="modal-card" style="width:min(92vw, 560px);">
-    <h3 style="margin-top:0;">Corregir ubicación en el mapa</h3>
-    <p class="texto-muted" id="modal-correccion-ubicacion-direccion" style="margin-top:-8px;"></p>
-    <div style="display:flex; gap:8px; margin-bottom:8px;">
-      <input type="text" class="cel-input" id="input-buscar-correccion-ubicacion" placeholder="Buscar otra dirección para ubicarla en el mapa…" style="flex:1;" />
-      <button type="button" class="btn-filtrar" id="btn-buscar-correccion-ubicacion"><i data-lucide="search"></i>Buscar</button>
-    </div>
-    <p class="texto-muted" id="modal-correccion-ubicacion-aviso-busqueda" style="font-size:12px; margin-top:-4px;"></p>
-    <p class="texto-muted" style="font-size:12px;">Arrastrá el pin hasta la ubicación correcta.</p>
-    <div id="mapa-correccion-ubicacion" style="height:360px; border-radius:8px; overflow:hidden;"></div>
-    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
-      <button type="button" class="btn-secundario-modal" id="btn-cancelar-correccion-ubicacion">Cancelar</button>
-      <button type="button" class="btn-primario" id="btn-guardar-correccion-ubicacion">Guardar ubicación</button>
     </div>
   </div>
 </div>
@@ -3840,25 +3859,24 @@
     </div>
 
     <div class="tab-cuerpo-cliente" data-tab-cuerpo="precios" hidden>
-      <div class="modal-abm-label">Tipo de servicio
-        <div class="combo-filtro" id="combo-precios-cliente-tipo-servicio" data-valor-actual="ultima_milla">
-          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Última milla</button>
-          <ul class="combo-filtro-lista" role="listbox" hidden>
-            <li data-valor="ultima_milla" aria-selected="true">Última milla</li>
-            <li data-valor="fulfillment" aria-selected="false">Fulfillment (última milla + almacenamiento)</li>
-          </ul>
-        </div>
-      </div>
-
       <!-- Pedido 2026-11-23: precio fijo por envío con origen ML TURBO, no
            depende de tamaño/cordón (igual que la planilla vieja, una sola
            celda "totalTurbo") — aplica tanto a Última Milla como a
            Fulfillment, por eso va fuera del bloque condicional de abajo. -->
-      <div style="display:flex; gap:16px; margin-top:14px;">
-        <label class="modal-abm-label" style="flex:1;">Precio por envío Turbo (origen ML TURBO)
+      <div class="fila-precios-cabecera">
+        <div class="modal-abm-label"><span class="texto-label-precios">Tipo de servicio</span>
+          <div class="combo-filtro" id="combo-precios-cliente-tipo-servicio" data-valor-actual="ultima_milla">
+            <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Última milla</button>
+            <ul class="combo-filtro-lista" role="listbox" hidden>
+              <li data-valor="ultima_milla" aria-selected="true">Última milla</li>
+              <li data-valor="fulfillment" aria-selected="false">Fulfillment</li>
+            </ul>
+          </div>
+        </div>
+        <label class="modal-abm-label"><span class="texto-label-precios">Precio envío Turbo</span>
           <input type="text" inputmode="decimal" class="cel-input input-moneda" id="modal-precios-cliente-turbo" />
         </label>
-        <label class="modal-abm-label" style="flex:1;">Precio por Colecta
+        <label class="modal-abm-label"><span class="texto-label-precios">Precio por Colecta</span>
           <input type="text" inputmode="decimal" class="cel-input input-moneda" id="modal-precios-cliente-colecta" />
         </label>
       </div>
@@ -3872,43 +3890,73 @@
         </label>
       </div>
 
-      <h4 style="margin:18px 0 8px;">Envíos por tamaño y cordón</h4>
+      <h4 style="margin:18px 0 8px;">Precios por tamaño y cordón</h4>
       <div class="tabla-scroll" id="precios-cliente-matriz-envios"></div>
-
-      <h4 style="margin:18px 0 8px;">Flete por cordón</h4>
-      <div class="tabla-scroll" id="precios-cliente-matriz-flete"></div>
-
-      <div style="display:flex; justify-content:flex-end; margin-top:20px;">
-        <button type="button" class="btn-primario" id="modal-precios-cliente-guardar">Guardar precios</button>
-      </div>
     </div>
 
     <div class="tab-cuerpo-cliente" data-tab-cuerpo="sucursales" hidden>
-      <div class="tabla-scroll"><table>
-        <thead><tr><th>Nombre</th><th>Dirección</th><th>Localidad</th><th class="col-opciones">Opciones</th></tr></thead>
-        <tbody id="tabla-sucursales-cliente"></tbody>
-      </table></div>
-      <h4 style="margin:18px 0 8px;" id="sucursal-cliente-form-titulo">Agregar sucursal</h4>
-      <input type="hidden" id="sucursal-cliente-editando-id" value="" />
-      <div style="display:flex; gap:16px;">
-        <label class="modal-abm-label" style="flex:1;">Nombre
-          <input type="text" id="sucursal-cliente-nombre" placeholder="Ej. CABA, Depósito Moreno…" />
-        </label>
-        <label class="modal-abm-label" style="flex:2;">Dirección
-          <input type="text" id="sucursal-cliente-direccion" />
-        </label>
-        <label class="modal-abm-label" style="flex:1;">Localidad
-          <input type="text" id="sucursal-cliente-localidad" />
-        </label>
+      <!-- Pedido 2026-12-18 (3ra vuelta): nada de modal-sobre-modal -- "+"
+           y el lápiz de editar cambian a esta MISMA pestaña a un editor
+           inline (nunca una ventana nueva), con el mapa chico a la derecha
+           en vez de ocupar toda la pantalla. Ver abrirEditorSucursal() en
+           clientes.js. -->
+      <div id="sucursales-cliente-vista-lista">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h4 style="margin:0;">Sucursales</h4>
+          <button type="button" class="btn-icono-chico" id="btn-agregar-sucursal-cliente" title="Agregar sucursal"><i data-lucide="plus"></i></button>
+        </div>
+        <div class="tabla-scroll"><table>
+          <thead><tr><th>Nombre</th><th>Dirección</th><th>Localidad</th><th class="col-opciones">Opciones</th></tr></thead>
+          <tbody id="tabla-sucursales-cliente"></tbody>
+        </table></div>
       </div>
-      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
-        <button type="button" class="btn-secundario-modal" id="sucursal-cliente-cancelar" hidden>Cancelar edición</button>
-        <button type="button" class="btn-primario" id="sucursal-cliente-guardar">Guardar sucursal</button>
+      <div id="sucursales-cliente-vista-editar" hidden>
+        <h4 style="margin:0 0 12px;" id="sucursales-cliente-editar-titulo">Agregar sucursal</h4>
+        <div style="display:flex; gap:20px; align-items:flex-start;">
+          <div style="flex:0 0 220px; display:flex; flex-direction:column; gap:10px;">
+            <label class="modal-abm-label">Nombre
+              <input type="text" class="cel-input" id="sucursal-cliente-nombre" placeholder="Ej. CABA, Depósito Moreno…" />
+            </label>
+            <!-- Pedido 2026-12-18 (3ra vuelta): Calle y Altura separados (en
+                 vez de una Dirección libre) -- arma una consulta de
+                 geocoding más específica que un texto combinado. -->
+            <div style="display:flex; gap:8px;">
+              <label class="modal-abm-label" style="flex:1;">Calle
+                <input type="text" class="cel-input" id="sucursal-cliente-calle" />
+              </label>
+              <label class="modal-abm-label" style="width:72px;">Altura
+                <input type="text" class="cel-input" id="sucursal-cliente-altura" />
+              </label>
+            </div>
+            <div class="modal-abm-label">Localidad
+              <div class="combo-filtro" id="combo-localidad-sucursal-cliente" data-valor-actual="">
+                <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegir…</button>
+                <ul class="combo-filtro-lista" role="listbox" hidden></ul>
+              </div>
+            </div>
+            <button type="button" class="btn-filtrar" id="btn-buscar-sucursal-cliente" style="align-self:flex-start;"><i data-lucide="search"></i>Buscar en el mapa</button>
+            <p class="texto-muted" id="sucursal-cliente-aviso-busqueda" style="font-size:12px; margin:0; min-height:16px;"></p>
+          </div>
+          <div style="flex:1; min-width:0;">
+            <div id="mapa-sucursal-cliente" style="height:260px; border-radius:8px; overflow:hidden;"></div>
+            <p class="texto-muted" style="font-size:11px; margin-top:6px;">Arrastrá el pin hasta la ubicación correcta.</p>
+          </div>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+          <button type="button" class="btn-secundario-modal" id="btn-cancelar-sucursal-cliente">Cancelar</button>
+          <button type="button" class="btn-primario" id="btn-guardar-sucursal-cliente">Guardar</button>
+        </div>
       </div>
     </div>
 
-    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+    <!-- Pedido 2026-12-18: un único pie de modal, con un único botón
+         "Guardar" (no "Guardar precios"/"Guardar sucursal" -- son
+         secciones del mismo cliente, no acciones separadas) que guarda
+         lo que corresponda según la pestaña activa -- ver
+         actualizarVisibilidadGuardarCliente() en clientes.js. -->
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;" id="modal-editar-cliente-pie">
       <button type="button" class="btn-secundario-modal" id="modal-editar-cliente-cerrar">Cerrar</button>
+      <button type="button" class="btn-primario" id="modal-editar-cliente-guardar" hidden>Guardar</button>
     </div>
   </div>
 </div>

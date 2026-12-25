@@ -1,11 +1,18 @@
 # Exports crudos de LightData: contienen datos personales reales
-# (nombre, teléfono, email del destinatario).
-datos_crudos/*.xls
-datos_crudos/*.xlsx
-!datos_crudos/.gitkeep
+# (nombre, teléfono, email del destinatario). La carpeta real está en
+# scripts/datos_crudos/ (no en la raíz) -- "**/" para que matchee sin
+# importar desde dónde se mire el patrón.
+**/datos_crudos/*.xls
+**/datos_crudos/*.xlsx
+!**/datos_crudos/.gitkeep
 
 # Captura de pantalla que genera descargar_lightdata.py si falla (debug local)
 scripts/ingesta_lightdata/error_descarga.png
+scripts/ingesta_lightdata/error_reconciliar.png
+
+# Capturas de qa_capturas_mobile.py y corridas ad-hoc de QA visual
+# (regenerables, no aportan nada versionadas)
+scripts/qa/capturas_*/
 
 # Entorno virtual de Python, si se crea uno local
 scripts/.venv/

@@ -106,8 +106,18 @@ export function crearComboGenerico(contenedorId, onSelect){
   // Buscador opcional adentro del combo: filtra los <li> por texto, sin
   // tocar items() (que sigue viendo TODOS, para selección/registro/reset)
   // — itemsVisibles() es la que usa la navegación por teclado.
+  //
+  // Pedido 2026-12-19: se decidía "hay buscador o no" UNA sola vez, acá
+  // mismo, contando los <li> que existían en ESE momento -- para un combo
+  // cuyas opciones se cargan después de forma asíncrona (ej. Localidad de
+  // Sucursales, vacío al crearse con crearComboGenerico y recién poblado
+  // más tarde con agregarOpcionesCombo), ese conteo siempre daba 0 y el
+  // buscador nunca se agregaba, aunque el catálogo real tuviera de sobra.
+  // Se resuelve chequeando de nuevo cada vez que se ABRE el combo (ver
+  // asegurarBuscador() en abrir()), no solo al crearlo.
   let buscador = null;
-  if(items().length > UMBRAL_BUSCADOR_COMBO){
+  function asegurarBuscador(){
+    if(buscador || items().length <= UMBRAL_BUSCADOR_COMBO) return;
     buscador = document.createElement("input");
     buscador.type = "text";
     buscador.className = "buscador-combo-lista";
@@ -116,6 +126,12 @@ export function crearComboGenerico(contenedorId, onSelect){
     buscador.addEventListener("input", ()=>{
       const q = buscador.value.trim().toLowerCase();
       items().forEach(li => { li.hidden = q !== "" && !li.textContent.toLowerCase().includes(q); });
+    });
+    buscador.addEventListener("keydown", (e)=>{
+      const lis = itemsVisibles();
+      if(e.key === "ArrowDown"){ e.preventDefault(); if(lis[0]){ lis[0].tabIndex = 0; lis[0].focus(); } }
+      else if(e.key === "Enter"){ e.preventDefault(); if(lis[0]) seleccionar(lis[0]); }
+      else if(e.key === "Escape"){ e.preventDefault(); cerrar(); cerrarDeLaPila(lista); btn.focus(); }
     });
     lista.insertBefore(buscador, lista.firstChild);
   }
@@ -128,6 +144,7 @@ export function crearComboGenerico(contenedorId, onSelect){
     items().forEach(li => li.removeAttribute("tabindex"));
   }
   function abrir(){
+    asegurarBuscador();
     lista.hidden = false;
     if(buscador){ buscador.value = ""; items().forEach(li => { li.hidden = false; }); }
     posicionarListaCombo(btn, lista);
@@ -163,34 +180,39 @@ export function crearComboGenerico(contenedorId, onSelect){
       if(lista.hidden) abrir();
     }
   });
-  if(buscador){
-    buscador.addEventListener("keydown", (e)=>{
-      const lis = itemsVisibles();
-      if(e.key === "ArrowDown"){ e.preventDefault(); if(lis[0]){ lis[0].tabIndex = 0; lis[0].focus(); } }
-      else if(e.key === "Enter"){ e.preventDefault(); if(lis[0]) seleccionar(lis[0]); }
-      else if(e.key === "Escape"){ e.preventDefault(); cerrar(); cerrarDeLaPila(lista); btn.focus(); }
-    });
-  }
-  items().forEach(li=>{
-    li.addEventListener("click", (e)=>{ e.stopPropagation(); seleccionar(li); });
-    li.addEventListener("keydown", (e)=>{
-      const lis = itemsVisibles();
-      const i = lis.indexOf(li);
-      if(e.key === "ArrowDown"){
-        e.preventDefault();
-        const sig = lis[Math.min(i + 1, lis.length - 1)];
-        if(sig){ sig.tabIndex = 0; li.tabIndex = -1; sig.focus(); }
-      }
-      else if(e.key === "ArrowUp"){
-        e.preventDefault();
-        if(i === 0 && buscador){ li.tabIndex = -1; buscador.focus(); }
-        else { const ant = lis[Math.max(i - 1, 0)]; if(ant){ ant.tabIndex = 0; li.tabIndex = -1; ant.focus(); } }
-      }
-      else if(e.key === "Home"){ e.preventDefault(); const primero = lis[0]; if(primero){ primero.tabIndex = 0; li.tabIndex = -1; primero.focus(); } }
-      else if(e.key === "End"){ e.preventDefault(); const ultimo = lis[lis.length - 1]; if(ultimo){ ultimo.tabIndex = 0; li.tabIndex = -1; ultimo.focus(); } }
-      else if(e.key === "Enter" || e.key === " "){ e.preventDefault(); seleccionar(li); }
-      else if(e.key === "Escape"){ e.preventDefault(); cerrar(); cerrarDeLaPila(lista); btn.focus(); }
-    });
+  // Pedido 2026-12-18: delegado en `lista` (no un listener por <li> fijado
+  // al crear el combo) -- un combo cuyas opciones se recargan después de
+  // creado (ej. `agregarOpcionesCombo` llamado de nuevo con un catálogo
+  // async, como el de Localidad en mapa-correccion.js) antes quedaba con
+  // los <li> nuevos sin click/teclado funcionando: `crearComboGenerico`
+  // solo se llama una vez, al montar el modal persistente, antes de que
+  // esos <li> existieran. La delegación resuelve ambos casos (opciones
+  // estáticas del HTML y opciones repobladas más tarde) con el mismo código.
+  lista.addEventListener("click", (e)=>{
+    const li = e.target.closest("li");
+    if(!li) return;
+    e.stopPropagation();
+    seleccionar(li);
+  });
+  lista.addEventListener("keydown", (e)=>{
+    const li = e.target.closest("li");
+    if(!li) return;
+    const lis = itemsVisibles();
+    const i = lis.indexOf(li);
+    if(e.key === "ArrowDown"){
+      e.preventDefault();
+      const sig = lis[Math.min(i + 1, lis.length - 1)];
+      if(sig){ sig.tabIndex = 0; li.tabIndex = -1; sig.focus(); }
+    }
+    else if(e.key === "ArrowUp"){
+      e.preventDefault();
+      if(i === 0 && buscador){ li.tabIndex = -1; buscador.focus(); }
+      else { const ant = lis[Math.max(i - 1, 0)]; if(ant){ ant.tabIndex = 0; li.tabIndex = -1; ant.focus(); } }
+    }
+    else if(e.key === "Home"){ e.preventDefault(); const primero = lis[0]; if(primero){ primero.tabIndex = 0; li.tabIndex = -1; primero.focus(); } }
+    else if(e.key === "End"){ e.preventDefault(); const ultimo = lis[lis.length - 1]; if(ultimo){ ultimo.tabIndex = 0; li.tabIndex = -1; ultimo.focus(); } }
+    else if(e.key === "Enter" || e.key === " "){ e.preventDefault(); seleccionar(li); }
+    else if(e.key === "Escape"){ e.preventDefault(); cerrar(); cerrarDeLaPila(lista); btn.focus(); }
   });
 
   registroCombos.set(contenedorId, {

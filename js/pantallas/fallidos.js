@@ -245,8 +245,22 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       || /cambio/i.test(envio.observaciones || "");
   }
 
+  // Pedido 2026-12-23: caso real (tracking 65355389) -- un envío puede
+  // quedar en "En planta de procesamiento" con un chofer ya asignado
+  // porque el repartidor lo retiró físicamente pero no lo marcó "en
+  // camino" en la app de Lightdata. Antes esto no aparecía en ningún
+  // lado de Fallidos y Cambios (no está en parametros_fallidos_mapeo,
+  // no es logística inversa, no tiene "cambio" en observaciones) y
+  // podía quedar así días sin que nadie lo note. Se agrega como
+  // categoría propia ("Estancado"), separada de Fallido/Cambio, con el
+  // mismo candidato que usa el RPC (ver fallidos_pantalla_datos).
+  function esEstancadoEnPlanta(envio){
+    return envio.estado === "En planta de procesamiento" && envio.chofer_lightdata_id != null;
+  }
+
   function determinarTipoDestinoFallido(envio){
     if(esCambioEnvio(envio)) return { tipo: "Cambio", destino: "Devolver a tienda" };
+    if(esEstancadoEnPlanta(envio)) return { tipo: "Estancado", destino: "Confirmar con chofer" };
     return stateFallidos.mapeo[envio.estado] || null;
   }
 

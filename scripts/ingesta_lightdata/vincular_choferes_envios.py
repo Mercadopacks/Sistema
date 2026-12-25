@@ -491,9 +491,21 @@ def main():
             "fecha_estado_pendiente_verificar": pendiente_verificar_por_id.get(id_interno),
         }
 
+        # Bug real 2026-12-21: antes, cuando Lightdata reportaba el envío
+        # desasignado (didcadete vacío/0), esta columna simplemente NO se
+        # mandaba en el payload -- y el RPC hacía
+        # coalesce(x.chofer_lightdata_id, e.chofer_lightdata_id), que trata
+        # "no vino" igual que "vino en null": una vez asignado un chofer acá
+        # nunca se podía volver a limpiar (caso real: tracking 48810847424
+        # quedó para siempre con el chofer viejo "REPROGRAMAR REPROGRAMAR"
+        # aunque Lightdata lo desasignó el 15/12). Ahora se manda siempre
+        # la columna, con 0 como sentinel explícito de "desasignado" -- el
+        # RPC (ver migración 2026-12-21) lo traduce a NULL. 0 nunca es un
+        # lightdata_id real.
         didcadete = fila.get("didcadete")
         if not didcadete or str(didcadete) == "0":
             sin_cadete += 1
+            fila_actualizada["chofer_lightdata_id"] = 0
         else:
             fila_actualizada["chofer_lightdata_id"] = int(float(didcadete))
             con_cadete += 1

@@ -15,7 +15,6 @@ import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { fechaART, limiteDiaART, diaSiguienteStr } from "../core/fechas.js";
 import { cargarChoferesActivos, obtenerChoferesActivos } from "../admin/colectas-asignacion.js";
 import { crearComboGenerico, crearPopoverGenerico, agregarOpcionesCombo } from "../ui/combos.js";
-import { abrirCorreccionUbicacion } from "../ui/mapa-correccion.js";
 
 let fechaActual = null;
 let filas = []; // colectas_diarias del día, con chofer/dirección ya resueltos
@@ -205,13 +204,22 @@ function marcarColectadoPorLightdata(pasadas){
     ventanasPorDid[did] = horas.map((inicio, i) => ({ inicio, fin: i + 1 < horas.length ? horas[i + 1] : Infinity }));
   });
 
-  // Agrupar pasadas de lightdata por tienda+chofer -- dentro de ese
-  // grupo, cada pasada cae en UNA sola ventana (la de su propio horario),
-  // así que alcanza con revisar a qué ventana pertenece cada una.
-  const pasadasPorDidChofer = {};
+  // Agrupar pasadas de lightdata por tienda -- dentro de ese grupo, cada
+  // pasada cae en UNA sola ventana (la de su propio horario), así que
+  // alcanza con revisar a qué ventana pertenece cada una.
+  //
+  // Pedido 2026-12-19: se sacó la exigencia de que el chofer de la pasada
+  // coincida con el chofer ASIGNADO en la planificación -- con datos
+  // reales (18/12) esa exigencia dejaba "Colectado" en 11 de 123 colectas
+  // del día, porque en la práctica el chofer que efectivamente retira
+  // suele no ser exactamente el planificado (reemplazos de último
+  // momento). Validar solo tienda+ventana horaria (sin mirar el chofer)
+  // subía esas 11 a 76 de 123 -- decisión explícita del usuario de
+  // priorizar reflejar la operación real por sobre la precisión fina del
+  // caso "2 choferes en la misma tienda/horario" que motivó la exigencia
+  // original.
   const pasadasPorDid = {};
   pasadas.forEach(p => {
-    (pasadasPorDidChofer[`${p.did}|${p.choferId}`] = pasadasPorDidChofer[`${p.did}|${p.choferId}`] || []).push(p);
     (pasadasPorDid[p.did] = pasadasPorDid[p.did] || []).push(p);
   });
 
@@ -221,13 +229,7 @@ function marcarColectadoPorLightdata(pasadas){
     if(minTurno == null) return;
     const ventanas = ventanasPorDid[f.did_cliente] || [];
     const ventana = ventanas.find(v => v.inicio === minTurno) || { inicio: minTurno, fin: Infinity };
-    // Pedido 2026-12-18: en tiendas de alto volumen (ej. Mix Store) el
-    // escaneo lo hace una persona fija en el local, no el chofer que
-    // retira -- ahí `chofer_lightdata_id` nunca va a coincidir con el
-    // chofer de la colecta, así que para esas (marcadas
-    // `escaneo_en_sitio`) se valida solo por tienda+horario, sin exigir
-    // que coincida el chofer.
-    const bolsa = f.escaneo_en_sitio ? (pasadasPorDid[f.did_cliente] || []) : (pasadasPorDidChofer[`${f.did_cliente}|${f.chofer_id}`] || []);
+    const bolsa = pasadasPorDid[f.did_cliente] || [];
     const candidatas = bolsa
       .filter(p => p.minutos >= ventana.inicio && p.minutos < ventana.fin)
       .sort((a, b) => a.minutos - b.minutos);
@@ -469,17 +471,17 @@ function tarjetaColecta(f){
         <span class="badge-estado-colecta ${estado.clave}">${estado.texto}</span>
         <span class="colecta-item-iconos">
           <button type="button" class="btn-icono-chico btn-llego-colecta ${pendiente ? "pendiente" : "llegada"}" data-id="${f.id}" data-llego="${f.llego}" title="${pendiente ? "Marcar llegó" : "Marcar pendiente"}"><i data-lucide="${pendiente ? "check" : "check-circle-2"}"></i></button>
-          <button type="button" class="btn-icono-chico btn-ubicacion-colecta-diaria" data-id="${f.id}" title="Corregir ubicación en el mapa"><i data-lucide="map-pin"></i></button>
           <button type="button" class="btn-icono-chico btn-editar-colecta-diaria" data-id="${f.id}" title="Editar"><i data-lucide="pencil"></i></button>
           <button type="button" class="btn-icono-chico btn-eliminar-colecta-diaria" data-id="${f.id}" title="Eliminar"><i data-lucide="trash-2"></i></button>
         </span>
       </div>
-      <div class="colecta-item-direccion celda-texto-solo" title="${direccionTexto}">${direccionTexto}${f.extra ? ' <span class="badge gris">Extra</span>' : ""}${!f.did_cliente ? ' <span class="badge gris">Sin tienda registrada</span>' : ""}</div>
+      <div class="colecta-item-direccion" title="${direccionTexto}">${direccionTexto}${f.extra ? ' <span class="badge gris">Extra</span>' : ""}${!f.did_cliente ? ' <span class="badge gris">Sin tienda registrada</span>' : ""}</div>
       <div class="colecta-item-datos">
         <span class="dato"><i data-lucide="clock"></i>${horaLlegada ? `Llegó ${horaLlegada}` : (f.colectado && f.horaColectadoLightdata ? `Colectado ${f.horaColectadoLightdata}` : hora)}</span>
         <span class="dato"><i data-lucide="user"></i>${chofer}</span>
         <span class="dato"><i data-lucide="circle-dollar-sign"></i>$ ${Number(f.monto).toLocaleString("es-AR", { minimumFractionDigits: 2 })}</span>
       </div>
+      ${f.observacion ? `<div class="colecta-item-observacion"><i data-lucide="message-square"></i>${tituloTexto(f.observacion)}</div>` : ""}
     </div>`;
 }
 
@@ -578,6 +580,27 @@ async function generarColectasDelDia(){
 
   const { error: errInsert } = await sb.from("colectas_diarias").upsert(payload, { onConflict: "fecha,colectas_asignacion_id", ignoreDuplicates: true });
   if(errInsert){ console.error("Error generando colectas_diarias:", errInsert); await mostrarAviso("No se pudo generar."); return; }
+
+  // Pedido 2026-12-19: el monto/chofer de una fila ya generada sigue
+  // congelado (nunca se recalcula al volver a generar -- mismo criterio
+  // que una liquidación), pero la DIRECCIÓN sí se sincroniza con lo
+  // vigente en Planificación/ABM mientras la colecta no haya llegado
+  // todavía -- si no, un cambio de dirección hecho después de generar el
+  // día (bug real: "la reja moreno" quedó con la dirección vieja) nunca
+  // se reflejaba en Seguimiento hasta el día siguiente.
+  const direccionPorAsignacion = {};
+  candidatas.forEach(a => { direccionPorAsignacion[a.id] = a.clientes_colectas.direccion; });
+  const { data: existentes, error: errExistentes } = await sb.from("colectas_diarias")
+    .select("id,colectas_asignacion_id,direccion")
+    .eq("fecha", fecha).eq("llego", false).not("colectas_asignacion_id", "is", null);
+  if(errExistentes) console.error("Error sincronizando direcciones de colectas_diarias:", errExistentes);
+  else {
+    const actualizaciones = (existentes || [])
+      .filter(e => direccionPorAsignacion[e.colectas_asignacion_id] != null && direccionPorAsignacion[e.colectas_asignacion_id] !== e.direccion)
+      .map(e => sb.from("colectas_diarias").update({ direccion: direccionPorAsignacion[e.colectas_asignacion_id] }).eq("id", e.id));
+    if(actualizaciones.length) await Promise.all(actualizaciones);
+  }
+
   await cargarDelDia();
 }
 
@@ -604,27 +627,19 @@ document.getElementById("lista-colectas-seguimiento").addEventListener("click", 
   if(btnLlego){
     const id = Number(btnLlego.dataset.id);
     const llego = btnLlego.dataset.llego !== "true"; // toggle
-    const { error } = await sb.from("colectas_diarias").update({ llego, hora_llegada: llego ? new Date().toISOString() : null }).eq("id", id);
+    const hora_llegada = llego ? new Date().toISOString() : null;
+    const { error } = await sb.from("colectas_diarias").update({ llego, hora_llegada }).eq("id", id);
     if(error){ console.error(error); await mostrarAviso("No se pudo guardar."); return; }
-    await cargarDelDia();
-    return;
-  }
-  const btnUbicacion = e.target.closest(".btn-ubicacion-colecta-diaria");
-  if(btnUbicacion){
-    const id = Number(btnUbicacion.dataset.id);
+    // Pedido 2026-12-24: cargarDelDia() releía TODA la tabla del día +
+    // volvía a cruzar contra `envios` (cargarColectadoLightdata, puede ser
+    // cientos de filas) -- con muchas colectas cargadas eso se sentía como
+    // varios segundos de demora solo para tildar una. Ya tenemos el
+    // resultado de la actualización, así que se corrige la fila en memoria
+    // y se re-renderiza directo, sin pedir nada de nuevo a la red.
     const fila = filas.find(f => f.id === id);
-    if(!fila) return;
-    const ubic = (fila.latitud != null && fila.longitud != null)
-      ? { lat: fila.latitud, lng: fila.longitud }
-      : colectasPorDidYDireccion[`${fila.did_cliente}|${fila.direccion}`];
-    abrirCorreccionUbicacion({
-      lat: ubic ? ubic.lat : null, lng: ubic ? ubic.lng : null, direccion: tituloTexto(fila.direccion),
-      onGuardar: async (lat, lng)=>{
-        const { error } = await sb.from("colectas_diarias").update({ latitud: lat, longitud: lng }).eq("id", id);
-        if(error){ console.error("Error guardando ubicación corregida:", error); await mostrarAviso("No se pudo guardar la ubicación."); return; }
-        await cargarDelDia();
-      },
-    });
+    if(fila){ fila.llego = llego; fila.hora_llegada = hora_llegada; }
+    render();
+    renderMapa();
     return;
   }
   const btnEditar = e.target.closest(".btn-editar-colecta-diaria");

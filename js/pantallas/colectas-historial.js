@@ -86,7 +86,7 @@ async function cargarResumen(desde, hasta){
 
 async function cargarDetalle(desde, hasta){
   const { data, error } = await sb.from("colectas_diarias")
-    .select("id,fecha,chofer_id,did_cliente,direccion,hora_colecta,llego,hora_llegada,monto,choferes_roster(nombre),lightdata_clientes(nombre_fantasia)")
+    .select("id,fecha,chofer_id,did_cliente,direccion,hora_colecta,llego,hora_llegada,monto,observacion,choferes_roster(nombre),lightdata_clientes(nombre_fantasia)")
     .gte("fecha", desde).lte("fecha", hasta)
     .order("fecha", { ascending: false }).order("hora_colecta", { ascending: true });
   if(error){ console.error("Error cargando detalle de historial de colectas:", error); return false; }
@@ -112,7 +112,7 @@ function render(){
   });
 
   if(!filasFiltradas.length){
-    tbody.innerHTML = `<tr><td colspan="8" class="sin-datos">No hay colectas en este rango con los filtros elegidos.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="sin-datos">No hay colectas en este rango con los filtros elegidos.</td></tr>`;
     return;
   }
 
@@ -132,6 +132,7 @@ function render(){
       <td>${formatoHoraLlegada(f.hora_llegada)}</td>
       <td>${estado}</td>
       <td>${formatoMoneda(f.monto)}</td>
+      <td class="celda-texto-solo" title="${f.observacion ? tituloTexto(f.observacion) : ""}">${f.observacion ? tituloTexto(f.observacion) : "—"}</td>
     </tr>`;
   }).join("");
 }
@@ -145,7 +146,7 @@ async function cargarTodo(){
     cargando = false;
     return;
   }
-  document.getElementById("tabla-colectas-historial").innerHTML = `<tr><td colspan="8" class="sin-datos">Cargando…</td></tr>`;
+  document.getElementById("tabla-colectas-historial").innerHTML = `<tr><td colspan="9" class="sin-datos">Cargando…</td></tr>`;
   const [ok] = await Promise.all([
     cargarDetalle(desde, hasta),
     cargarResumen(desde, hasta),
