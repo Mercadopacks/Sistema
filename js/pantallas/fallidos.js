@@ -59,6 +59,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     mapeo: {}, umbrales: { pedir: 2, prioridad: 3, revisar: 5 }, filas: [],
     nombresPorLightdataId: {}, // lightdata_id -> nombre (choferes_roster), ver cargarNombresPorLightdataId()
     lightdataIdPorNombre: {}, // nombre normalizado -> lightdata_id (mapa inverso, mismo origen)
+    nombresLightdataPorId: {}, // lightdata_id -> nombre real de LightData (lightdata_usuarios), respaldo cuando el chofer todavía no está vinculado en choferes_roster -- ver nombreRepartidorFallido()
     seleccionados: new Set(), // claves "id_interno::id_seguimiento" para cerrar masivamente (pedido 2026-11-19)
     cargando: false, // true mientras cargarFallidos() espera datos reales (no cacheados) -- ver renderFallidos()
     errorCarga: false, // true si la última carga falló (mapeo vacío por error, o RPC de candidatos) -- ver cargarFallidos()
@@ -347,6 +348,15 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     if(envio.chofer_lightdata_id != null){
       const porId = stateFallidos.nombresPorLightdataId[envio.chofer_lightdata_id];
       if(porId) return porId;
+      // Bug real 2026-12-26: un chofer activo en LightData pero todavía
+      // sin vincular en choferes_roster (el sincronizador lo dejó
+      // pendiente de revisión por choque de nombre con OTRO lightdata_id
+      // ya vinculado -- ver sincronizar_lightdata.py/vincular_choferes())
+      // caía directo a "Sin repartidor", indistinguible de un envío
+      // realmente sin ningún chofer asignado. Se usa lightdata_usuarios
+      // (nombre real, siempre sincronizado por id) como respaldo.
+      const porIdLightdata = stateFallidos.nombresLightdataPorId[envio.chofer_lightdata_id];
+      if(porIdLightdata) return porIdLightdata;
     }
     const nombreCadete = normEspaciosNombre(envio.cadete);
     if(nombreCadete) return nombreCadete;
@@ -524,6 +534,9 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       stateFallidos.lightdataIdPorNombre[normalizarParaMatch(c.nombre)] = c.lightdata_id;
     });
     rosterCacheExpira = Date.now() + TTL_CACHE_ROSTER_MS;
+
+    stateFallidos.nombresLightdataPorId = {};
+    (data.nombres_lightdata || []).forEach(c => { stateFallidos.nombresLightdataPorId[c.lightdata_id] = c.nombre; });
 
     const estados = Object.keys(stateFallidos.mapeo);
     if(!estados.length){
