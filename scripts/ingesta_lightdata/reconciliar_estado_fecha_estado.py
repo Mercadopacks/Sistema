@@ -113,7 +113,22 @@ def descargar_rango(usuario, clave, fecha_desde, fecha_hasta):
             page.locator(
                 "#envios_listado > .card > .card-content > div > div:nth-child(3) > .row > div > .btn"
             ).first.click()
-            page.wait_for_timeout(2000)
+            # Bug real 2026-12-28: con 2000ms fijos alcanzaba para rangos cortos
+            # (hasta 7 días, ya probado), pero con rangos más amplios (ej. ~49
+            # días, usado por backfill_estado_fallidos_viejos.py) el modal
+            # "Procesando." de Lightdata sigue tapando la pantalla bastante más
+            # que eso y el click de "Descargar" fallaba por timeout
+            # (".modal-overlay intercepts pointer events"). Se espera a que el
+            # modal aparezca y después a que desaparezca, en vez de una espera
+            # fija -- escala solo con el tamaño real del rango pedido.
+            try:
+                page.wait_for_selector(".modal-overlay", state="visible", timeout=3000)
+            except PlaywrightTimeoutError:
+                pass
+            try:
+                page.wait_for_selector(".modal-overlay", state="hidden", timeout=180_000)
+            except PlaywrightTimeoutError:
+                pass
 
             with page.expect_download(timeout=120_000) as download_info:
                 with page.expect_popup(timeout=120_000) as popup_info:

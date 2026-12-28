@@ -1,30 +1,59 @@
 name: Reconciliar Fallidos y Cambios viejos
 
 # `vincular_choferes_envios.py` (ver publicar_supabase.yml) solo refresca
-# estado/logistica_inversa_real en vivo para envíos dentro de
-# RANGO_DIAS_LIVE (3 días) — más allá de eso, un envío puede quedar con
-# `logistica_inversa_real=true` (o un `estado` de Fallido) para siempre
-# aunque Lightdata ya lo haya corregido, porque nunca se vuelve a
-# consultar. Bug real 2026-11-20: tracking "2960" (FLIA HDC GROUP S.R.L.)
-# con logistica_inversa="no" (texto libre, correcto) pero
-# logistica_inversa_real=true desde el 17/11, nunca más re-chequeado.
+# estado/logistica_inversa_real/chofer_lightdata_id en vivo para envíos
+# dentro de RANGO_DIAS_LIVE (3 días) — más allá de eso, un envío puede
+# quedar con un dato viejo (estado, logística inversa, o el repartidor
+# asignado) para siempre aunque Lightdata ya lo haya corregido, porque
+# nunca se vuelve a consultar. Bug real 2026-11-20: tracking "2960" (FLIA
+# HDC GROUP S.R.L.) con logistica_inversa="no" (correcto) pero
+# logistica_inversa_real=true desde el 17/11, nunca más re-chequeado. Bug
+# real 2026-12-29: tracking 21124 (Doña Huana), "Estancado en planta" con
+# chofer asignado, reasignado/desasignado varias veces en Lightdata sin
+# que nuestro sistema se enterara nunca, por el mismo motivo.
 #
-# Este workflow corre 1 vez por día `backfill_estado_fallidos_viejos.py`
-# (scripts/), que reconsulta en Lightdata, un tracking a la vez, TODOS los
-# candidatos actuales de Fallidos/Cambios (estado en
-# parametros_fallidos_mapeo salvo "A retirar", logistica_inversa_real=true,
-# o con caso pendiente en fallidos_seguimiento) y corrige estado +
-# logistica_inversa_real contra el valor real de Lightdata en ese momento.
-# No se agregó al ciclo de cada 10 min (publicar_supabase.yml) a propósito:
-# son ~1.5s por tracking, con cientos de candidatos puede tardar varios
-# minutos — correrlo cada 10 min sería caro y podría superponerse con la
-# corrida siguiente.
+# Este workflow corre `backfill_estado_fallidos_viejos.py` (scripts/), que
+# reconsulta en Lightdata TODOS los candidatos actuales de Fallidos/
+# Cambios (estado en parametros_fallidos_mapeo salvo "A retirar",
+# logistica_inversa_real=true, Estancado en planta con chofer asignado, o
+# con caso pendiente en fallidos_seguimiento) y corrige estado,
+# logistica_inversa_real y chofer_lightdata_id contra el valor real de
+# Lightdata en ese momento.
+#
+# Reescrito 2026-12-29 (pedido explícito, ver feedback_scripts_bulk_insert.md):
+# antes consultaba 1 tracking a la vez (~2 pedidos HTTP por tracking, con
+# ~2.000 candidatos reales esto nunca llegaba a terminar en una corrida
+# del cron) -- ahora agrupa los candidatos por día distinto y pide 1 sola
+# consulta bulk por día (mismo mecanismo ya probado de
+# vincular_choferes_envios.py), bajando el total de pedidos en 1-2 órdenes
+# de magnitud. Medido en producción: ~2.000 candidatos / 45 días distintos
+# -> 364s (6 minutos) en vez de no terminar nunca. Con esto deja de ser
+# "caro" correrlo seguido durante el día -- pasa de 1 vez por día a 1 vez
+# por hora en horario operativo.
+#
+# Disparo: workflow_dispatch vía cron-job.org, MISMO MOTIVO que
+# publicar_supabase.yml -- el `schedule:` nativo de GitHub Actions llega
+# con 4-5h de atraso (medido en este mismo pipeline), lo que anularía el
+# propósito de una cadencia horaria. Configuración en cron-job.org: 1 job,
+# cada hora, SOLO en horario operativo (11:00-21:00 ART = 14:00-24:00 UTC,
+# lunes a sábado).
+#   URL:     https://api.github.com/repos/Mercadopacks/Sistema/actions/workflows/backfill_fallidos_diario.yml/dispatches
+#   Método:  POST
+#   Headers: Authorization: Bearer <PERSONAL_ACCESS_TOKEN>
+#            Accept: application/vnd.github+json
+#            Content-Type: application/json
+#   Body:    {"ref":"main","inputs":{}}
+#
+# También se puede disparar a mano: pestaña "Actions" de este repo >
+# "Reconciliar Fallidos y Cambios viejos" > "Run workflow". Se deja además
+# un `schedule:` nativo 1 vez por día de respaldo (por si cron-job.org
+# llegara a fallar un día entero sin que nadie lo note).
 #
 # Secrets: los mismos que publicar_supabase.yml, de este mismo repo.
 
 on:
   schedule:
-    - cron: '0 8 * * *'  # 08:00 UTC = 05:00 ART, antes del horario operativo (11:00 ART)
+    - cron: '0 8 * * *'  # 08:00 UTC = 05:00 ART -- respaldo 1 vez por día, ver nota arriba sobre cron-job.org
   workflow_dispatch: {}
 
 concurrency:

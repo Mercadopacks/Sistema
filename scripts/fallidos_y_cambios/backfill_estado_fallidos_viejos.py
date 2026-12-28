@@ -1,7 +1,7 @@
 """
 backfill_estado_fallidos_viejos.py
 ------------------------------------
-Corre 1 vez por día desde el cron (.github/workflows/backfill_fallidos_diario.yml,
+Corre varias veces por día desde el cron (.github/workflows/backfill_fallidos_diario.yml,
 agregado 2026-11-20) para mantener al día los casos de Fallidos y Cambios
 que quedan fuera de los 3 días que cubre el refresco en vivo normal
 (`vincular_choferes_envios.py`, `RANGO_DIAS_LIVE`).
@@ -9,34 +9,38 @@ que quedan fuera de los 3 días que cubre el refresco en vivo normal
 Alcance reducido (2026-12-10): `envios.estado`/`fecha_estado` ya NO se
 tocan acá -- `reconciliar_estado_fecha_estado.py` (ver
 scripts/ingesta_lightdata/, mismo cron diario de Fallidos pero 15 min
-después) los cubre para TODO envío, vía 1 solo Excel de 7 días, mucho más
-rápido que consultar Lightdata tracking por tracking. Este script sigue
-existiendo solo para `chofer_lightdata_id`/`logistica_inversa_real`, que
-el Excel no trae de forma confiable (nombre de cadete en texto libre en
-vez de ID numérico, y el campo "Logistica Inversa" sin curar -- bug real
-2026-11-20 para el primero, 2026-11-19 para el segundo: tracking "2960",
-FLIA HDC GROUP S.R.L., quedó con logistica_inversa_real=true desde el
-17/11 aunque Lightdata ya no lo tenía marcado). También se puede correr a
-mano (uso original, antes de agregarse al cron):
+después) los cubre para TODO envío. Este script sigue existiendo solo para
+`chofer_lightdata_id`/`logistica_inversa_real`.
 
-Por qué NO es un barrido por fecha: ya se midió que pedirle a Lightdata un
-rango de varios días (5-7+) cuelga el endpoint (ver docstring de
-`vincular_choferes_envios.py` y `qa_fallidos_estado.md`, sección "Alcance
-no cubierto"). En vez de eso, esto arma la lista de candidatos DESDE
-NUESTRA PROPIA BASE (los que hoy están en `parametros_fallidos_mapeo` o
-tienen `logistica_inversa_real=true` — el mismo criterio que usa
-`cargarFallidos()` en el frontend, sección 1 de index.html) y le pregunta
-a Lightdata, uno por uno, por su `tracking_number` puntual — una consulta
-chica y rápida en vez de una consulta grande y lenta.
+Arma la lista de candidatos DESDE NUESTRA PROPIA BASE (los que hoy están
+en `parametros_fallidos_mapeo`, tienen `logistica_inversa_real=true`, están
+"Estancados en planta" con chofer asignado, o con caso pendiente en
+`fallidos_seguimiento` — el mismo criterio que usa `cargarFallidos()` en el
+frontend) y los cruza contra UN SOLO Excel de Lightdata (mismo mecanismo
+bulk que ya usa `reconciliar_estado_fecha_estado.py`, probado con rangos
+amplios sin colgarse) que cubre todo el rango de fechas de los candidatos
+actuales -- nunca 1 consulta por tracking ni por día (pedido 2026-12-29,
+ver `feedback_scripts_bulk_insert.md`: las corridas masivas van por
+archivo/bulk desde el arranque).
 
-Bug real 2026-11-20: el filtro `tracking_number` de Lightdata matchea por
-SUBSTRING, no exacto — pedir tracking "2960" puede traer como primera fila
-un envío de ML ajeno cuyo tracking largo lo contiene (ej. "48582960190").
-Afecta sobre todo a clientes con tracking interno corto/numérico como FLIA
-HDC GROUP S.R.L. Corregido en `_fila_exacta()`: se descarta cualquier fila
-cuyo tracking no sea idénticamente igual al buscado, en vez de asumir
-`filas[0]`. Esto invalida los resultados de corridas de este script
-anteriores a ese fix para cualquier tracking corto — ver reglas_de_negocio.md.
+Trade-off ACEPTADO explícitamente por el usuario 2026-12-29: el Excel de
+Lightdata NO trae el ID numérico del repartidor (`didcadete`), solo el
+nombre en texto libre ("Cadete") -- así que acá el chofer se cruza por
+NOMBRE NORMALIZADO contra `choferes_roster`/`lightdata_usuarios`, no por
+ID exacto como hace el refresco en vivo (`vincular_choferes_envios.py`).
+Esto reintroduce el riesgo del bug real 2026-11-18 ("Fiorella  Souza",
+nombres duplicados/con espacios) -- se mitiga, pero no se elimina, así:
+cualquier nombre normalizado que matchee a MÁS DE UN `lightdata_id`
+distinto (homónimos) se trata como ambiguo y se deja SIN TOCAR el chofer
+ya guardado (mismo criterio de "mejor no actualizar que actualizar mal"
+que ya usa el resto de este pipeline), nunca se adivina.
+
+`logistica_inversa_real` tampoco es un flag confiable en el Excel (columna
+"Logistica Inversa" en texto libre, bug real 2026-11-19: "No" contado como
+Cambio) -- se aproxima con la misma heurística ya usada en el frontend
+(`tieneLogisticaInversaReal` en fallidos.js): vacío/"no"/"n/a" = false,
+cualquier otra cosa = true. Mismo nivel de confianza "mejor esfuerzo" que
+el resto del sistema acepta para este campo fuera de la ventana en vivo.
 
 Uso:
     python backfill_estado_fallidos_viejos.py [--dry-run]
@@ -48,17 +52,16 @@ SUPABASE_SERVICE_ROLE_KEY (entorno o scripts/.env).
 import os
 import sys
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 from dotenv import load_dotenv
 from supabase import create_client
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ingesta_lightdata"))
-from vincular_choferes_envios import (  # noqa: E402
-    FILTROS_DEFAULT, COLUMNAS_DEFAULT, LIGHTDATA_URL, LIGHTDATA_ENDPOINT_ENVIOS,
-    TIMEOUT_MS, texto_o_none, entero_o_none,
-)
-from sincronizar_lightdata import _jquery_param, con_reintentos  # noqa: E402
+from publicar_supabase import texto_o_none, normalizar_id  # noqa: E402
+from reconciliar_estado_fecha_estado import descargar_rango, _filas_crudas  # noqa: E402
+from sincronizar_lightdata import con_reintentos  # noqa: E402
 
 load_dotenv()
 
@@ -69,6 +72,11 @@ LOTE_RPC = 500
 # ventana) — no es una variable de entorno acá porque este cron no se corre
 # con otro valor, a diferencia del otro script.
 RANGO_DIAS_LIVE_REFERENCIA = 3
+
+# Tope de seguridad para el rango del Excel si por algún motivo no hay
+# NINGÚN candidato con fecha propia (nunca debería pasar en la práctica,
+# `fecha_mercadopacks` no es un campo opcional de `envios`).
+RANGO_DIAS_MAXIMO_RESPALDO = 90
 
 
 def _fecha_art_hoy():
@@ -99,6 +107,19 @@ def obtener_candidatos(sb):
     por_estado = sb.table("envios").select("id_interno,tracking,fecha_mercadopacks").in_("estado", estados).execute().data
     por_logistica = sb.table("envios").select("id_interno,tracking,fecha_mercadopacks").eq("logistica_inversa_real", True).execute().data
 
+    # Bug real 2026-12-29 (tracking 21124, Doña Huana): "En planta de
+    # procesamiento" + chofer asignado ("Estancado", agregado 2026-12-23 en
+    # fallidos.js/fallidos_pantalla_datos -- el chofer lo retiró pero nunca
+    # lo marcó "en camino" en Lightdata) NO está en `parametros_fallidos_mapeo`
+    # (esa tabla solo tiene los estados de Fallido/Cambio) -- así que estos
+    # casos nunca entraban acá como candidatos. Si además caen fuera de los
+    # `RANGO_DIAS_LIVE_REFERENCIA` días del refresco en vivo, quedaban con su
+    # `chofer_lightdata_id` desactualizado PARA SIEMPRE: nada volvía a
+    # consultarle a Lightdata por ellos, aunque Lightdata ya los hubiera
+    # reasignado (o desasignado) varias veces desde entonces.
+    por_estancado = sb.table("envios").select("id_interno,tracking,fecha_mercadopacks") \
+        .eq("estado", "En planta de procesamiento").not_.is_("chofer_lightdata_id", "null").execute().data
+
     seg_pendientes = sb.table("fallidos_seguimiento").select("id_interno").eq("estatus", "pendiente").execute().data
     ids_seguimiento = {s["id_interno"] for s in seg_pendientes}
     por_seguimiento = []
@@ -106,98 +127,94 @@ def obtener_candidatos(sb):
         # Los casos con seguimiento manual pendiente se revisan siempre,
         # sin importar la fecha: son casos puntuales que alguien marcó para
         # volver a chequear, no el barrido general de Fallidos/Cambios.
-        por_seguimiento = sb.table("envios").select("id_interno,tracking").in_("id_interno", list(ids_seguimiento)).execute().data
+        por_seguimiento = sb.table("envios").select("id_interno,tracking,fecha_mercadopacks").in_("id_interno", list(ids_seguimiento)).execute().data
 
+    # `fecha_mercadopacks` de cada candidato viaja junto con el tracking --
+    # define el rango del Excel que se pide más abajo en main().
     candidatos = {}
-    for fila in por_estado + por_logistica:
+    for fila in por_estado + por_logistica + por_estancado:
         if fila.get("tracking") and _es_viejo(fila.get("fecha_mercadopacks")):
-            candidatos[fila["id_interno"]] = fila["tracking"]
+            candidatos[fila["id_interno"]] = {"tracking": fila["tracking"], "fecha_mercadopacks": fila.get("fecha_mercadopacks")}
     for fila in por_seguimiento:
         if fila.get("tracking"):
-            candidatos[fila["id_interno"]] = fila["tracking"]
+            candidatos[fila["id_interno"]] = {"tracking": fila["tracking"], "fecha_mercadopacks": fila.get("fecha_mercadopacks")}
     return candidatos
 
 
-def _fila_exacta(filas, tracking, id_interno):
-    """BUG REAL 2026-11-20 (parte 1): el filtro `tracking_number` de
-    Lightdata hace coincidencia por SUBSTRING, no exacta — buscar "2960"
-    (tracking interno corto, común en este cliente) devolvió como primera
-    fila un envío de ML totalmente distinto cuyo tracking largo
-    "48582960190" simplemente CONTIENE "2960". Tomar `filas[0]` a ciegas
-    (como se hacía antes) aplicaba el estado/logística inversa de un envío
-    ajeno al candidato real.
-
-    BUG REAL 2026-11-20 (parte 2, más sutil): exigir tracking EXACTO no
-    alcanza tampoco — un mismo tracking corto puede pertenecer a DOS
-    envíos reales distintos en Lightdata (dos `did` != pero mismo texto de
-    tracking, caso real: FLIA HDC GROUP S.R.L., tracking "2960" = dids
-    1237722 y 1237708). Por eso primero se filtra por tracking exacto, y
-    si hay más de una fila, se desambigua por `did` == `id_interno`
-    (nuestra clave, que ES el did de Lightdata) — nunca por posición en la
-    lista."""
-    tracking_norm = str(tracking).strip()
-    candidatas = [f for f in filas if str(f.get("tracking", "")).strip() == tracking_norm]
-    if not candidatas:
-        return None
-    if len(candidatas) == 1:
-        return candidatas[0]
-    for f in candidatas:
-        did = f.get("did")
-        if did is not None and str(int(float(did))) == str(id_interno):
-            return f
-    return None  # ambiguo y no se pudo resolver por did: mejor no actualizar que actualizar mal
+def _normalizar_para_match(s):
+    """Mismo criterio que `normalizarParaMatch()` en fallidos.js: saca
+    acentos, colapsa espacios, minúsculas -- para que "Alejandro  Herrera"
+    (doble espacio) matchee contra "Alejandro Herrera"."""
+    s = unicodedata.normalize("NFD", s or "")
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    return " ".join(s.split()).strip().lower()
 
 
-def consultar_tracking(page, tracking, id_interno):
-    """Dos consultas chicas y puntuales (no un barrido): una para traer la
-    fila, otra para saber si tiene logística inversa real (ver docstring
-    de vincular_choferes_envios.py — ese flag no se puede pedir como
-    columna, solo como filtro)."""
-    filtros = {**FILTROS_DEFAULT, "tracking_number": tracking, "logisticaInversa": "2"}
-    payload = {
-        "cantxpagina": 10, "pagina": 1, "excel": 0,
-        "filtros": filtros, "columnas": COLUMNAS_DEFAULT,
-        "elim": 0, "historico": False,
-    }
-    resp = page.request.post(
-        LIGHTDATA_ENDPOINT_ENVIOS,
-        data=_jquery_param(payload),
-        headers={
-            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-            "X-Requested-With": "XMLHttpRequest",
-        },
-        timeout=60_000,
-    )
-    if not resp.ok:
-        raise RuntimeError(f"Lightdata respondió {resp.status} para tracking {tracking}.")
-    cuerpo = resp.json()
-    if not cuerpo.get("estadoLogin", True):
-        raise RuntimeError("Lightdata dice que la sesión no está logueada (estadoLogin=false).")
-    filas = cuerpo.get("rows") or []
-    if isinstance(filas, dict):
-        filas = list(filas.values())
-    fila = _fila_exacta(filas, tracking, id_interno)
-    if fila is None:
-        return None
+def _tiene_logistica_inversa_real(valor):
+    """Mismo criterio que `tieneLogisticaInversaReal()` en fallidos.js:
+    vacío, "no", "n/a" = sin logística inversa real; cualquier otra cosa
+    (texto libre sin curar) se toma como que sí la tiene."""
+    v = (valor or "").strip().lower()
+    return v not in ("", "no", "n/a", "na")
 
-    filtros_logistica = {**filtros, "logisticaInversa": "1"}
-    payload_logistica = {**payload, "filtros": filtros_logistica}
-    resp2 = page.request.post(
-        LIGHTDATA_ENDPOINT_ENVIOS,
-        data=_jquery_param(payload_logistica),
-        headers={
-            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-            "X-Requested-With": "XMLHttpRequest",
-        },
-        timeout=60_000,
-    )
-    cuerpo2 = resp2.json() if resp2.ok else {"rows": []}
-    filas2 = cuerpo2.get("rows") or []
-    if isinstance(filas2, dict):
-        filas2 = list(filas2.values())
-    tiene_logistica = _fila_exacta(filas2, tracking, id_interno) is not None
 
-    return fila, tiene_logistica
+def construir_mapa_nombre_a_lightdata_id(sb):
+    """nombre normalizado -> lightdata_id, PERO solo para nombres sin
+    ambigüedad: si dos repartidores distintos normalizan al mismo nombre
+    (homónimos), ninguno de los dos entra al mapa -- ver docstring del
+    módulo, "mejor no actualizar que actualizar mal"."""
+    roster = sb.table("choferes_roster").select("nombre,lightdata_id").not_.is_("lightdata_id", "null").execute().data
+    respaldo = sb.table("lightdata_usuarios").select("nombre,apellido,lightdata_id").eq("perfil", "Chofer").not_.is_("lightdata_id", "null").execute().data
+
+    pares = [(r["nombre"], r["lightdata_id"]) for r in roster]
+    pares += [(f'{r["nombre"]} {r["apellido"]}', r["lightdata_id"]) for r in respaldo]
+
+    mapa = {}
+    ambiguos = set()
+    for nombre, lid in pares:
+        clave = _normalizar_para_match(nombre)
+        if not clave:
+            continue
+        if clave in mapa and mapa[clave] != lid:
+            ambiguos.add(clave)
+        else:
+            mapa[clave] = lid
+    for clave in ambiguos:
+        mapa.pop(clave, None)
+    return mapa, ambiguos
+
+
+def leer_filas_excel_fallidos(ruta):
+    """Extrae id_interno/Cadete/Logistica Inversa de 1 Excel de Lightdata
+    -- mismo parser de filas crudas que `reconciliar_estado_fecha_estado.py`
+    (header "ID (Interno)" dentro de las primeras 10 filas), columnas
+    distintas (acá no hace falta Estado/Fecha estado, eso ya lo cubre ese
+    otro script)."""
+    filas_crudas = _filas_crudas(ruta)
+
+    fila_encabezado = None
+    for i in range(min(10, len(filas_crudas))):
+        valores = filas_crudas[i]
+        if valores and valores[0] == "ID (Interno)":
+            fila_encabezado = i
+            break
+    if fila_encabezado is None:
+        raise RuntimeError(f"No se encontró la fila de encabezado 'ID (Interno)' en {ruta}")
+
+    encabezados = filas_crudas[fila_encabezado]
+    idx = {h: i for i, h in enumerate(encabezados) if h}
+
+    filas_por_id = {}
+    for r in range(fila_encabezado + 1, len(filas_crudas)):
+        valores = filas_crudas[r]
+        id_interno = normalizar_id(valores[idx["ID (Interno)"]] if idx.get("ID (Interno)") is not None else None)
+        if not id_interno:
+            continue
+        filas_por_id[id_interno] = {
+            "cadete": texto_o_none(valores[idx["Cadete"]]) if "Cadete" in idx else None,
+            "logistica_inversa": texto_o_none(valores[idx["Logistica Inversa"]]) if "Logistica Inversa" in idx else None,
+        }
+    return filas_por_id
 
 
 def main():
@@ -214,77 +231,63 @@ def main():
 
     candidatos = obtener_candidatos(sb)
     print(f"{len(candidatos)} envíos candidatos (estado en parametros_fallidos_mapeo,"
-          f" logistica_inversa_real=true, o con caso pendiente en fallidos_seguimiento).")
+          f" logistica_inversa_real=true, Estancado en planta con chofer asignado,"
+          f" o con caso pendiente en fallidos_seguimiento).")
 
     if not candidatos:
         print("Nada para actualizar.")
         return
 
-    from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+    fechas = [info["fecha_mercadopacks"][:10] for info in candidatos.values() if info.get("fecha_mercadopacks")]
+    hoy = _fecha_art_hoy()
+    fecha_desde = min(datetime.strptime(f, "%Y-%m-%d").date() for f in fechas) if fechas else hoy - timedelta(days=RANGO_DIAS_MAXIMO_RESPALDO)
+    print(f"Pidiendo 1 solo Excel de Lightdata, rango {fecha_desde.strftime('%d/%m/%Y')} a {hoy.strftime('%d/%m/%Y')}"
+          f" ({(hoy - fecha_desde).days + 1} días)...")
 
-    def hacer_login_y_consultar():
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True)
-            context = browser.new_context()
-            page = context.new_page()
-            page.set_default_timeout(TIMEOUT_MS)
-            try:
-                page.goto(LIGHTDATA_URL)
-                page.get_by_role("textbox", name="Username").fill(usuario)
-                page.get_by_role("textbox", name="Password").fill(clave)
-                page.get_by_text("Ingresar").click()
-                try:
-                    page.get_by_role("button", name="OK").click(timeout=5000)
-                except PlaywrightTimeoutError:
-                    pass
-                page.get_by_role("link", name="local_shipping Envios").wait_for()
-
-                actualizaciones = []
-                no_encontrados = []
-                for i, (id_interno, tracking) in enumerate(candidatos.items(), start=1):
-                    resultado = consultar_tracking(page, tracking, id_interno)
-                    if resultado is None:
-                        no_encontrados.append(tracking)
-                        continue
-                    fila, tiene_logistica = resultado
-                    actualizacion = {
-                        "id_interno": id_interno,
-                        "logistica_inversa_real": tiene_logistica,
-                        # Pedido 2026-12-10: "estado" ya NO se manda acá --
-                        # reconciliar_estado_fecha_estado.py (Excel de 7
-                        # días, 1 vez por día) cubre estado/fecha_estado
-                        # para TODO envío, no solo los de Fallidos. El RPC
-                        # (actualizar_envio_lightdata_vivo_lote) ya protege
-                        # "estado" con coalesce, así que no mandarlo no lo
-                        # pisa -- deja el valor que puso ese reconciliador.
-                        "estado_ml": texto_o_none(fila.get("estadoml")),
-                        "did_cliente": entero_o_none(fila.get("didCliente")),
-                    }
-                    # Bug real 2026-12-21: mismo bug que en
-                    # vincular_choferes_envios.py -- al desasignarse en
-                    # Lightdata (didcadete vacío/0) esta columna no se
-                    # mandaba, y el RPC nunca podía limpiar un chofer ya
-                    # asignado (caso real: tracking 48693581006, "Depósito
-                    # Depósito" en nuestro sistema con Lightdata ya
-                    # desasignado desde el día anterior). 0 es el sentinel
-                    # que el RPC (ver migración 2026-12-21) traduce a NULL.
-                    didcadete = fila.get("didcadete")
-                    actualizacion["chofer_lightdata_id"] = int(float(didcadete)) if didcadete and str(didcadete) != "0" else 0
-                    actualizaciones.append(actualizacion)
-                    if i % 25 == 0:
-                        print(f"  consultados {i}/{len(candidatos)}")
-                return actualizaciones, no_encontrados
-            finally:
-                context.close()
-                browser.close()
-
-    print("Consultando Lightdata, un tracking a la vez (puede tardar varios minutos)...")
     inicio = time.monotonic()
-    actualizaciones, no_encontrados = con_reintentos(hacer_login_y_consultar)
-    print(f"Listo en {time.monotonic() - inicio:.1f}s. {len(actualizaciones)} actualizaciones,"
-          f" {len(no_encontrados)} no encontrados en Lightdata (de baja/eliminados, probablemente).")
+    ruta = con_reintentos(lambda: descargar_rango(usuario, clave, fecha_desde, hoy))
+    filas_por_id = leer_filas_excel_fallidos(ruta)
+    print(f"Excel descargado y leído en {time.monotonic() - inicio:.1f}s. {len(filas_por_id)} filas con ID (Interno).")
+
+    mapa_nombres, ambiguos = construir_mapa_nombre_a_lightdata_id(sb)
+    if ambiguos:
+        print(f"  {len(ambiguos)} nombre/s de repartidor ambiguo/s (homónimos) -- esos casos no tocan el chofer ya guardado.")
+
+    actualizaciones = []
+    no_encontrados = []
+    sin_match_chofer = []
+    for id_interno, info in candidatos.items():
+        fila = filas_por_id.get(id_interno)
+        if fila is None:
+            no_encontrados.append(info["tracking"])
+            continue
+        actualizacion = {
+            "id_interno": id_interno,
+            "logistica_inversa_real": _tiene_logistica_inversa_real(fila.get("logistica_inversa")),
+            "estado_ml": None,  # no viene en el Excel -- el RPC lo conserva (coalesce)
+            "did_cliente": None,
+        }
+        cadete = fila.get("cadete")
+        if not cadete:
+            # Bug real 2026-12-21: al desasignarse en Lightdata esta
+            # columna viene vacía -- 0 es el sentinel que el RPC traduce a
+            # NULL (nunca mandar None acá, eso significa "no tocar").
+            actualizacion["chofer_lightdata_id"] = 0
+        else:
+            lid = mapa_nombres.get(_normalizar_para_match(cadete))
+            if lid is not None:
+                actualizacion["chofer_lightdata_id"] = lid
+            else:
+                actualizacion["chofer_lightdata_id"] = None  # ambiguo o sin match -- no tocar
+                sin_match_chofer.append((info["tracking"], cadete))
+        actualizaciones.append(actualizacion)
+
+    print(f"{len(actualizaciones)} actualizaciones, {len(no_encontrados)} no encontrados en el Excel"
+          f" (de baja/eliminados, probablemente), {len(sin_match_chofer)} con nombre de repartidor sin match.")
     if no_encontrados:
         print("  No encontrados:", ", ".join(no_encontrados[:20]))
+    if sin_match_chofer:
+        print("  Sin match de repartidor:", ", ".join(f"{t} ({c})" for t, c in sin_match_chofer[:20]))
 
     if dry_run:
         print("(--dry-run: no se escribió nada en Supabase)")
