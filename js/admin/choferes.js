@@ -6,7 +6,7 @@ import { sb } from "../core/supabase.js";
 import { tituloNombre, tituloTexto } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { crearComboGenerico, crearPopoverGenerico, crearMultiSelectGenerico } from "../ui/combos.js";
-import { abmVehiculos, abmZonas } from "./abm-simple.js";
+import { abmVehiculos, abmZonas, abmCordones, abmTamanosPaquete } from "./abm-simple.js";
 import { abmTurnos } from "./abm-turnos.js";
 import { abmLocalidades } from "./abm-localidades.js";
 import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendientes-config.js";
@@ -180,58 +180,13 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
         <td>${f.asiste_sabado ? "Sí" : "No"}</td>
         <td class="col-opciones">
           <span class="opciones-fila">
-            <button type="button" class="btn-icono-chico ver" data-id="${f.id}" title="Ver detalle"><i data-lucide="eye"></i></button>
             <button type="button" class="btn-icono-chico editar" data-id="${f.id}" title="Editar"><i data-lucide="pencil"></i></button>
-            <button type="button" class="btn-icono-chico borrar" data-id="${f.id}" title="Borrar"><i data-lucide="trash-2"></i></button>
           </span>
         </td>
       </tr>
     `).join("");
     lucide.createIcons();
   }
-
-  function abrirDetalleChofer(id){
-    const f = adminChoferesData.find(x => x.id === id);
-    if(!f) return;
-    document.getElementById("modal-detalle-repartidor-titulo").textContent = `Detalle — ${tituloNombre(f.nombre)}`;
-    // { icono, label, valor, span } — span para los campos de texto largo
-    // (Localidades/Observaciones), que no entran bien en una columna de 3.
-    const campos = [
-      { icono: "hash", label: "ID Lightdata", valor: f.lightdata_id ?? "—" },
-      { icono: "at-sign", label: "Usuario (Lightdata)", valor: adminChoferesLightdataUsuarios[f.lightdata_id] || "—" },
-      { icono: "car", label: "Vehículo", valor: f.tipo_vehiculo ? tituloTexto(f.tipo_vehiculo) : "—" },
-      { icono: "repeat", label: "Es backup", valor: f.es_backup ? "Sí" : "No" },
-      { icono: "check-circle-2", label: "Activo", valor: f.activo ? "Sí" : "No" },
-      { icono: "calendar", label: "Asiste sábado", valor: f.asiste_sabado ? "Sí" : "No" },
-      { icono: "alert-triangle", label: "Pendiente de completar", valor: f.pendiente_completar ? "Sí" : "No" },
-      {
-        icono: "clock", label: "Turnos (turno — zona — localidades)",
-        valor: turnosDe(f.id).length
-          ? turnosDe(f.id).map(t => `${t.turno} — ${t.zona ? tituloTexto(t.zona) : "sin zona"} — ${t.localidades ? tituloTexto(t.localidades) : "sin localidades"}`).join("<br>")
-          : "Sin turnos cargados",
-        span: true,
-      },
-      { icono: "sticky-note", label: "Observaciones", valor: f.observaciones || "—", span: true },
-    ];
-    document.getElementById("modal-detalle-repartidor-cuerpo").innerHTML = `
-      <div class="grid-detalle-compacto">
-        ${campos.map(c => `
-          <div class="campo-detalle${c.span ? " campo-span-completo" : ""}">
-            <span class="campo-detalle-label"><i data-lucide="${c.icono}"></i>${c.label}</span>
-            <span class="campo-detalle-valor">${c.valor}</span>
-          </div>
-        `).join("")}
-      </div>
-    `;
-    lucide.createIcons();
-    document.getElementById("modal-detalle-repartidor").hidden = false;
-  }
-  document.getElementById("modal-detalle-repartidor-cerrar").addEventListener("click", ()=>{
-    document.getElementById("modal-detalle-repartidor").hidden = true;
-  });
-  document.getElementById("modal-detalle-repartidor").addEventListener("click", (e)=>{
-    if(e.target.id === "modal-detalle-repartidor") document.getElementById("modal-detalle-repartidor").hidden = true;
-  });
 
   document.getElementById("btn-ver-solo-pendientes").addEventListener("click", (e)=>{
     adminChoferesSoloPendientes = !adminChoferesSoloPendientes;
@@ -289,6 +244,96 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     crearComboGenerico("modal-chofer-turno-turno", (valor)=>{ document.getElementById("modal-chofer-turno-turno").dataset.valorActual = valor; });
     crearComboGenerico("modal-chofer-turno-zona", (valor)=>{ document.getElementById("modal-chofer-turno-zona").dataset.valorActual = valor; });
     crearMultiSelectGenerico("modal-chofer-turno-localidades");
+
+    inicializarTablaPreciosModalChofer();
+  }
+
+  // ----- Precios (Liquidación Repartidores): matriz Tamaño x Cordón -----
+  // Mismo criterio que Turnos: se arma en un array local
+  // (preciosModalChofer, nunca toca la base directamente) y recién se
+  // escribe al tocar "Guardar" -- acá además se conserva historial (cada
+  // cambio de precio desactiva la matriz vieja -activo=false,
+  // vigente_hasta=now()- e inserta una matriz nueva, en vez de pisar los
+  // precios existentes), igual que precios_cliente.
+  let cordonesModalPrecios = []; // [{valor:id, texto:nombre}]
+  let tamanosModalPrecios = [];
+  let preciosRepartidorIdOriginal = null; // precios_repartidor.id activo al abrir el modal (null si no tenía)
+  let preciosModalChofer = {}; // "tamanoId_cordonId" -> precio (number)
+
+  function inicializarTablaPreciosModalChofer(){
+    cordonesModalPrecios = abmCordones.obtenerActivosConId();
+    tamanosModalPrecios = abmTamanosPaquete.obtenerActivosConId();
+    const thead = document.querySelector("#modal-chofer-seccion-precios thead tr");
+    thead.innerHTML = `<th>Tamaño \\ Cordón</th>` + cordonesModalPrecios.map(c => `<th>${tituloTexto(c.texto)}</th>`).join("");
+    renderTablaPreciosModalChofer();
+  }
+
+  function renderTablaPreciosModalChofer(){
+    const tbody = document.getElementById("tabla-precios-modal-chofer");
+    if(!tamanosModalPrecios.length || !cordonesModalPrecios.length){
+      tbody.innerHTML = `<tr><td class="sin-datos">Cargá Cordones y Tamaños de paquete en Configuración antes de cargar precios.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = tamanosModalPrecios.map(t => `
+      <tr>
+        <td>${tituloTexto(t.texto)}</td>
+        ${cordonesModalPrecios.map(c => `
+          <td><input type="number" class="cel-input input-precio-chofer" min="0" step="1" data-tamano-id="${t.valor}" data-cordon-id="${c.valor}" value="${preciosModalChofer[`${t.valor}_${c.valor}`] ?? ""}" /></td>
+        `).join("")}
+      </tr>
+    `).join("");
+  }
+
+  async function cargarPreciosModalChofer(choferId){
+    preciosRepartidorIdOriginal = null;
+    preciosModalChofer = {};
+    if(choferId == null) return;
+    const { data: precio, error } = await sb.from("precios_repartidor").select("id").eq("chofer_id", choferId).eq("activo", true).maybeSingle();
+    if(error){ console.error("Error cargando precios_repartidor:", error); return; }
+    if(!precio) return;
+    preciosRepartidorIdOriginal = precio.id;
+    const { data: filas, error: errorFilas } = await sb.from("precios_repartidor_envio").select("tamano_paquete_id,cordon_id,precio").eq("precios_repartidor_id", precio.id);
+    if(errorFilas){ console.error("Error cargando precios_repartidor_envio:", errorFilas); return; }
+    for(const f of (filas || [])) preciosModalChofer[`${f.tamano_paquete_id}_${f.cordon_id}`] = f.precio;
+  }
+
+  function leerPreciosModalChofer(){
+    const mapa = {};
+    document.querySelectorAll("#tabla-precios-modal-chofer .input-precio-chofer").forEach(inp => {
+      const valor = Number(inp.value);
+      mapa[`${inp.dataset.tamanoId}_${inp.dataset.cordonId}`] = Number.isFinite(valor) ? valor : 0;
+    });
+    return mapa;
+  }
+
+  function mapasDePreciosIguales(a, b){
+    const claves = new Set([...Object.keys(a), ...Object.keys(b)]);
+    return [...claves].every(k => (a[k] || 0) === (b[k] || 0));
+  }
+
+  // Si hay algún cambio, archiva la matriz anterior (si había) y crea una
+  // nueva activa -- conserva historial, nunca pisa precios_repartidor_envio
+  // existente.
+  async function guardarPreciosModalChofer(choferId){
+    const nuevos = leerPreciosModalChofer();
+    if(mapasDePreciosIguales(nuevos, preciosModalChofer)) return { error: null };
+    if(preciosRepartidorIdOriginal != null){
+      const { error } = await sb.from("precios_repartidor").update({ activo: false, vigente_hasta: new Date().toISOString() }).eq("id", preciosRepartidorIdOriginal);
+      if(error) return { error };
+    }
+    const { data: nuevoPrecio, error: errorInsert } = await sb.from("precios_repartidor").insert({ chofer_id: choferId, activo: true, vigente_desde: new Date().toISOString() }).select().single();
+    if(errorInsert) return { error: errorInsert };
+    const payload = Object.entries(nuevos)
+      .filter(([, precio]) => precio > 0)
+      .map(([clave, precio]) => {
+        const [tamanoId, cordonId] = clave.split("_").map(Number);
+        return { precios_repartidor_id: nuevoPrecio.id, tamano_paquete_id: tamanoId, cordon_id: cordonId, precio };
+      });
+    if(payload.length){
+      const { error: errorEnvio } = await sb.from("precios_repartidor_envio").insert(payload);
+      if(errorEnvio) return { error: errorEnvio };
+    }
+    return { error: null };
   }
 
   function fijarValorCombo(contId, valor, textoVacio){
@@ -306,6 +351,14 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     cont.dataset.valorActual = [...seleccionados].join(", ");
     cont.querySelector(".combo-filtro-btn").textContent = seleccionados.size ? [...seleccionados].join(", ") : "Elegir…";
   }
+
+  function cambiarTabChofer(tab){
+    document.querySelectorAll(".tab-modal-chofer").forEach(b => b.classList.toggle("activo", b.dataset.tab === tab));
+    document.querySelectorAll(".tab-cuerpo-chofer").forEach(d => { d.hidden = d.dataset.tabCuerpo !== tab; });
+  }
+  document.querySelectorAll(".tab-modal-chofer").forEach(btn => {
+    btn.addEventListener("click", () => cambiarTabChofer(btn.dataset.tab));
+  });
 
   function resetearFormularioTurno(){
     turnoEditandoIndex = null;
@@ -368,7 +421,8 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   }
   document.getElementById("modal-chofer-telefono").addEventListener("input", actualizarPreviewTelefonoModalChofer);
 
-  function abrirModalChofer(fila){
+  async function abrirModalChofer(fila){
+    cambiarTabChofer("detalle");
     choferModalId = fila ? fila.id : null;
     // Copias propias (nunca el array cacheado directo) -- así "Cancelar"
     // no deja ningún rastro de lo que se haya tocado en esta sesión del modal.
@@ -390,6 +444,9 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     // tiene chofer_id, pero eso no importa acá (ver comentario arriba de
     // turnosModalChofer): recién se escribe a la base al tocar "Guardar".
     renderTurnosModalChofer();
+
+    await cargarPreciosModalChofer(choferModalId);
+    renderTablaPreciosModalChofer();
 
     document.getElementById("modal-chofer").hidden = false;
   }
@@ -468,6 +525,9 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
         else adminChoferesTurnos[data.id] = turnosInsertados;
       }
 
+      const { error: errorPrecios } = await guardarPreciosModalChofer(data.id);
+      if(errorPrecios){ console.error(errorPrecios); await mostrarAviso("El repartidor se creó, pero no se pudieron guardar sus precios -- cargalos editándolo."); }
+
       document.getElementById("modal-chofer").hidden = true;
       renderAdminChoferes();
       return;
@@ -487,6 +547,9 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     const { data: turnosFinales, error: errorTurnos } = await sincronizarTurnos(choferModalId, turnosModalChofer, turnosOriginalesModalChofer);
     if(errorTurnos){ console.error(errorTurnos); await mostrarAviso("Se guardaron los datos del repartidor, pero no todos los cambios de turnos -- revisalos de nuevo."); }
     else adminChoferesTurnos[choferModalId] = turnosFinales;
+
+    const { error: errorPrecios } = await guardarPreciosModalChofer(choferModalId);
+    if(errorPrecios){ console.error(errorPrecios); await mostrarAviso("Se guardaron los datos del repartidor, pero no los precios -- revisalos de nuevo."); }
 
     document.getElementById("modal-chofer").hidden = true;
     renderAdminChoferes();
@@ -547,24 +610,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     }
   });
 
-  document.getElementById("tabla-admin-choferes").addEventListener("click", async (e)=>{
-    const btnVer = e.target.closest(".btn-icono-chico.ver");
+  document.getElementById("tabla-admin-choferes").addEventListener("click", (e)=>{
     const btnEditar = e.target.closest(".btn-icono-chico.editar");
-    const btnBorrar = e.target.closest(".btn-icono-chico.borrar");
-    if(btnVer){
-      abrirDetalleChofer(Number(btnVer.dataset.id));
-    }
-    if(btnEditar){
-      abrirModalChofer(adminChoferesData.find(f => f.id === Number(btnEditar.dataset.id)));
-    }
-    if(btnBorrar){
-      const id = Number(btnBorrar.dataset.id);
-      if(!(await mostrarConfirmacion("¿Borrar este repartidor del roster? No se puede deshacer."))) return;
-      const { error } = await sb.from("choferes_roster").delete().eq("id", id);
-      if(error){ await mostrarAviso("No se pudo borrar."); return; }
-      adminChoferesData = adminChoferesData.filter(f => f.id !== id);
-      delete adminChoferesTurnos[id]; // los hijos ya se borraron solos en la base (on delete cascade)
-      renderAdminChoferes();
-      actualizarAvisoChoferesPendientes();
-    }
+    if(btnEditar) abrirModalChofer(adminChoferesData.find(f => f.id === Number(btnEditar.dataset.id)));
   });

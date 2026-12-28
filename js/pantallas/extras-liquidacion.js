@@ -6,7 +6,6 @@ import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { crearComboGenerico, agregarOpcionesCombo } from "../ui/combos.js";
 import { catalogos, nombreCliente } from "../core/catalogos.js";
 import { fechaART, lunesDeSemana } from "../core/fechas.js";
-import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
   // ===================== Extras y Descuentos (Clientes/Repartidores) =====================
   // Puerto conceptual de la columna "detalle de descuentos" que armaba a
   // mano la planilla vieja (Generar liquidacion.txt: rangoDetalleDescuentos
@@ -38,15 +37,13 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
   function campoEntidadPara(modo){ return modo === "cliente" ? "did_cliente" : "chofer_id"; }
   function selectExtrasPara(modo){
     return modo === "cliente"
-      ? "*,lightdata_clientes(nombre_fantasia,codigo),parametros_tipos_extra(nombre,requiere_envio,signo),envios(tracking,id_venta_ml)"
-      : "*,choferes_roster(nombre),parametros_tipos_extra(nombre,requiere_envio,signo),envios(tracking,id_venta_ml)";
+      ? "*,lightdata_clientes(nombre_fantasia,codigo)"
+      : "*,choferes_roster(nombre)";
   }
   function entidadDeExtra(f, modo){
     const c = modo === "cliente" ? f.lightdata_clientes : f.choferes_roster;
     return Array.isArray(c) ? c[0] : c;
   }
-  function tipoDeExtra(f){ const t = f.parametros_tipos_extra; return Array.isArray(t) ? t[0] : t; }
-  function envioDeExtra(f){ const e = f.envios; return Array.isArray(e) ? e[0] : e; }
   function labelEntidadExtra(f, modo){
     const e = entidadDeExtra(f, modo);
     if(!e) return "—";
@@ -74,7 +71,6 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
     });
     crearComboGenerico("combo-extra-liquidacion-signo", (valor)=>{
       document.getElementById("combo-extra-liquidacion-signo").dataset.valorActual = valor;
-      repoblarComboConceptoExtra();
     });
   }
 
@@ -88,7 +84,7 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
     async function inicializar(){
       if(cargado) return;
       cargado = true;
-      await Promise.all([asegurarCombosModalExtra(), abmTiposExtra.cargar()]);
+      await asegurarCombosModalExtra();
 
       document.getElementById(`extras-liquidacion-desde-${sufijo}`).value = state.desde;
       document.getElementById(`extras-liquidacion-hasta-${sufijo}`).value = state.hasta;
@@ -116,28 +112,21 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
       const b = state.busqueda;
       let filas = state.filas;
       if(b) filas = filas.filter(f => {
-        const tipo = tipoDeExtra(f);
         return labelEntidadExtra(f, modo).toLowerCase().includes(b)
-          || (tipo && tipo.nombre.toLowerCase().includes(b))
-          || (f.observaciones || "").toLowerCase().includes(b)
-          || (f.direccion || "").toLowerCase().includes(b);
+          || (f.observaciones || "").toLowerCase().includes(b);
       });
       const tbody = document.getElementById(`tabla-extras-liquidacion-${sufijo}`);
       if(!filas.length){
-        tbody.innerHTML = `<tr><td colspan="8" class="sin-datos">Sin extras/descuentos para este filtro.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">Sin extras/descuentos para este filtro.</td></tr>`;
         return;
       }
       tbody.innerHTML = filas.map(f => {
-        const tipo = tipoDeExtra(f);
-        const envio = envioDeExtra(f);
-        const signoLabel = tipo ? (tipo.signo === "descuento" ? "Descuento" : "Adicional") : "—";
+        const signoLabel = f.signo === "descuento" ? "Descuento" : "Adicional";
         return `
         <tr data-id="${f.id}">
           <td>${formatearFecha(f.fecha)}</td>
           <td>${labelEntidadExtra(f, modo)}</td>
           <td>${signoLabel}</td>
-          <td>${tipo ? tipo.nombre : "—"}</td>
-          <td>${envio ? (envio.tracking || envio.id_venta_ml) : (f.direccion || "—")}</td>
           <td>${formatearMoneda(f.importe)}</td>
           <td class="celda-texto-solo">${f.observaciones || "—"}</td>
           <td class="col-opciones">
@@ -182,40 +171,6 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
   let extraLiquidacionEditandoId = null;
   let extraLiquidacionOnGuardado = null; // callback(filaGuardada) de la pantalla que abrió el modal
 
-  // Repuebla el combo de Concepto según Signo elegido + modo activo
-  // (Cliente/Repartidor). BUG REAL 2026-11-24: antes esto solo vaciaba el
-  // <ul> y volvía a llamar crearComboGenerico() sobre el MISMO <button>
-  // persistente — cada llamada agrega un listener de click nuevo sobre
-  // ese botón sin sacar los anteriores, así que después de 2 cambios de
-  // Signo el botón tenía 2 listeners: el primero abre la lista, el
-  // segundo la vuelve a cerrar en la misma tacada de clicks (paridad
-  // par = "no abre nada"; con 3 listeners sí abre, de ahí que "clickeando
-  // Tipo de nuevo" lo arreglara). Fix: reconstruir el contenedor
-  // (`.combo-filtro` entero, botón incluido) con innerHTML en cada
-  // cambio, igual que el combo de período de Liquidación Clientes — los
-  // nodos viejos (con sus listeners) quedan descartados en vez de
-  // reutilizados.
-  function repoblarComboConceptoExtra(){
-    const cont = document.getElementById("combo-extra-liquidacion-tipo");
-    const signo = document.getElementById("combo-extra-liquidacion-signo").dataset.valorActual;
-    if(!signo){
-      cont.innerHTML = `<button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false" disabled>Elegí primero el tipo…</button><ul class="combo-filtro-lista" role="listbox" hidden></ul>`;
-      cont.dataset.valorActual = "";
-      return;
-    }
-    const opciones = (abmTiposExtra.obtenerActivosConId(extraLiquidacionModoActivo) || []).filter(t => t.signo === signo);
-    cont.innerHTML = `
-      <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegir…</button>
-      <ul class="combo-filtro-lista" role="listbox" hidden>
-        ${opciones.map(o => `<li data-valor="${o.valor}">${o.texto}</li>`).join("")}
-      </ul>
-    `;
-    cont.dataset.valorActual = "";
-    crearComboGenerico("combo-extra-liquidacion-tipo", (valor)=>{
-      document.getElementById("combo-extra-liquidacion-tipo").dataset.valorActual = valor;
-    });
-  }
-
   function abrirModalExtraLiquidacionCompartido(modo, fila){
     extraLiquidacionEditandoId = fila ? fila.id : null;
     const esCliente = modo === "cliente";
@@ -244,20 +199,11 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
       comboRep.querySelectorAll("li").forEach(li => li.setAttribute("aria-selected", String(li.dataset.valor === String(repActual))));
     }
 
-    const tipoFila = fila ? tipoDeExtra(fila) : null;
-    const signoActual = tipoFila ? tipoFila.signo : "";
+    const signoActual = fila ? (fila.signo || "") : "";
     const comboSigno = document.getElementById("combo-extra-liquidacion-signo");
     comboSigno.dataset.valorActual = signoActual;
     comboSigno.querySelector(".combo-filtro-btn").textContent = signoActual === "descuento" ? "Descuento (-)" : (signoActual === "adicional" ? "Adicional (+)" : "Elegir…");
     comboSigno.querySelectorAll("li").forEach(li => li.setAttribute("aria-selected", String(li.dataset.valor === signoActual)));
-    repoblarComboConceptoExtra();
-
-    const comboTipo = document.getElementById("combo-extra-liquidacion-tipo");
-    const tipoActual = fila ? fila.tipo_extra_id : "";
-    comboTipo.dataset.valorActual = tipoActual;
-    const tipoObj = (abmTiposExtra.obtenerActivosConId(modo) || []).find(t => String(t.valor) === String(tipoActual));
-    if(tipoObj) comboTipo.querySelector(".combo-filtro-btn").textContent = tipoObj.texto;
-    comboTipo.querySelectorAll("li").forEach(li => li.setAttribute("aria-selected", String(li.dataset.valor === String(tipoActual))));
 
     document.getElementById("modal-extra-liquidacion").hidden = false;
   }
@@ -268,8 +214,17 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
   document.getElementById("modal-extra-liquidacion-cerrar").addEventListener("click", ()=>{
     document.getElementById("modal-extra-liquidacion").hidden = true;
   });
+  // Pedido 2026-12-28: si el usuario selecciona texto de un campo (ej.
+  // Observaciones) y suelta el clic fuera del modal, el navegador dispara
+  // el "click" con target = el overlay (mousedown adentro, mouseup afuera)
+  // y el modal se cerraba solo, perdiendo lo cargado. Se cierra solo si el
+  // click completo (mousedown Y mouseup) ocurrió sobre el overlay mismo.
+  let mousedownEnOverlayExtra = false;
+  document.getElementById("modal-extra-liquidacion").addEventListener("mousedown", (e)=>{
+    mousedownEnOverlayExtra = e.target.id === "modal-extra-liquidacion";
+  });
   document.getElementById("modal-extra-liquidacion").addEventListener("click", (e)=>{
-    if(e.target.id === "modal-extra-liquidacion") document.getElementById("modal-extra-liquidacion").hidden = true;
+    if(mousedownEnOverlayExtra && e.target.id === "modal-extra-liquidacion") document.getElementById("modal-extra-liquidacion").hidden = true;
   });
   document.getElementById("modal-extra-liquidacion-guardar").addEventListener("click", async ()=>{
     const modo = extraLiquidacionModoActivo;
@@ -277,11 +232,17 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
     const entidadId = esCliente
       ? Number(document.getElementById("combo-extra-liquidacion-cliente").dataset.valorActual) || null
       : Number(document.getElementById("combo-extra-liquidacion-repartidor").dataset.valorActual) || null;
-    const tipoId = Number(document.getElementById("combo-extra-liquidacion-tipo").dataset.valorActual) || null;
+    // Pedido 2026-12-28 (2da vuelta): Concepto se saca del todo -- el
+    // modal queda solo con Fecha, Cliente/Repartidor, Tipo (signo),
+    // Importe y Observaciones. El signo (Adicional/Descuento) ya alcanza
+    // para calcular los totales (ver migración
+    // 2026-12-29e_signo_libre_extras_liquidacion.sql); tipo_extra_id
+    // queda siempre null para todo lo que se cargue desde acá.
+    const signo = document.getElementById("combo-extra-liquidacion-signo").dataset.valorActual || null;
     const fecha = document.getElementById("extra-liquidacion-fecha").value;
     const importe = parsearMoneda(document.getElementById("extra-liquidacion-importe").value);
 
-    if(!entidadId || !tipoId || !fecha || importe == null){
+    if(!entidadId || !signo || !fecha || importe == null){
       await mostrarAviso(`Completá fecha, ${esCliente ? "cliente" : "repartidor"}, tipo e importe.`);
       return;
     }
@@ -291,7 +252,7 @@ import { abmTiposExtra } from "../admin/abm-tipos-extra.js";
     // null a la fuerza) para no pisar el dato histórico de una fila
     // vieja que sí los tenía cargados, si se la edita desde acá.
     const payload = {
-      fecha, [campoEntidadPara(modo)]: entidadId, tipo_extra_id: tipoId, importe,
+      fecha, [campoEntidadPara(modo)]: entidadId, tipo_extra_id: null, signo, importe,
       observaciones: document.getElementById("extra-liquidacion-observaciones").value.trim() || null,
     };
 

@@ -67,7 +67,8 @@ PANTALLAS = [
     ("fallidos", ['.nav-group-label[data-grupo="fallidos-cambios"]', "[data-vista='fallidos']"]),
     ("seguimiento-ruta", ['.nav-group-label[data-grupo="repartidores"]', "[data-vista='repa-ruta']"]),
     ("asistencia", ['.nav-group-label[data-grupo="repartidores"]', "[data-vista='repa-asistencia']"]),
-    ("liquidacion-clientes", ['.nav-group-label[data-grupo="liquidaciones"]', "[data-vista='liquidacion-clientes']"]),
+    ("liquidacion-clientes", ['.nav-group-label[data-grupo="liquidacion-clientes"]', "[data-vista='liquidacion-clientes']"]),
+    ("liquidacion-repartidores", ['.nav-group-label[data-grupo="liquidacion-repartidores"]', "[data-vista='liquidacion-repartidores']"]),
 ]
 
 

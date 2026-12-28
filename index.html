@@ -15,6 +15,8 @@
 <!-- Pedido 2026-11-25: PDF de Liquidación (vista previa + descarga), ver js/ui/liquidacion-vista.js -->
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
+<!-- Pedido 2026-12-29: "Descargar todos (PDF)" de Liquidación Repartidores arma un .zip con un PDF por repartidor (se mandan por WhatsApp uno por uno, no sirve un PDF combinado) -->
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <!-- Pedido 2026-12-16: mapa de pines en Colectas · Seguimiento, ver js/pantallas/colectas-seguimiento.js -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -632,6 +634,7 @@
   .tabla-tarjeta-resumen th.col-num, .tabla-tarjeta-resumen td.col-num{text-align:right;}
   .tabla-tarjeta-resumen tr.fila-sin-movimiento{color:#bbb;}
   .tabla-tarjeta-resumen td.monto-negativo{color:#b42318;}
+  #liq-rep-tabla-detalle td.monto-negativo{color:#b42318;}
   /* Liquidación Consolidada (pedido 2026-11-26, 5ta vuelta): celdas que
      "no corresponden" (ej. precio/diferencia de referencia en la fila de
      la propia cuenta principal) muestran un guión apagado — nunca $0,00
@@ -857,6 +860,14 @@
   }
   @media (min-width: 2300px){
     .modal-card{ max-width: 1500px; }
+  }
+  .barra-progreso-track{
+    width:100%; height:10px; border-radius:20px; background:var(--fondo);
+    border:1px solid var(--borde); overflow:hidden; margin:14px 0 4px;
+  }
+  .barra-progreso-fill{
+    height:100%; background:var(--dorado); border-radius:20px;
+    transition:width .2s ease;
   }
   #tooltipFlotante{
     position:fixed; z-index:9999; background:#1a1710; color:#fff; font-size:12px;
@@ -1240,12 +1251,23 @@
   }
   .kpi-vista-fallidos .label svg{width:13px; height:13px;}
   .kpi-vista-fallidos .combo-filtro{margin-top:2px;}
+  /* Pedido 2026-12-30: cuántos clientes/repartidores tiene el período de
+     liquidación en pantalla, sin tener que contar filas a mano -- se ubica
+     justo antes de los botones de acción (que ya empujan con
+     margin-left:auto), nunca reemplaza el chip de "Estado" de cada fila. */
+  .total-liquidacion-grilla{font-size:13px; color:#666; white-space:nowrap; flex-shrink:0;}
   .acciones-icono{display:flex; gap:4px;}
   .acciones-icono .btn-icono-chico{
     border:1px solid var(--borde); border-radius:8px; padding:8px;
     height:36px; box-sizing:border-box; display:flex; align-items:center; justify-content:center;
   }
   .acciones-icono .btn-icono-chico svg{width:16px; height:16px;}
+  /* Pedido 2026-12-28: los íconos de acción (Liquidar todos, Descargar
+     todos, Adicionales) en blanco se confundían con botones inertes --
+     fondo dorado para que se note que son botones de acción, igual
+     criterio que .btn-filtrar.btn-dorado (ver "Agregar"). */
+  .acciones-icono .btn-icono-chico.btn-dorado{background:var(--dorado); border-color:var(--dorado); color:var(--negro);}
+  .acciones-icono .btn-icono-chico.btn-dorado:hover{background:#e0a705; color:var(--negro);}
   .panel-columnas{display:flex; flex-direction:column; gap:2px; max-height:280px; overflow-y:auto; min-width:190px;}
   /* El multiselect de un campo del modal (p.ej. "Localidades") tiene que
      ocupar el mismo ancho que el campo, no el ancho fijo/angosto del
@@ -1350,11 +1372,12 @@
 
   /* ===================== Picking Tamaños ===================== */
   .modal-escaneo-picking-card{max-width:480px;}
-  /* Pedido 2026-11-23 (consolidado 2026-12-09): el modal de Extras/
-     Descuentos (campos a medida: combos anidados Signo->Concepto,
-     buscador de envío, no pasa por abrirModalAbm) reutiliza la MISMA
-     grilla compartida .modal-abm-grid (ver arriba) en vez de una propia
-     -- antes duplicaba la regla acá con su propia clase ".campos-grid". */
+  /* Pedido 2026-11-23 (consolidado 2026-12-09, Concepto sacado 2026-12-28):
+     el modal de Extras/Descuentos (campos a medida: Fecha, Cliente/
+     Repartidor, Signo, Importe, Observaciones, no pasa por abrirModalAbm)
+     reutiliza la MISMA grilla compartida .modal-abm-grid (ver arriba) en
+     vez de una propia -- antes duplicaba la regla acá con su propia clase
+     ".campos-grid". */
   .input-picking-tamanos{
     width:100%; font-size:16px; padding:14px; text-align:center; box-sizing:border-box;
     border:2px solid var(--dorado); border-radius:8px; font-family:inherit; color:var(--negro);
@@ -1377,6 +1400,9 @@
   .tab-modal-cliente{background:none; border:none; border-bottom:3px solid transparent; margin-bottom:-1px; padding:8px 14px; font-size:14px; font-weight:600; color:#777; cursor:pointer; border-radius:6px 6px 0 0; transition:color .15s, background-color .15s;}
   .tab-modal-cliente:hover{color:var(--negro); background:rgba(0,0,0,.03);}
   .tab-modal-cliente.activo{color:var(--negro); border-bottom-color:var(--dorado); background:rgba(245,177,6,.08);}
+  .tab-modal-chofer{background:none; border:none; border-bottom:3px solid transparent; margin-bottom:-1px; padding:8px 14px; font-size:14px; font-weight:600; color:#777; cursor:pointer; border-radius:6px 6px 0 0; transition:color .15s, background-color .15s;}
+  .tab-modal-chofer:hover{color:var(--negro); background:rgba(0,0,0,.03);}
+  .tab-modal-chofer.activo{color:var(--negro); border-bottom-color:var(--dorado); background:rgba(245,177,6,.08);}
   .modal-abm-label{display:flex; flex-direction:column; gap:5px; font-size:13px; font-weight:600; color:#555;}
   .modal-abm-label .label-con-icono, .modal-abm-check .label-con-icono{display:inline-flex; align-items:center; gap:6px;}
   /* Regla general (pedido 2026-12-18, "en todo el sistema"): un campo de
@@ -1408,6 +1434,14 @@
   .fila-precios-cabecera > .modal-abm-label{display:contents;}
   .fila-precios-cabecera .texto-label-precios{display:flex; align-items:flex-end;}
   .modal-abm-label .label-con-icono svg, .modal-abm-check .label-con-icono svg{width:14px; height:14px; color:#999; flex-shrink:0;}
+  /* Pedido 2026-12-28: #modal-extra-liquidacion solo tiene 2 campos reales
+     por fila (Fecha+Cliente/Repartidor, Tipo+Importe -- Cliente y
+     Repartidor nunca se muestran juntos, uno queda hidden según el modo) --
+     con la grilla genérica de 3 columnas quedaba SIEMPRE una 3ra columna
+     vacía de hueco muerto a la derecha de cada fila ("espacios en blanco
+     excesivos"). 2 columnas acá, scoped por id para no tocar el resto de
+     modales que sí usan las 3 columnas completas. */
+  #modal-extra-liquidacion .modal-abm-grid{grid-template-columns:repeat(2, 1fr) !important;}
   .modal-abm-check{display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; color:#555;}
   /* Modal ABM en grilla (pedido 2026-11-19, opt-in vía opciones.grid de
      abrirModalAbm) — el contenedor y la tarjeta usan estilo inline por
@@ -1670,8 +1704,8 @@
         </button>
       </div>
       <div class="nav-group">
-        <div class="nav-group-label" data-grupo="liquidaciones">
-          <i data-lucide="receipt"></i><span class="texto">Liquidaciones</span>
+        <div class="nav-group-label" data-grupo="liquidacion-clientes">
+          <i data-lucide="building-2"></i><span class="texto">Liquidación Clientes</span>
           <i data-lucide="chevron-down" class="chevron"></i>
         </div>
         <!-- Pedido 2026-11-25: "Mis Liquidaciones" solo lo ve un
@@ -1683,11 +1717,17 @@
         <button class="nav-subitem" data-vista="liquidacion-clientes">
           <i data-lucide="building-2"></i><span class="texto">Liquidación Clientes</span>
         </button>
-        <button class="nav-subitem" data-vista="liquidacion-repartidores">
-          <i data-lucide="truck"></i><span class="texto">Liquidación Repartidores</span>
-        </button>
         <button class="nav-subitem" data-vista="liquidacion-consolidada">
           <i data-lucide="layers"></i><span class="texto">Liquidación Consolidada</span>
+        </button>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-label" data-grupo="liquidacion-repartidores">
+          <i data-lucide="wallet"></i><span class="texto">Liquidación Repartidores</span>
+          <i data-lucide="chevron-down" class="chevron"></i>
+        </div>
+        <button class="nav-subitem" data-vista="liquidacion-repartidores">
+          <i data-lucide="wallet"></i><span class="texto">Liquidación Repartidores</span>
         </button>
       </div>
       <!-- Configuración (ex "Administración") — un solo ítem acá; el
@@ -2013,9 +2053,14 @@
                 </div>
               </div>
             </div>
-            <button type="button" class="btn-filtrar btn-dorado" id="btn-ir-extras-liquidacion-clientes"><i data-lucide="list-plus"></i>Adicionales</button>
+            <span class="total-liquidacion-grilla" id="total-liquidacion-clientes"></span>
+            <div class="acciones-icono">
+              <button type="button" class="btn-icono-chico btn-dorado" id="btn-liquidar-masivo-clientes" title="Liquidar todos" aria-label="Genera la liquidación de todos los clientes pendientes listados"><i data-lucide="check-check"></i></button>
+              <button type="button" class="btn-icono-chico btn-dorado" id="btn-pdf-masivo-clientes" title="Descargar todos (PDF)" aria-label="Descarga un ZIP con el comprobante en PDF de cada cliente listado"><i data-lucide="download"></i></button>
+              <button type="button" class="btn-icono-chico btn-dorado" id="btn-ir-extras-liquidacion-clientes" title="Adicionales" aria-label="Ir a Adicionales"><i data-lucide="list-plus"></i></button>
+            </div>
           </div>
-          <div class="tabla-scroll" style="margin-top:12px;">
+          <div class="tabla-scroll">
             <table>
               <thead>
                 <tr><th>Cliente</th><th>Cant. envíos</th><th>Monto a pagar</th><th>Estado</th><th>Última actualización</th><th class="col-opciones">Opciones</th></tr>
@@ -2110,6 +2155,17 @@
            guardar/confirmar (ocultas si soloLectura). -->
       <div id="vista-detalle-liquidacion-cliente" hidden></div>
 
+      <div class="modal-overlay" id="modal-progreso-pdf-clientes" hidden style="z-index:1100;">
+        <div class="modal-card" style="max-width:420px;">
+          <h3 style="margin-top:0;">Generando los PDF…</h3>
+          <p class="mini-sub" id="modal-progreso-pdf-clientes-texto">Buscando datos…</p>
+          <div class="barra-progreso-track">
+            <div class="barra-progreso-fill" id="modal-progreso-pdf-clientes-fill" style="width:0%;"></div>
+          </div>
+          <p class="mini-sub" style="text-align:right; margin-bottom:0;">No cierres esta ventana.</p>
+        </div>
+      </div>
+
       <!-- Pedido 2026-11-25: "Mis Liquidaciones" — vista de SOLO LECTURA
            para usuarios tipo_usuario="cliente", acotada a su(s) propio(s)
            did_cliente. Mismo esqueleto compartido que el detalle de
@@ -2140,12 +2196,12 @@
               <span style="color:#777;">a</span>
               <input type="date" id="extras-liquidacion-hasta-clientes" />
             </span>
-            <button type="button" class="btn-filtrar" id="btn-agregar-extra-liquidacion-clientes"><i data-lucide="plus"></i>Agregar</button>
+            <button type="button" class="btn-filtrar btn-dorado" id="btn-agregar-extra-liquidacion-clientes"><i data-lucide="plus"></i>Agregar</button>
           </div>
           <div class="tabla-scroll">
             <table>
               <thead>
-                <tr><th>Fecha</th><th>Cliente</th><th>Tipo</th><th>Concepto</th><th>Envío</th><th>Importe</th><th>Observaciones</th><th class="col-opciones">Opciones</th></tr>
+                <tr><th>Fecha</th><th>Cliente</th><th>Tipo</th><th>Importe</th><th>Observaciones</th><th class="col-opciones">Opciones</th></tr>
               </thead>
               <tbody id="tabla-extras-liquidacion-clientes"></tbody>
             </table>
@@ -2162,12 +2218,12 @@
               <span style="color:#777;">a</span>
               <input type="date" id="extras-liquidacion-hasta-repartidores" />
             </span>
-            <button type="button" class="btn-filtrar" id="btn-agregar-extra-liquidacion-repartidores"><i data-lucide="plus"></i>Agregar</button>
+            <button type="button" class="btn-filtrar btn-dorado" id="btn-agregar-extra-liquidacion-repartidores"><i data-lucide="plus"></i>Agregar</button>
           </div>
           <div class="tabla-scroll">
             <table>
               <thead>
-                <tr><th>Fecha</th><th>Repartidor</th><th>Tipo</th><th>Concepto</th><th>Envío</th><th>Importe</th><th>Observaciones</th><th class="col-opciones">Opciones</th></tr>
+                <tr><th>Fecha</th><th>Repartidor</th><th>Tipo</th><th>Importe</th><th>Observaciones</th><th class="col-opciones">Opciones</th></tr>
               </thead>
               <tbody id="tabla-extras-liquidacion-repartidores"></tbody>
             </table>
@@ -2175,12 +2231,62 @@
         </div>
       </div>
 
+      <!-- Liquidación Repartidores (pedido 2026-12-26, rediseño 2026-12-28
+           para quedar igual a Liquidación Clientes): grilla de repartidores
+           de la semana elegida, con "Ver detalle" abriendo una PANTALLA
+           completa aparte (#vista-detalle-liquidacion-repartidor, mismo
+           patrón que #vista-detalle-liquidacion-cliente), no un modal ni un
+           toggle dentro de la misma vista. -->
       <div id="vista-liquidacion-repartidores" hidden>
         <div class="card">
           <div class="buscar-mas-filtrar">
-            <button type="button" class="btn-filtrar btn-dorado" id="btn-ir-extras-liquidacion-repartidores"><i data-lucide="list-plus"></i>Adicionales</button>
+            <input id="buscar-liquidacion-repartidores" class="buscador" placeholder="Buscar repartidor…" />
+            <div id="combo-liquidacion-rep-periodo-wrap"></div>
+            <div class="combo-filtro" id="popover-filtros-liquidacion-repartidores">
+              <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">
+                <i data-lucide="sliders-horizontal"></i>Filtrar
+              </button>
+              <div class="panel-filtros-ruta abre-derecha" hidden>
+                <div class="panel-filtros-ruta-campo">Estado
+                  <div class="combo-filtro" id="combo-estado-liquidacion-repartidores">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                      <li data-valor="pendiente">Pendiente</li>
+                      <li data-valor="generada">Generada</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <span class="total-liquidacion-grilla" id="total-liquidacion-repartidores"></span>
+            <div class="acciones-icono">
+              <button type="button" class="btn-icono-chico btn-dorado" id="btn-liquidar-masivo-repartidores" title="Liquidar todos" aria-label="Genera la liquidación de todos los repartidores pendientes listados"><i data-lucide="check-check"></i></button>
+              <button type="button" class="btn-icono-chico btn-dorado" id="btn-pdf-masivo-repartidores" title="Descargar todos (PDF)" aria-label="Descarga un ZIP con el comprobante en PDF de cada repartidor listado"><i data-lucide="download"></i></button>
+              <button type="button" class="btn-icono-chico btn-dorado" id="btn-ir-extras-liquidacion-repartidores" title="Adicionales" aria-label="Ir a Adicionales"><i data-lucide="list-plus"></i></button>
+            </div>
           </div>
-          <p class="texto-muted">El resto de esta pantalla (liquidación por repartidor) todavía está en desarrollo.</p>
+          <div class="tabla-scroll">
+            <table>
+              <thead>
+                <tr><th>Repartidor</th><th>Cant. envíos</th><th>Monto a pagar</th><th>Estado</th><th>Última actualización</th><th class="col-opciones">Opciones</th></tr>
+              </thead>
+              <tbody id="tabla-liquidacion-repartidores"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="vista-detalle-liquidacion-repartidor" hidden></div>
+
+      <div class="modal-overlay" id="modal-progreso-pdf-repartidores" hidden style="z-index:1100;">
+        <div class="modal-card" style="max-width:420px;">
+          <h3 style="margin-top:0;">Generando los PDF…</h3>
+          <p class="mini-sub" id="modal-progreso-pdf-repartidores-texto">Buscando datos…</p>
+          <div class="barra-progreso-track">
+            <div class="barra-progreso-fill" id="modal-progreso-pdf-repartidores-fill" style="width:0%;"></div>
+          </div>
+          <p class="mini-sub" style="text-align:right; margin-bottom:0;">No cierres esta ventana.</p>
         </div>
       </div>
 
@@ -3710,13 +3816,6 @@
         </div>
       </div>
 
-      <div class="modal-abm-label campo-span-completo"><span class="label-con-icono"><i data-lucide="tag"></i>Concepto</span>
-        <div class="combo-filtro" id="combo-extra-liquidacion-tipo">
-          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegí primero el tipo…</button>
-          <ul class="combo-filtro-lista" role="listbox" hidden></ul>
-        </div>
-      </div>
-
       <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="circle-dollar-sign"></i>Importe</span>
         <input type="text" inputmode="decimal" id="extra-liquidacion-importe" class="cel-input input-moneda" placeholder="$ 0,00" />
       </label>
@@ -4032,43 +4131,45 @@
   </div>
 </div>
 
-<div class="modal-overlay" id="modal-detalle-repartidor" hidden>
-  <div class="modal-card">
-    <h3 id="modal-detalle-repartidor-titulo" style="margin-top:0;"></h3>
-    <div id="modal-detalle-repartidor-cuerpo"></div>
-    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
-      <button type="button" class="btn-secundario-modal" id="modal-detalle-repartidor-cerrar">Cerrar</button>
-    </div>
-  </div>
-</div>
-
+<!-- Pedido 2026-12-28: Detalle/Turnos/Precios como pestañas (antes todo
+     apilado en un único scroll largo), mismo patrón que #modal-editar-cliente
+     (tabs-modal-cliente) pero con su propia clase -- dos modales distintos
+     compartiendo el mismo nombre de clase se pisarían los listeners (cada
+     módulo hace querySelectorAll global, no acotado a su propio modal). -->
 <div class="modal-overlay" id="modal-chofer" hidden>
   <div class="modal-card modal-abm-card-ancha">
     <h3 id="modal-chofer-titulo" style="margin-top:0;"></h3>
-    <div class="modal-abm-grid">
-      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Nombre</span>
-        <input class="cel-input" id="modal-chofer-nombre" />
-      </label>
-      <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="phone"></i>Teléfono (WhatsApp)</span>
-        <input class="cel-input" id="modal-chofer-telefono" placeholder="Ej: 11 2233-4455 (código de área + número, sin 0 ni 15)" />
-        <small id="modal-chofer-telefono-preview" style="color:var(--texto-secundario, #6b6b6b); font-size:12px;"></small>
-      </label>
-      <div class="modal-abm-label"><span class="label-con-icono"><i data-lucide="car"></i>Vehículo</span>
-        <div class="combo-filtro" id="modal-chofer-vehiculo" data-valor-actual="">
-          <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegir…</button>
-          <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Elegir…</li></ul>
-        </div>
-      </div>
-      <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-activo" /> <span class="label-con-icono"><i data-lucide="check-circle-2"></i>Activo</span></label>
-      <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-asiste-sabado" /> <span class="label-con-icono"><i data-lucide="calendar"></i>Asiste sábado</span></label>
-      <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-backup" /> <span class="label-con-icono"><i data-lucide="repeat"></i>Es backup (sin turno fijo)</span></label>
-      <label class="modal-abm-label campo-span-completo"><span class="label-con-icono"><i data-lucide="sticky-note"></i>Observaciones</span>
-        <input class="cel-input" id="modal-chofer-observaciones" />
-      </label>
+    <div class="tabs-modal-chofer" style="display:flex; gap:4px; border-bottom:1px solid var(--borde); margin-bottom:16px;">
+      <button type="button" class="tab-modal-chofer activo" data-tab="detalle">Detalle</button>
+      <button type="button" class="tab-modal-chofer" data-tab="turnos">Turnos</button>
+      <button type="button" class="tab-modal-chofer" data-tab="precios">Precios</button>
     </div>
 
-    <div id="modal-chofer-seccion-turnos">
-      <h4 style="margin:20px 0 4px;">Turnos</h4>
+    <div class="tab-cuerpo-chofer" data-tab-cuerpo="detalle">
+      <div class="modal-abm-grid">
+        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="user"></i>Nombre</span>
+          <input class="cel-input" id="modal-chofer-nombre" />
+        </label>
+        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="phone"></i>Teléfono (WhatsApp)</span>
+          <input class="cel-input" id="modal-chofer-telefono" placeholder="Ej: 11 2233-4455 (código de área + número, sin 0 ni 15)" />
+          <small id="modal-chofer-telefono-preview" style="color:var(--texto-secundario, #6b6b6b); font-size:12px;"></small>
+        </label>
+        <div class="modal-abm-label"><span class="label-con-icono"><i data-lucide="car"></i>Vehículo</span>
+          <div class="combo-filtro" id="modal-chofer-vehiculo" data-valor-actual="">
+            <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegir…</button>
+            <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Elegir…</li></ul>
+          </div>
+        </div>
+        <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-activo" /> <span class="label-con-icono"><i data-lucide="check-circle-2"></i>Activo</span></label>
+        <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-asiste-sabado" /> <span class="label-con-icono"><i data-lucide="calendar"></i>Asiste sábado</span></label>
+        <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-backup" /> <span class="label-con-icono"><i data-lucide="repeat"></i>Es backup (sin turno fijo)</span></label>
+        <label class="modal-abm-label campo-span-completo"><span class="label-con-icono"><i data-lucide="sticky-note"></i>Observaciones</span>
+          <input class="cel-input" id="modal-chofer-observaciones" />
+        </label>
+      </div>
+    </div>
+
+    <div class="tab-cuerpo-chofer" data-tab-cuerpo="turnos" hidden>
       <p class="texto-muted" style="font-size:13px; margin:0 0 10px;">Un repartidor puede hacer distinta zona/localidades según el turno (ej. CABA a las 12:00 y Zona Norte a las 15:00). Se guardan recién al tocar "Guardar".</p>
       <div style="display:flex; align-items:flex-end; gap:14px;">
         <div class="modal-abm-label" style="flex:1;"><span class="label-con-icono"><i data-lucide="clock"></i>Turno</span>
@@ -4107,6 +4208,16 @@
         <table>
           <thead><tr><th>Turno</th><th>Zona</th><th>Localidades</th><th>Pago colecta</th><th class="col-opciones">Opciones</th></tr></thead>
           <tbody id="tabla-turnos-modal-chofer"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="tab-cuerpo-chofer" data-tab-cuerpo="precios" hidden>
+      <p class="texto-muted" style="font-size:13px; margin:0 0 10px;">Precio por envío entregado, según Cordón y Tamaño del paquete. Se guardan recién al tocar "Guardar".</p>
+      <div class="tabla-scroll" id="modal-chofer-seccion-precios">
+        <table>
+          <thead><tr><th>Tamaño \ Cordón</th></tr></thead>
+          <tbody id="tabla-precios-modal-chofer"></tbody>
         </table>
       </div>
     </div>
@@ -4245,6 +4356,8 @@ import { cargarColectasHistorial } from "./js/pantallas/colectas-historial.js";
 import { cargarAdminUsuarios } from "./js/admin/usuarios.js";
 // Etapa 7b: Liquidación Clientes en js/.
 import { prepararLiquidacionClientes } from "./js/pantallas/liquidacion-clientes.js";
+// Pedido 2026-12-26: Liquidación Repartidores (motor semanal, espejo leve de Liquidación Clientes).
+import { prepararLiquidacionRepartidores } from "./js/pantallas/liquidacion-repartidores.js";
 import { cargarLiquidacionConsolidada, cargarAdminRelacionesClientes } from "./js/pantallas/liquidacion-consolidada.js";
 import { cargarAdminParametrosVistas } from "./js/admin/parametros-vistas.js";
 // Pedido 2026-11-25: Mis Liquidaciones (solo lectura, acotada al propio cliente) en js/.
@@ -4299,7 +4412,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
   function vistaInicial(){
     const guardada = localStorage.getItem(CLAVE_ULTIMA_VISTA);
     if(!guardada || !vistas[guardada]) return primeraVistaPermitida();
-    const clave = guardada === "detalle-liquidacion-cliente" ? vistas[guardada].volver : guardada;
+    const clave = (guardada === "detalle-liquidacion-cliente" || guardada === "detalle-liquidacion-repartidor") ? vistas[guardada].volver : guardada;
     return puedeVerVista(clave) ? clave : primeraVistaPermitida();
   }
 
@@ -4416,6 +4529,12 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
       loginError.textContent = mensajeErrorLogin(error);
       return;
     }
+    // Pedido 2026-12-26: un login explícito (vs. un refresh con sesión ya
+    // activa, que sí debe respetar CLAVE_ULTIMA_VISTA) siempre arranca en
+    // el dashboard inicial -- si no se borra acá, vistaInicial() manda a
+    // la última pantalla que haya dejado abierta OTRA sesión/usuario en
+    // este mismo navegador.
+    localStorage.removeItem(CLAVE_ULTIMA_VISTA);
     mostrarApp(loginData.session);
   });
 
@@ -4482,6 +4601,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     "liquidacion-consolidada": { titulo: "Liquidación Consolidada", icono: "layers", el: document.getElementById("vista-liquidacion-consolidada") },
     "detalle-liquidacion-cliente": { titulo: "Liquidación Clientes", icono: "building-2", el: document.getElementById("vista-detalle-liquidacion-cliente"), volver: "liquidacion-clientes" },
     "liquidacion-repartidores": { titulo: "Liquidación Repartidores", icono: "truck", el: document.getElementById("vista-liquidacion-repartidores") },
+    "detalle-liquidacion-repartidor": { titulo: "Liquidación Repartidores", icono: "truck", el: document.getElementById("vista-detalle-liquidacion-repartidor"), volver: "liquidacion-repartidores" },
     "extras-liquidacion-clientes": { titulo: "Adicionales (Clientes)", icono: "list-plus", el: document.getElementById("vista-extras-liquidacion-clientes"), volver: "liquidacion-clientes" },
     "extras-liquidacion-repartidores": { titulo: "Adicionales (Repartidores)", icono: "list-plus", el: document.getElementById("vista-extras-liquidacion-repartidores"), volver: "liquidacion-repartidores" },
     "admin": { titulo: "Configuración", icono: "settings", el: document.getElementById("vista-admin") },
@@ -4537,8 +4657,10 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').classList.toggle("activo", v === "fallidos" || v === "remitos");
     document.querySelector('.nav-group-label[data-grupo="repartidores"]').classList.toggle("activo", v === "repa-ruta" || v === "repa-asistencia" || v === "repa-vivo");
     document.querySelector('.nav-group-label[data-grupo="colectas"]').classList.toggle("activo", v === "colectas-planificacion" || v === "colectas-seguimiento" || v === "colectas-historial");
-    document.querySelector('.nav-group-label[data-grupo="liquidaciones"]').classList.toggle("activo", v === "mis-liquidaciones" || v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente" || v === "liquidacion-repartidores" || v === "liquidacion-consolidada" || v === "extras-liquidacion-clientes" || v === "extras-liquidacion-repartidores");
+    document.querySelector('.nav-group-label[data-grupo="liquidacion-clientes"]').classList.toggle("activo", v === "mis-liquidaciones" || v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente" || v === "liquidacion-consolidada" || v === "extras-liquidacion-clientes");
+    document.querySelector('.nav-group-label[data-grupo="liquidacion-repartidores"]').classList.toggle("activo", v === "liquidacion-repartidores" || v === "detalle-liquidacion-repartidor" || v === "extras-liquidacion-repartidores");
     document.querySelector('.nav-subitem[data-vista="liquidacion-clientes"]').classList.toggle("activo", v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente");
+    document.querySelector('.nav-subitem[data-vista="liquidacion-repartidores"]').classList.toggle("activo", v === "liquidacion-repartidores" || v === "detalle-liquidacion-repartidor");
     Object.entries(vistas).forEach(([key, cfg])=>{ cfg.el.hidden = key !== v; });
     document.getElementById("titulo-vista").textContent = vistas[v].titulo;
     // Pedido 2026-11-24: ">" (hijo directo) a propósito — el ícono del
@@ -4582,6 +4704,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     if(v === "colectas-seguimiento") cargarColectasSeguimiento();
     if(v === "colectas-historial") cargarColectasHistorial();
     if(v === "liquidacion-clientes") prepararLiquidacionClientes();
+    if(v === "liquidacion-repartidores") prepararLiquidacionRepartidores();
     if(v === "liquidacion-consolidada") cargarLiquidacionConsolidada();
     if(v === "extras-liquidacion-clientes") moduloExtrasClientes.inicializar().then(()=> moduloExtrasClientes.cargar());
     if(v === "extras-liquidacion-repartidores") moduloExtrasRepartidores.inicializar().then(()=> moduloExtrasRepartidores.cargar());
@@ -4620,7 +4743,8 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
   document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
   document.querySelector('.nav-group-label[data-grupo="repartidores"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
   document.querySelector('.nav-group-label[data-grupo="colectas"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
-  document.querySelector('.nav-group-label[data-grupo="liquidaciones"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
+  document.querySelector('.nav-group-label[data-grupo="liquidacion-clientes"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
+  document.querySelector('.nav-group-label[data-grupo="liquidacion-repartidores"]').addEventListener("click", (e)=> alternarGrupoNav(e.currentTarget));
 
   // Submenú de Configuración, DENTRO de la pantalla (ver .config-sidebar).
   document.querySelectorAll(".config-nav-item").forEach(btn=>{

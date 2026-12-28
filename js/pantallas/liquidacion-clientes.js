@@ -9,7 +9,7 @@ import { fechaART, lunesDeSemana } from "../core/fechas.js";
 import { navegarA } from "../core/navegacion.js";
 import { abmCordones } from "../admin/abm-simple.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
-import { montarVistaLiquidacion, renderResumenLiquidacion, cargarFilasDetalle, generarPdfLiquidacion, cargarExtrasPorDiaLiquidacion } from "../ui/liquidacion-vista.js";
+import { montarVistaLiquidacion, renderResumenLiquidacion, cargarFilasDetalle, generarPdfLiquidacion, cargarExtrasPorDiaLiquidacion, mapConLimite } from "../ui/liquidacion-vista.js";
 
 // Bug real 2026-11-26 (seguimiento): "Monto total a pagar" y las
 // tarjetas de resumen salían de 2 consultas SQL independientes
@@ -236,6 +236,12 @@ function labelEstadoLiquidacion(estado){
 
 function renderLiquidacionClientes(){
   const tbody = document.getElementById("tabla-liquidacion-clientes");
+  // Pedido 2026-12-30: total de clientes del período en pantalla, sin
+  // descontar por búsqueda/filtro -- mismo criterio que Liquidación
+  // Repartidores (ver renderLiquidacionRepartidores).
+  const totalEl = document.getElementById("total-liquidacion-clientes");
+  const total = stateLiquidacionClientes.filas.length;
+  totalEl.textContent = total ? `${total} cliente${total === 1 ? "" : "s"}` : "";
   const busqueda = stateLiquidacionClientes.busqueda || "";
   const filas = stateLiquidacionClientes.filas.filter(f => {
     if(busqueda && !f.cliente.toLowerCase().includes(busqueda)) return false;
@@ -353,24 +359,197 @@ document.getElementById("tabla-liquidacion-clientes").addEventListener("click", 
       return;
     }
     if(!(await mostrarConfirmacion("¿Confirmar esta liquidación? No se puede deshacer."))) return;
-    const pallets = periodo.tipo_servicio === "fulfillment" ? fila.registro.cantidad_pallets : null;
-    const cantidadCorreo = (fila.registro && fila.registro.cantidad_despacho_correo) || 0;
     // Pedido 2026-12-07: generar ya NO trae resumen/precios/detalle acá
     // para después volver a subirlos -- una sola función en la base hace
     // todo el cálculo y el congelado en una transacción (antes, un cliente
     // grande como Mix Store tardaba 8+ segundos solo trayendo el detalle
     // paginado; ahora es una sola ida y vuelta).
-    const { error } = await sb.rpc("generar_liquidacion_cliente", {
-      p_did_cliente: did, p_tipo_servicio: periodo.tipo_servicio,
-      p_fecha_inicio: p.inicio, p_fecha_fin: p.fin,
-      p_pallets: pallets || 0, p_cantidad_correo: cantidadCorreo,
-    });
-    if(error){ console.error("Error generando la liquidación:", error); await mostrarAviso("No se pudo generar la liquidación."); return; }
+    const ok = await generarLiquidacionClienteRapido(fila, periodo.tipo_servicio, p);
+    if(!ok){ await mostrarAviso("No se pudo generar la liquidación."); return; }
     buscarLiquidacionClientes();
     return;
   }
 
   await abrirPantallaLiquidacionCliente(periodo);
+});
+
+// ===================== Masivo: liquidar todos + PDF de todos (mismo
+// patrón que Liquidación Repartidores, pedido 2026-12-28) =====================
+
+// Misma lógica que la acción rápida "Liquidar" de la grilla (ver arriba),
+// factorizada para poder llamarla fila por fila desde el masivo.
+async function generarLiquidacionClienteRapido(fila, servicio, p){
+  if(servicio === "fulfillment" && (!fila.registro || fila.registro.cantidad_pallets == null)) return false;
+  const pallets = servicio === "fulfillment" ? fila.registro.cantidad_pallets : null;
+  const cantidadCorreo = (fila.registro && fila.registro.cantidad_despacho_correo) || 0;
+  const { error } = await sb.rpc("generar_liquidacion_cliente", {
+    p_did_cliente: fila.did_cliente, p_tipo_servicio: servicio,
+    p_fecha_inicio: p.inicio, p_fecha_fin: p.fin,
+    p_pallets: pallets || 0, p_cantidad_correo: cantidadCorreo,
+  });
+  if(error){ console.error("Error generando la liquidación:", error); return false; }
+  return true;
+}
+
+document.getElementById("btn-liquidar-masivo-clientes").addEventListener("click", async ()=>{
+  const pendientes = stateLiquidacionClientes.filas.filter(f => f.estado !== "generada");
+  if(!pendientes.length){ await mostrarAviso("No hay clientes pendientes de liquidar en este período."); return; }
+  if(!(await mostrarConfirmacion(`¿Confirmar la liquidación de los ${pendientes.length} clientes pendientes de este período? No se puede deshacer.`))) return;
+  const btn = document.getElementById("btn-liquidar-masivo-clientes");
+  btn.disabled = true;
+  const p = periodoActual();
+  const servicio = stateLiquidacionClientes.servicio;
+  try {
+    let ok = 0, saltadosFulfillment = 0;
+    for(const fila of pendientes){
+      if(servicio === "fulfillment" && (!fila.registro || fila.registro.cantidad_pallets == null)){ saltadosFulfillment++; continue; }
+      if(await generarLiquidacionClienteRapido(fila, servicio, p)) ok++;
+    }
+    await buscarLiquidacionClientes();
+    let mensaje = `Liquidados ${ok} de ${pendientes.length} clientes.`;
+    if(saltadosFulfillment) mensaje += ` ${saltadosFulfillment} de Fulfillment sin pallets cargados (abrí "Editar" primero para cargarlos).`;
+    await mostrarAviso(mensaje);
+  } catch(err){
+    console.error("Error en la liquidación masiva:", err);
+    await mostrarAviso("No se pudo completar la liquidación masiva. Revisá la consola para más detalle.");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// Trae del snapshot congelado (si ya está generada) o calcula en vivo (resto
+// de estados) -- misma lógica que usan la pantalla de detalle
+// (abrirOGenerarPdf) y el masivo, unificada acá para no repetirla.
+async function obtenerDatosPdfCliente(fila, servicio, p){
+  const filasExtras = await cargarExtrasPorDiaLiquidacion(fila.did_cliente, p.inicio, p.fin);
+  const reg = fila.registro;
+
+  if(reg && reg.estado === "generada"){
+    const [{ data: filasResumen, error: e1 }, { data: filasDetalle, error: e2 }] = await Promise.all([
+      sb.from("liquidacion_cliente_detalle").select("grupo,item,cantidad,precio,monto,orden").eq("liquidacion_cliente_id", reg.id).order("orden"),
+      selectTodasLasFilas(() => sb.from("liquidacion_cliente_detalle_envio")
+        .select("tipo,fecha,cuenta,direccion,localidad,zona,tamano,monto,id_venta,id_interno,tamano_real")
+        .eq("liquidacion_cliente_id", reg.id).order("id")),
+    ]);
+    if(e1 || e2) throw e1 || e2;
+    return {
+      filasResumen: filasResumen || [], filasDetalle: filasDetalle || [], filasExtras,
+      totalPaquetes: (reg.cantidad_envios || 0) + (reg.cantidad_turbo || 0), montoAPagar: reg.monto_a_pagar,
+    };
+  }
+
+  const [{ data: filasResumenBase, error: e1 }, { data: filasDetalle, error: e2 }] = await Promise.all([
+    sb.rpc("resumen_matriz_liquidacion_cliente", { p_did_cliente: fila.did_cliente, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
+    sb.rpc("detalle_liquidacion_cliente_json", { p_did_cliente: fila.did_cliente, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin }),
+  ]);
+  if(e1 || e2) throw e1 || e2;
+  const base = filasResumenBase || [];
+  const t = totalesDesdeMatriz(base);
+  const totalPaquetes = base.filter(f => f.grupo !== "Extras").reduce((acc, f) => acc + (Number(f.cantidad) || 0), 0)
+    + (base.find(f => f.item === "Turbos")?.cantidad || 0);
+
+  if(servicio !== "fulfillment"){
+    const montoAPagar = base.reduce((acc, f) => acc + (Number(f.monto) || 0), 0);
+    return { filasResumen: base, filasDetalle: filasDetalle || [], filasExtras, totalPaquetes, montoAPagar };
+  }
+
+  // Pedido 2026-11-24 (ver abrirOGenerarPdf): Almacenamiento/Despacho de
+  // Fulfillment no vienen del RPC -- pallets/correo se cargan a mano
+  // (registroExistente, si ya hay un borrador) y los precios salen de
+  // Precios por Cliente, siempre vigentes.
+  const pallets = (reg && reg.cantidad_pallets) || 0;
+  const cantidadCorreo = (reg && reg.cantidad_despacho_correo) || 0;
+  const { data: precioData } = await sb.from("precios_cliente")
+    .select("precio_despacho_envio,precio_deposito_pallet")
+    .eq("did_cliente", fila.did_cliente).eq("activo", true).is("vigente_hasta", null).maybeSingle();
+  const precioDespacho = precioData?.precio_despacho_envio || 0;
+  const precioDeposito = precioData?.precio_deposito_pallet || 0;
+  const cantidadDespachoUltimaMilla = (t.cantidad_envios || 0) + (t.cantidad_turbo || 0);
+  const montoDeposito = pallets * precioDeposito;
+  const montoDespachoUltimaMilla = cantidadDespachoUltimaMilla * precioDespacho;
+  const montoDespachoCorreo = cantidadCorreo * precioDespacho;
+  const filasResumen = [
+    ...base,
+    { grupo: "Fulfillment", item: "Almacenamiento (pallets)", cantidad: pallets, precio: precioDeposito, monto: montoDeposito, orden: 500 },
+    { grupo: "Fulfillment", item: "Armado (Última Milla)", cantidad: cantidadDespachoUltimaMilla, precio: precioDespacho, monto: montoDespachoUltimaMilla, orden: 501 },
+    { grupo: "Fulfillment", item: "Armado (Correo)", cantidad: cantidadCorreo, precio: precioDespacho, monto: montoDespachoCorreo, orden: 502 },
+  ];
+  const montoAPagar = base.reduce((acc, f) => acc + (Number(f.monto) || 0), 0) + montoDeposito + montoDespachoUltimaMilla + montoDespachoCorreo;
+  return { filasResumen, filasDetalle: filasDetalle || [], filasExtras, totalPaquetes, montoAPagar };
+}
+
+// Masivo: descarga un .zip con UN PDF POR CLIENTE -- mismo motivo que
+// Liquidación Repartidores: cada comprobante se manda a un cliente distinto,
+// un PDF combinado no sirve. Datos de todos los clientes en paralelo (de a
+// 6 a la vez), armado de cada PDF cediendo el hilo entre uno y otro para que
+// la pestaña no se congele con muchos clientes en el período.
+async function generarPdfMasivoClientes(filas, servicio, p, onProgresoDatos, onProgresoPdf){
+  let traidos = 0;
+  const datosPorFila = await mapConLimite(filas, 6, async (fila)=>{
+    try { return { fila, datos: await obtenerDatosPdfCliente(fila, servicio, p) }; }
+    catch(err){ console.error(`Error trayendo datos de liquidación de ${fila.cliente}:`, err); return { fila, datos: null }; }
+    finally { traidos++; if(onProgresoDatos) onProgresoDatos(traidos, filas.length); }
+  });
+
+  const zip = new JSZip();
+  const vistos = new Set();
+  let hechos = 0;
+  for(const { fila, datos } of datosPorFila){
+    hechos++;
+    if(onProgresoPdf) onProgresoPdf(hechos, datosPorFila.length);
+    if(!datos) continue;
+    const doc = await generarPdfLiquidacion({
+      cliente: fila.cliente, servicio, fechaInicio: p.inicio, fechaFin: p.fin,
+      filasResumen: datos.filasResumen, filasDetalle: datos.filasDetalle, filasExtras: datos.filasExtras,
+      totalPaquetes: datos.totalPaquetes, montoAPagar: datos.montoAPagar, accion: "doc",
+    });
+    let nombreArchivo = `Liquidacion ${tituloTexto(fila.cliente) || fila.did_cliente} ${p.inicio} a ${p.fin}.pdf`;
+    if(vistos.has(nombreArchivo)){
+      nombreArchivo = `Liquidacion ${tituloTexto(fila.cliente) || fila.did_cliente} (${fila.did_cliente}) ${p.inicio} a ${p.fin}.pdf`;
+    }
+    vistos.add(nombreArchivo);
+    zip.file(nombreArchivo, doc.output("blob"));
+    await new Promise(r => setTimeout(r, 0));
+  }
+  const zipBlob = await zip.generateAsync({ type: "blob", compression: "STORE" });
+  const url = URL.createObjectURL(zipBlob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `Liquidaciones Clientes ${p.inicio} a ${p.fin}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById("btn-pdf-masivo-clientes").addEventListener("click", async ()=>{
+  if(!stateLiquidacionClientes.filas.length){ await mostrarAviso("No hay clientes listados en este período."); return; }
+  if(typeof JSZip === "undefined"){ await mostrarAviso("No se pudo cargar la librería para armar el .zip. Probá recargar la página."); return; }
+  const btn = document.getElementById("btn-pdf-masivo-clientes");
+  const modal = document.getElementById("modal-progreso-pdf-clientes");
+  const texto = document.getElementById("modal-progreso-pdf-clientes-texto");
+  const fill = document.getElementById("modal-progreso-pdf-clientes-fill");
+  const total = stateLiquidacionClientes.filas.length;
+  const actualizar = (etapa, hecho, totalEtapa)=>{
+    texto.textContent = `${etapa} ${hecho}/${totalEtapa}…`;
+    const base = etapa === "Buscando datos" ? 0 : 50;
+    fill.style.width = `${base + Math.round((hecho / totalEtapa) * 50)}%`;
+  };
+  btn.disabled = true;
+  fill.style.width = "0%";
+  modal.hidden = false;
+  try {
+    await generarPdfMasivoClientes(stateLiquidacionClientes.filas, stateLiquidacionClientes.servicio, periodoActual(),
+      (hecho, totalEtapa)=>actualizar("Buscando datos", hecho, totalEtapa || total),
+      (hecho, totalEtapa)=>actualizar("Generando PDF", hecho, totalEtapa || total),
+    );
+  } catch(err){
+    console.error("Error generando los PDF masivos:", err);
+    await mostrarAviso("No se pudieron generar los PDF. Revisá la consola para más detalle.");
+  } finally {
+    btn.disabled = false;
+    modal.hidden = true;
+  }
 });
 
 let vistaLiqClienteMontada = false;

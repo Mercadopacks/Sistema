@@ -201,7 +201,7 @@ function repoblarComboTipo(prefijo, estado){
 
 // Devuelve un color consistente (no aleatorio) para el badge de Zona,
 // según el orden en que aparece esa zona por primera vez en las filas.
-function colorZona(zona, ordenZonas){
+export function colorZona(zona, ordenZonas){
   const i = ordenZonas.indexOf(zona);
   return BADGES_ZONA[i >= 0 ? i % BADGES_ZONA.length : 0];
 }
@@ -214,7 +214,15 @@ function renderDetalle(prefijo, estado){
   estado.pagina = Math.min(estado.pagina, totalPaginas - 1);
   const desde = estado.pagina * tam;
   const pagina = estado.filtradas.slice(desde, desde + tam);
-  const ordenZonas = [...new Set(estado.filas.map(f => f.zona).filter(Boolean))];
+  // Pedido 2026-12-29: el color de cada zona tiene que ser SIEMPRE el
+  // mismo (CABA siempre el mismo color, en Clientes y en Repartidores) --
+  // antes se recalculaba acá mismo según el orden de PRIMERA APARICIÓN en
+  // `estado.filas`, que cambia de un período/cliente/repartidor a otro (y
+  // nunca coincide entre dos pantallas distintas). Ahora usa el orden
+  // canónico del catálogo de Cordones (`estado.ordenZonas`, fijado una
+  // sola vez en vincularDetalle con el mismo catálogo que ya se usaba para
+  // el combo de filtro) -- estable sea cual sea la data.
+  const ordenZonas = estado.ordenZonas || [];
   // Pedido 2026-12-07: una liquidación ya GENERADA es de solo lectura y no
   // tiene nada para hacer en esa columna (ni un botón deshabilitado) -- la
   // columna "Opciones" entera (encabezado incluido) se oculta, no solo el
@@ -299,6 +307,10 @@ export function cargarFilasDetalle(prefijo, estado, filas){
 
 // Engancha los controles UNA SOLA VEZ (se llama desde montarVistaLiquidacion).
 function vincularDetalle(prefijo, estado, zonasDisponibles){
+  // Mismo catálogo que ya se usa para el combo de filtro de Zona, fijado
+  // una sola vez acá -- de ahí sale el orden canónico (ver colorZona más
+  // arriba) para que el color de cada zona sea siempre el mismo.
+  estado.ordenZonas = zonasDisponibles || [];
   // Pedido 2026-12-14: Fecha/Tipo/Zona/Tamaño dejan de mostrarse como 4
   // combos sueltos uno al lado del otro -- se unifican en el mismo botón
   // "Filtrar" (crearPopoverGenerico) que usa el resto de la plataforma.
@@ -579,31 +591,35 @@ function armarDetalleDiarioPdf(filasDetalle, filasExtras, zonas, fechaInicio, fe
 // completo): amarillo/negro/blanco + 3 grises neutros. Nada de gris oscuro
 // de tarjeta, amarillo claro de subencabezado ni beige de pills -- eso
 // queda afuera a propósito.
-const PDF_DORADO = [245, 177, 6];    // #F5B106 -- acento
-const PDF_NEGRO = [0, 0, 0];         // #000000 -- texto, tarjetas, encabezados
-const PDF_BLANCO = [255, 255, 255];
-const PDF_GRIS_FILA = [245, 245, 245];  // #F5F5F5 -- filas alternas
-const PDF_GRIS_LINEA = [224, 224, 224]; // #E0E0E0 -- líneas finas
-const PDF_GRIS_TEXTO = [107, 107, 107]; // #6B6B6B -- texto secundario
+// Exportados (pedido 2026-12-28): Liquidación Repartidores arma su propio
+// PDF (encabezado más simple, sin tarjeta de cliente ni desglose diario)
+// pero reusa esta misma paleta/tipografía/tabla de resumen -- para que los
+// 2 PDF salgan de la misma identidad visual, no una paleta aparte.
+export const PDF_DORADO = [245, 177, 6];    // #F5B106 -- acento
+export const PDF_NEGRO = [0, 0, 0];         // #000000 -- texto, tarjetas, encabezados
+export const PDF_BLANCO = [255, 255, 255];
+export const PDF_GRIS_FILA = [245, 245, 245];  // #F5F5F5 -- filas alternas
+export const PDF_GRIS_LINEA = [224, 224, 224]; // #E0E0E0 -- líneas finas
+export const PDF_GRIS_TEXTO = [107, 107, 107]; // #6B6B6B -- texto secundario
 
 // Única pastilla permitida (fondo blanco, borde amarillo 1pt, texto negro)
 // -- antes había una variante gris y una dorada, afuera de la paleta.
-const CHIP_BASE = { bg: PDF_BLANCO, color: PDF_NEGRO, borde: PDF_DORADO };
+export const CHIP_BASE = { bg: PDF_BLANCO, color: PDF_NEGRO, borde: PDF_DORADO };
 
 // Escala tipográfica única del documento (pedido 2026-12-13, 4ta vuelta) --
 // nunca se reduce para que algo entre, se ajustan anchos/saltos de línea.
-const PDF_PT_NOMBRE_CLIENTE = 16;
-const PDF_PT_TITULO_SECCION = 12;
-const PDF_PT_TABLA_CUERPO = 9;
-const PDF_PT_TABLA_HEAD = 9;
-const PDF_PT_ETIQUETA = 8;
+export const PDF_PT_NOMBRE_CLIENTE = 16;
+export const PDF_PT_TITULO_SECCION = 12;
+export const PDF_PT_TABLA_CUERPO = 9;
+export const PDF_PT_TABLA_HEAD = 9;
+export const PDF_PT_ETIQUETA = 8;
 const PDF_PT_VALOR_TARJETA = 15;
 
 // Pastilla tipo .liq-chip de pantalla (CSS: padding 3px 10px, border-radius
 // 20px, font-size 11px bold) -- jsPDF no tiene un primitivo de "chip", se
 // arma a mano con un roundedRect + texto. Devuelve el x donde termina, para
 // poder encadenar varios chips uno al lado del otro.
-function dibujarChip(doc, texto, x, yTop, estilo){
+export function dibujarChip(doc, texto, x, yTop, estilo){
   doc.setFont(undefined, "bold"); doc.setFontSize(PDF_PT_ETIQUETA);
   const padX = 2.6, alto = 5.4;
   const ancho = doc.getTextWidth(texto) + padX * 2;
@@ -619,7 +635,7 @@ function dibujarChip(doc, texto, x, yTop, estilo){
 // jsPDF) -- reproduce a trazo simple el ícono Lucide "calendar" que se ve en
 // pantalla junto a las fechas. `yBase` es la línea base del texto que lo
 // acompaña.
-function dibujarIconoCalendario(doc, x, yBase){
+export function dibujarIconoCalendario(doc, x, yBase){
   doc.setDrawColor(...PDF_GRIS_TEXTO);
   doc.setLineWidth(0.25);
   doc.roundedRect(x, yBase - 2.6, 3.4, 3, 0.4, 0.4);
@@ -632,7 +648,7 @@ function dibujarIconoCalendario(doc, x, yBase){
 // el sidebar) — se espera a que termine de cargar (puede no estarlo
 // todavía si el PDF se pide apenas se entra a la pantalla) antes de
 // pasárselo a doc.addImage(), que necesita el elemento ya resuelto.
-function cargarLogoPdf(){
+export function cargarLogoPdf(){
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => resolve(img);
@@ -651,7 +667,7 @@ function cargarLogoPdf(){
 // Pedido 2026-12-13 (4ta vuelta): el logo queda alineado al margen
 // izquierdo de las tablas (antes quedaba "sangrado" hacia adentro), y
 // vuelve la línea amarilla de 2pt debajo de todo el encabezado.
-function dibujarMarcoPagina(doc, logo, margen, anchoContenido){
+export function dibujarMarcoPagina(doc, logo, margen, anchoContenido){
   if(logo) doc.addImage(logo, "PNG", margen, 9, 13, 13);
   doc.setTextColor(...PDF_NEGRO);
   doc.setFont(undefined, "bold"); doc.setFontSize(13);
@@ -820,7 +836,7 @@ function hookLineasTabla(doc, { x, ancho, columnaAncla, filaHeadConLinea = 0, fi
 // fina gris entre ítems y línea negra de 1pt entre un grupo y el
 // siguiente, fila TOTAL final en amarillo. 100% dinámica: la cantidad de
 // grupos/zonas la define `filasResumen`, nunca un valor fijo.
-function dibujarTablaResumen(doc, { filasResumen, totalPaquetes, montoAPagar, x, y, ancho, dibujarEncabezado }){
+export function dibujarTablaResumen(doc, { filasResumen, totalPaquetes, montoAPagar, x, y, ancho, dibujarEncabezado }){
   const grupos = agruparFilasResumen(filasResumen || []);
   const filas = [];
   const esUltimaDeGrupo = [];
@@ -877,21 +893,33 @@ function dibujarTablaResumen(doc, { filasResumen, totalPaquetes, montoAPagar, x,
 // Pedido 2026-12-13 (5ta vuelta): "más compacta, no con bordes y alturas
 // excesivas" -- filas y encabezados de las 3 tablas se achican (antes
 // 7.2mm con 2.2-2.4mm de padding, ahora 6mm con 1.8mm).
-const MIN_ALTO_FILA = 6;
-const MIN_ALTO_FILA_HEAD = 6;
+export const MIN_ALTO_FILA = 6;
+export const MIN_ALTO_FILA_HEAD = 6;
 
-function estimarAltoTabla(cantFilas, cantFilasHead){
+export function estimarAltoTabla(cantFilas, cantFilasHead){
   return (cantFilas + cantFilasHead) * MIN_ALTO_FILA + 10;
 }
 
-// Antes de escribir el título + tabla de una sección, si NO entra entera en
-// lo que queda de la página actual pero SÍ entraría entera en una página
-// nueva, se fuerza el salto -- así ninguna tabla se parte "a mitad" cuando
-// podría evitarse, y ningún título queda huérfano al pie de una página.
-function asegurarSeccionEntera(doc, { y, alturaEstimada, altoPaginaDoc, margenInferior, dibujarEncabezado, yInicialPagina }){
+// Antes de escribir el título + tabla de una sección, si NO entra en lo que
+// queda de la página actual ni siquiera el título + unas pocas filas, se
+// fuerza el salto -- así ningún título queda huérfano al pie de una página
+// (sin ninguna fila debajo). Si lo que queda SÍ alcanza para un arranque
+// razonable, se deja que la tabla empiece ahí y jspdf-autotable la parta
+// sola más adelante si hace falta -- forzar el salto cuando la tabla
+// ENTERA no entra (como se hacía antes) dejaba un hueco en blanco enorme en
+// el resto de la página por cada tabla larga (bug real 2026-12-29, PDF de
+// Yamila Russo: la de detalle tenía 34 filas, no entraba completa después
+// del resumen, y saltaba de página dejando ~130mm en blanco en la anterior
+// aunque entraban de sobra el título y una docena de filas).
+const FILAS_MINIMAS_ARRANQUE_SECCION = 3;
+export function asegurarSeccionEntera(doc, { y, alturaEstimada, altoPaginaDoc, margenInferior, dibujarEncabezado, yInicialPagina }){
   const espacioRestante = altoPaginaDoc - margenInferior - y;
   const espacioPaginaCompleta = altoPaginaDoc - margenInferior - yInicialPagina;
-  if(espacioRestante < alturaEstimada && alturaEstimada <= espacioPaginaCompleta){
+  // `alturaEstimada` ya viene como (cantFilas+cantFilasHead)*MIN_ALTO_FILA+10+10
+  // -- la altura mínima para no dejar un título huérfano es muchísimo menor:
+  // alcanza con que entren el título + un puñado de filas, no la tabla entera.
+  const alturaMinimaArranque = Math.min(alturaEstimada, FILAS_MINIMAS_ARRANQUE_SECCION * MIN_ALTO_FILA + MIN_ALTO_FILA_HEAD + 20);
+  if(espacioRestante < alturaMinimaArranque && alturaMinimaArranque <= espacioPaginaCompleta){
     doc.addPage();
     dibujarEncabezado();
     return yInicialPagina;
@@ -1080,6 +1108,28 @@ export async function generarPdfLiquidacion({ cliente, servicio, fechaInicio, fe
   }
 
   const nombreArchivo = `Liquidacion ${tituloTexto(cliente) || ""} ${fechaInicio} a ${fechaFin}.pdf`;
+  // Pedido 2026-12-28: "doc" devuelve el documento sin guardarlo/abrirlo --
+  // lo usa la descarga masiva (ver generarPdfMasivoClientes en
+  // liquidacion-clientes.js) para armar un .zip con un PDF por cliente, sin
+  // reimplementar el armado del PDF.
+  if(accion === "doc") return doc;
   if(accion === "descargar") doc.save(nombreArchivo);
   else window.open(doc.output("bloburl"), "_blank");
+}
+
+// Llama `fn` para cada elemento de `items`, pero nunca con más de `limite`
+// promesas en vuelo a la vez -- evita que un período con muchas filas
+// dispare cientos de consultas simultáneas a Supabase. Compartido entre
+// Liquidación Clientes y Repartidores (masivo: liquidar/descargar todos).
+export async function mapConLimite(items, limite, fn){
+  const resultados = new Array(items.length);
+  let siguiente = 0;
+  async function worker(){
+    while(siguiente < items.length){
+      const i = siguiente++;
+      resultados[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limite, items.length) }, worker));
+  return resultados;
 }
