@@ -3138,7 +3138,6 @@
             <button class="config-nav-item" data-modo-admin-link="localidades" data-vista="admin-localidades"><i data-lucide="map-pinned"></i><span>Localidades</span><span class="nav-contador" id="contador-localidades-pendientes-submenu" hidden>0</span></button>
             <button class="config-nav-item" data-modo-admin-link="tamanos-paquete" data-vista="admin-tamanos-paquete"><i data-lucide="box"></i><span>Tamaños de paquete</span></button>
             <button class="config-nav-item" data-modo-admin-link="cordones" data-vista="admin-cordones"><i data-lucide="map"></i><span>Cordones</span></button>
-            <button class="config-nav-item" data-modo-admin-link="tipos-extra" data-vista="admin-tipos-extra"><i data-lucide="receipt"></i><span>Tipos de extra/descuento</span></button>
             <button class="config-nav-item" data-modo-admin-link="alertas" data-vista="admin-alertas"><i data-lucide="bell"></i><span>Umbrales de alerta</span></button>
             <button class="config-nav-item" data-modo-admin-link="fallidos" data-vista="admin-fallidos"><i data-lucide="rotate-ccw"></i><span>Fallidos y Cambios</span></button>
             <button class="config-nav-item" data-modo-admin-link="sectores" data-vista="admin-sectores"><i data-lucide="briefcase"></i><span>Sectores</span></button>
@@ -3438,63 +3437,6 @@
               <table>
                 <thead><tr><th>Nombre</th><th>Activo</th><th class="col-opciones">Opciones</th></tr></thead>
                 <tbody id="tabla-admin-cordones"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <div id="admin-tipos-extra" hidden>
-          <div class="card">
-            <p class="texto-muted" style="margin-bottom:10px;">
-              Catálogo de tipos de extra/descuento para liquidaciones de clientes (ej. "Descuento por paquete perdido o extraviado", "Adicional por flete").
-              "Pide envío" muestra el buscador por tracking/ID de venta; "Pide Dirección" (ej. Flete) muestra el campo de dirección en su lugar — un concepto puede no necesitar ninguno de los dos (ej. un adelanto de repartidor).
-            </p>
-            <div class="buscar-mas-filtrar">
-              <input id="buscar-admin-tipos-extra" class="buscador" placeholder="Buscar tipo…" />
-              <div class="combo-filtro" id="popover-filtros-admin-tipos-extra">
-                <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">
-                  <i data-lucide="sliders-horizontal"></i>Filtrar
-                </button>
-                <div class="panel-filtros-ruta" hidden>
-                  <div class="panel-filtros-ruta-campo">Signo
-                    <div class="combo-filtro" id="combo-signo-admin-tipos-extra">
-                      <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
-                      <ul class="combo-filtro-lista" role="listbox" hidden>
-                        <li data-valor="" aria-selected="true">Todos</li>
-                        <li data-valor="adicional">Adicional</li>
-                        <li data-valor="descuento">Descuento</li>
-                      </ul>
-                    </div>
-                  </div>
-                  <div class="panel-filtros-ruta-campo">Aplica a
-                    <div class="combo-filtro" id="combo-aplica-a-admin-tipos-extra">
-                      <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
-                      <ul class="combo-filtro-lista" role="listbox" hidden>
-                        <li data-valor="" aria-selected="true">Todos</li>
-                        <li data-valor="cliente">Cliente</li>
-                        <li data-valor="repartidor">Repartidor</li>
-                        <li data-valor="ambos">Ambos</li>
-                      </ul>
-                    </div>
-                  </div>
-                  <div class="panel-filtros-ruta-campo">Activo
-                    <div class="combo-filtro" id="combo-activo-admin-tipos-extra">
-                      <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
-                      <ul class="combo-filtro-lista" role="listbox" hidden>
-                        <li data-valor="" aria-selected="true">Todos</li>
-                        <li data-valor="si">Sí</li>
-                        <li data-valor="no">No</li>
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <button type="button" class="btn-filtrar" id="btn-agregar-tipo-extra"><i data-lucide="plus"></i>Agregar tipo</button>
-            </div>
-            <div class="tabla-scroll">
-              <table>
-                <thead><tr><th>Concepto</th><th>Signo</th><th>Aplica a</th><th>Pide envío</th><th>Pide Dirección</th><th>Activo</th><th class="col-opciones">Opciones</th></tr></thead>
-                <tbody id="tabla-admin-tipos-extra"></tbody>
               </table>
             </div>
           </div>
@@ -4315,7 +4257,6 @@ import { crearComboGenerico, crearPopoverGenerico, crearMultiSelectGenerico, agr
 // Etapa 2 migración a ES Modules: modal ABM + ABMs chicos de Configuración en js/ — ver docs/reglas_de_negocio.md sección 5.
 import { abrirModalAbm } from "./js/ui/modal-abm.js";
 import { abmVehiculos, abmZonas, abmSectores, abmCordones, abmTamanosPaquete } from "./js/admin/abm-simple.js";
-import { abmTiposExtra } from "./js/admin/abm-tipos-extra.js";
 import { abmLocalidades } from "./js/admin/abm-localidades.js";
 import { abmTurnos } from "./js/admin/abm-turnos.js";
 import { pendientesConfigState, actualizarIconoPendientesConfig } from "./js/admin/pendientes-config.js";
@@ -4612,7 +4553,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
   // DENTRO de la pantalla (.config-sidebar) el que decide esto, no el
   // sidebar principal — ver seleccionarModoAdmin().
   let modoAdminActual = "bienvenida";
-  const MODOS_ADMIN = ["bienvenida","choferes","vehiculos","zonas","turnos","localidades","tamanos-paquete","cordones","tipos-extra","alertas","fallidos","sectores","clientes","relaciones-clientes","vistas","usuarios"];
+  const MODOS_ADMIN = ["bienvenida","choferes","vehiculos","zonas","turnos","localidades","tamanos-paquete","cordones","alertas","fallidos","sectores","clientes","relaciones-clientes","vistas","usuarios"];
 
   function seleccionarModoAdmin(modo){
     // Pedido 2026-12-01 (accesos granulares): si el botón de ese modo
@@ -4637,7 +4578,6 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     if(modo === "localidades") abmLocalidades.cargar();
     if(modo === "tamanos-paquete") abmTamanosPaquete.cargar();
     if(modo === "cordones") abmCordones.cargar();
-    if(modo === "tipos-extra") abmTiposExtra.cargar();
     if(modo === "alertas") cargarAdminAlertas();
     if(modo === "fallidos"){ cargarAdminFallidosMapeo(); cargarAdminFallidosAlertas(); }
     if(modo === "sectores") abmSectores.cargar();
