@@ -64,6 +64,7 @@ import { primeraMayuscula } from "./formato.js";
     // le dé acceso a una sin la otra.
     { clave: "extras-liquidacion-clientes", label: "Adicionales (Clientes)" },
     { clave: "extras-liquidacion-repartidores", label: "Adicionales (Repartidores)" },
+    { clave: "conciliacion-pagos-repartidores", label: "Conciliación de Pagos" },
     { clave: "admin", label: "Configuración" },
     // Pedido 2026-12-01: acceso granular DENTRO de Configuración (antes
     // era todo o nada con la vista "admin" de arriba) — mismo patrón que

@@ -495,12 +495,6 @@ function montarVistaDetalleLiqRep(){
         <span class="liq-detalle-titulo">Detalle de liquidación</span>
         <div class="liq-detalle-subtotal-filtrado">Subtotal filtrado: <strong id="liq-rep-detalle-subtotal-filtrado"></strong></div>
       </div>
-      <div id="liq-rep-bloque-pagado" style="display:flex; align-items:center; gap:10px; margin-bottom:10px;" hidden>
-        <label class="modal-abm-check"><input type="checkbox" id="liq-rep-input-pagado" /> <span class="label-con-icono"><i data-lucide="check-circle-2"></i>Pagado</span></label>
-        <input type="date" class="cel-input" id="liq-rep-input-fecha-pago" style="width:150px;" />
-        <input type="text" class="cel-input" id="liq-rep-input-quien-pago" placeholder="Quién pagó" style="width:170px;" />
-        <button type="button" class="btn-primario" id="liq-rep-btn-guardar-pago">Guardar</button>
-      </div>
       <div class="buscar-mas-filtrar" style="margin-bottom:10px;">
         <input id="liq-rep-detalle-buscar" class="buscador" placeholder="Buscar por dirección o localidad…" />
         <div class="combo-filtro" id="liq-rep-popover-filtros-detalle">
@@ -593,17 +587,6 @@ function montarVistaDetalleLiqRep(){
     buscarLiquidacionRepartidores();
   });
   document.getElementById("liq-rep-btn-pdf").addEventListener("click", ()=> descargarPdfLiquidacionRepartidorActual());
-  document.getElementById("liq-rep-btn-guardar-pago").addEventListener("click", async ()=>{
-    const chofer = liquidacionRepartidorAbriendo;
-    if(!chofer || !chofer.registro) return;
-    const pagado = document.getElementById("liq-rep-input-pagado").checked;
-    const fechaPago = document.getElementById("liq-rep-input-fecha-pago").value || null;
-    const quienPago = document.getElementById("liq-rep-input-quien-pago").value || null;
-    const { error } = await sb.from("liquidaciones_repartidores").update({ pagado, fecha_pago: fechaPago, quien_pago: quienPago }).eq("id", chofer.registro.id);
-    if(error){ console.error("Error guardando el pago:", error); await mostrarAviso("No se pudo guardar."); return; }
-    chofer.registro.pagado = pagado; chofer.registro.fecha_pago = fechaPago; chofer.registro.quien_pago = quienPago;
-    await mostrarAviso("Guardado.");
-  });
 }
 
 async function cargarResumenYDetalleLiqRep(){
@@ -656,16 +639,6 @@ async function abrirDetalleLiquidacionRepartidor(chofer){
   document.getElementById("liq-rep-monto-a-pagar").textContent = "—";
   document.getElementById("liq-rep-tarjetas").innerHTML = "";
   document.getElementById("liq-rep-tabla-detalle").innerHTML = `<tr><td colspan="8" class="sin-datos">Cargando…</td></tr>`;
-
-  const bloquePagado = document.getElementById("liq-rep-bloque-pagado");
-  if(chofer.estado === "generada" && chofer.registro){
-    bloquePagado.hidden = false;
-    document.getElementById("liq-rep-input-pagado").checked = !!chofer.registro.pagado;
-    document.getElementById("liq-rep-input-fecha-pago").value = chofer.registro.fecha_pago || "";
-    document.getElementById("liq-rep-input-quien-pago").value = chofer.registro.quien_pago || "";
-  } else {
-    bloquePagado.hidden = true;
-  }
 
   await cargarResumenYDetalleLiqRep();
 }
@@ -801,7 +774,15 @@ function dibujarTablaDetalleRepartidorPdf(doc, { filasDetalle, x, y, ancho, marg
 // para la descarga individual como para cada archivo del .zip masivo (cada
 // repartidor es SIEMPRE su propio documento: nunca varios repartidores
 // comparten un PDF, porque cada uno se manda por WhatsApp por separado).
-function generarDocumentoPdfRepartidor({ repartidor, tipoVehiculo, fechaInicio, fechaFin, totalEnvios, montoAPagar, filasResumen, filasDetalle }){
+function generarDocumentoPdfRepartidor({ repartidor, tipoVehiculo, fechaInicio, fechaFin, totalEnvios, montoAPagar, filasResumen: filasResumenCrudas, filasDetalle }){
+  // Pedido 2026-12-30: el RPC trae SIEMPRE los 3 tamaños de los 4 cordones
+  // (CABA/GBA1/GBA2/GBA3), con cantidad=0 para los que el repartidor nunca
+  // tuvo -- en el PDF (no en la pantalla, que sí los necesita para el aviso
+  // de tarifa $0,00) eso se ve como si cobrara por cordones donde jamás
+  // trabajó. Se sacan acá los grupos de cordón sin NINGÚN envío real
+  // (nunca "Extras": Adicionales/Descuentos/Colectas se siguen mostrando
+  // aunque den $0, es otro tipo de dato).
+  const filasResumen = (filasResumenCrudas || []).filter(f => f.grupo === "Extras" || Number(f.cantidad) > 0);
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const anchoPagina = doc.internal.pageSize.getWidth();

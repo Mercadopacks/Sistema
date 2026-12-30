@@ -393,7 +393,7 @@ export async function cargarColectasSeguimiento(){
 
 async function cargarDelDia(){
   const { data, error } = await sb.from("colectas_diarias")
-    .select("id,chofer_id,did_cliente,direccion,turno,hora_colecta,llego,hora_llegada,monto,extra,observacion,latitud,longitud,escaneo_en_sitio,choferes_roster(nombre),lightdata_clientes(nombre_fantasia)")
+    .select("id,chofer_id,did_cliente,direccion,turno,hora_colecta,llego,hora_llegada,monto,modo_pago,extra,observacion,latitud,longitud,escaneo_en_sitio,choferes_roster(nombre),lightdata_clientes(nombre_fantasia)")
     .eq("fecha", fechaActual)
     .order("hora_colecta");
   if(error){ console.error("Error cargando colectas_diarias:", error); return; }
@@ -542,39 +542,34 @@ async function generarColectasDelDia(){
 
   // Pedido 2026-12-16: el modo de pago es una característica del CHOFER,
   // no tiene nada que ver con el turno de la colecta (el turno es solo una
-  // etiqueta horaria -- Mañana/Tarde -- ajena al pago). Antes se cruzaba
-  // por chofer+turno; ahora se resuelve por chofer solamente, tomando el
-  // primer `modo_pago_colecta` cargado entre todos los turnos de ese
-  // chofer (un chofer puede tener varios turnos configurados, pero el
-  // modo de pago de colectas es uno solo por chofer en la práctica).
-  const { data: turnosChofer, error: errTurnos } = await sb.from("choferes_roster_turno").select("chofer_id,modo_pago_colecta");
-  if(errTurnos) console.error("Error cargando choferes_roster_turno:", errTurnos);
+  // etiqueta horaria -- Mañana/Tarde -- ajena al pago). Vive directo en
+  // `choferes_roster.modo_pago_colecta` (pedido 2026-12-30: antes estaba
+  // por turno, se simplificó a un solo valor por chofer en el ABM, pestaña
+  // Precios) y se usa acá como DEFAULT del día -- editable después para
+  // ese día puntual desde "Editar" si ese día lo mandaron a cubrir algo
+  // distinto de su rutina habitual (pedido 2026-12-29: la dinámica real
+  // del trabajo hace que esto varíe día a día, no es fijo).
+  const { data: choferesModo, error: errChoferesModo } = await sb.from("choferes_roster").select("id,modo_pago_colecta");
+  if(errChoferesModo) console.error("Error cargando modo_pago_colecta de choferes_roster:", errChoferesModo);
   const modoPagoPorChofer = {};
-  (turnosChofer || []).forEach(t => {
-    if(t.modo_pago_colecta && !modoPagoPorChofer[t.chofer_id]) modoPagoPorChofer[t.chofer_id] = t.modo_pago_colecta;
-  });
+  (choferesModo || []).forEach(c => { modoPagoPorChofer[c.id] = c.modo_pago_colecta; });
 
   const candidatas = (asignaciones || []).filter(a => a.clientes_colectas && a.clientes_colectas.activo && diaCorresponde(a.clientes_colectas.dias, fechaDate));
 
-  // Modo "por día": se le paga una sola vez por día, sin importar cuántas
-  // colectas tenga ese turno -- se le asigna el monto a la primera
-  // (ordenada por hora) y 0 a las demás del mismo chofer+modo "dia" ese
-  // día; "por punto" cobra el precio en cada colecta.
+  // Pedido 2026-12-29: ya no se pisa a 0 el monto de las colectas que no
+  // son la primera del día -- cada colecta congela su propio precio real
+  // (sirve de registro/auditoría en Seguimiento sin importar cómo se le
+  // termine pagando), y es el MOTOR DE LIQUIDACIÓN el que decide sumar
+  // cada una ("por punto") o cobrar una sola vez el monto fijo del
+  // repartidor ("por día"), según `modo_pago` -- ver
+  // `calcular_totales_liquidacion_repartidor`.
   candidatas.sort((a, b) => (a.clientes_colectas.hora || "").localeCompare(b.clientes_colectas.hora || ""));
-  const yaPagoDiaPorChofer = new Set();
-  const payload = candidatas.map(a => {
-    const modo = modoPagoPorChofer[a.chofer_id] || "punto";
-    let monto = a.precio;
-    if(modo === "dia"){
-      if(yaPagoDiaPorChofer.has(a.chofer_id)) monto = 0;
-      else yaPagoDiaPorChofer.add(a.chofer_id);
-    }
-    return {
-      fecha, colectas_asignacion_id: a.id, chofer_id: a.chofer_id, did_cliente: a.clientes_colectas.did_cliente,
-      direccion: a.clientes_colectas.direccion, turno: a.clientes_colectas.turno, hora_colecta: a.clientes_colectas.hora,
-      monto, extra: false, escaneo_en_sitio: a.clientes_colectas.escaneo_en_sitio,
-    };
-  });
+  const payload = candidatas.map(a => ({
+    fecha, colectas_asignacion_id: a.id, chofer_id: a.chofer_id, did_cliente: a.clientes_colectas.did_cliente,
+    direccion: a.clientes_colectas.direccion, turno: a.clientes_colectas.turno, hora_colecta: a.clientes_colectas.hora,
+    monto: a.precio, modo_pago: modoPagoPorChofer[a.chofer_id] || null,
+    extra: false, escaneo_en_sitio: a.clientes_colectas.escaneo_en_sitio,
+  }));
 
   if(!payload.length){ await mostrarAviso("No hay colectas planificadas para este día."); return; }
 
@@ -664,6 +659,7 @@ function abrirEdicionColectaDiaria(id){
   colectaDiariaEditandoId = id;
   document.getElementById("colecta-diaria-hora").value = fila.hora_colecta ? fila.hora_colecta.slice(0, 5) : "";
   document.getElementById("colecta-diaria-precio").value = fila.monto;
+  document.getElementById("colecta-diaria-modo-pago").value = fila.modo_pago || "";
   document.getElementById("colecta-diaria-observacion").value = fila.observacion || "";
   const selChofer = document.getElementById("colecta-diaria-chofer");
   selChofer.innerHTML = `<option value="">— Sin asignar —</option>` + obtenerChoferesActivos()
@@ -685,16 +681,28 @@ document.getElementById("btn-guardar-colecta-diaria-editar").addEventListener("c
   const hora = document.getElementById("colecta-diaria-hora").value || null;
   const choferId = Number(document.getElementById("colecta-diaria-chofer").value) || null;
   const monto = parseFloat(document.getElementById("colecta-diaria-precio").value);
+  const modoPago = document.getElementById("colecta-diaria-modo-pago").value || null;
   const observacion = document.getElementById("colecta-diaria-observacion").value.trim() || null;
   if(!(monto >= 0)){ await mostrarAviso("El precio no es válido."); return; }
 
+  const fila = filas.find(f => f.id === colectaDiariaEditandoId);
   const btn = document.getElementById("btn-guardar-colecta-diaria-editar");
   btn.disabled = true;
   try {
     const { error } = await sb.from("colectas_diarias")
-      .update({ hora_colecta: hora, chofer_id: choferId, monto, observacion })
+      .update({ hora_colecta: hora, chofer_id: choferId, monto, modo_pago: modoPago, observacion })
       .eq("id", colectaDiariaEditandoId);
     if(error){ console.error(error); await mostrarAviso("No se pudo guardar."); return; }
+    // El modo de pago es una decisión de TODO el día del repartidor, no de
+    // esta colecta puntual -- se propaga al resto de sus colectas de ese
+    // día para que el motor de liquidación (que agrupa por chofer+fecha)
+    // no quede con filas contradictorias el mismo día.
+    if(fila){
+      const { error: errProp } = await sb.from("colectas_diarias")
+        .update({ modo_pago: modoPago })
+        .eq("chofer_id", fila.chofer_id).eq("fecha", fechaActual).neq("id", colectaDiariaEditandoId);
+      if(errProp) console.error("Error propagando modo de pago al resto del día:", errProp);
+    }
     document.getElementById("modal-colecta-diaria-editar").hidden = true;
     colectaDiariaEditandoId = null;
     await cargarDelDia();

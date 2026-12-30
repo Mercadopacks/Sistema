@@ -221,10 +221,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   // `turnosOriginalesModalChofer` (la foto de cuando se abrió el modal)
   // para mandar solo los inserts/updates/deletes que correspondan.
   let choferModalId = null; // null = alta nueva
-  let turnosModalChofer = []; // [{id, turno, zona, localidades, modo_pago_colecta}] -- id numérico (ya en la base) o "tmp<n>" (agregado en esta sesión del modal)
-  // Módulo Colectas (pedido 2026-12-09/10): modo de pago de colectas, por
-  // chofer/turno -- no varía colecta por colecta para un mismo chofer.
-  const MODO_PAGO_COLECTA_LABEL = { dia: "Por día", punto: "Por punto" };
+  let turnosModalChofer = []; // [{id, turno, zona, localidades}] -- id numérico (ya en la base) o "tmp<n>" (agregado en esta sesión del modal)
   let turnosOriginalesModalChofer = []; // foto de los turnos tal cual estaban al abrir (solo edición), para diffear al Guardar
   let turnoEditandoIndex = null; // índice en turnosModalChofer, null = modo "agregar"
   let contadorTmpTurno = 0;
@@ -241,6 +238,10 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     `).join("") || '<span class="sin-datos">Sin localidades cargadas.</span>';
 
     crearComboGenerico("modal-chofer-vehiculo", (valor)=>{ document.getElementById("modal-chofer-vehiculo").dataset.valorActual = valor; });
+    crearComboGenerico("modal-chofer-modo-pago-colecta", (valor)=>{
+      document.getElementById("modal-chofer-modo-pago-colecta").dataset.valorActual = valor;
+      actualizarEstadoPrecioColectaDia();
+    });
     crearComboGenerico("modal-chofer-turno-turno", (valor)=>{ document.getElementById("modal-chofer-turno-turno").dataset.valorActual = valor; });
     crearComboGenerico("modal-chofer-turno-zona", (valor)=>{ document.getElementById("modal-chofer-turno-zona").dataset.valorActual = valor; });
     crearMultiSelectGenerico("modal-chofer-turno-localidades");
@@ -365,7 +366,6 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     fijarValorCombo("modal-chofer-turno-turno", "", "Elegir…");
     fijarValorCombo("modal-chofer-turno-zona", "", "Elegir…");
     fijarValorMultiselect("modal-chofer-turno-localidades", "");
-    document.getElementById("modal-chofer-turno-modo-pago-colecta").value = "";
     document.getElementById("btn-agregar-turno-modal-chofer").innerHTML = '<i data-lucide="plus"></i>';
     document.getElementById("btn-agregar-turno-modal-chofer").title = "Agregar turno";
     document.getElementById("btn-cancelar-edicion-turno-modal-chofer").hidden = true;
@@ -375,7 +375,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   function renderTurnosModalChofer(){
     const tbody = document.getElementById("tabla-turnos-modal-chofer");
     if(!turnosModalChofer.length){
-      tbody.innerHTML = `<tr><td colspan="5" class="sin-datos">Sin turnos cargados.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Sin turnos cargados.</td></tr>`;
       return;
     }
     tbody.innerHTML = turnosModalChofer.map(t => `
@@ -383,7 +383,6 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
         <td>${t.turno}</td>
         <td>${t.zona ? tituloTexto(t.zona) : "—"}</td>
         <td>${t.localidades ? tituloTexto(t.localidades) : "—"}</td>
-        <td>${MODO_PAGO_COLECTA_LABEL[t.modo_pago_colecta] || "—"}</td>
         <td class="col-opciones">
           <span class="opciones-fila">
             <button type="button" class="btn-icono-chico editar-turno" data-id="${t.id}" title="Editar"><i data-lucide="pencil"></i></button>
@@ -421,6 +420,15 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   }
   document.getElementById("modal-chofer-telefono").addEventListener("input", actualizarPreviewTelefonoModalChofer);
 
+  // Pedido 2026-12-30: "Pago colecta" pasó de ser por turno a un solo valor
+  // por chofer (pestaña Precios), default "Por punto" -- el monto fijo solo
+  // tiene sentido si está en "Por día", así que se deshabilita (no se
+  // oculta, para no perder de vista que existe) en el otro caso.
+  function actualizarEstadoPrecioColectaDia(){
+    const esPorDia = document.getElementById("modal-chofer-modo-pago-colecta").dataset.valorActual === "dia";
+    document.getElementById("modal-chofer-precio-colecta-dia").disabled = !esPorDia;
+  }
+
   async function abrirModalChofer(fila){
     cambiarTabChofer("detalle");
     choferModalId = fila ? fila.id : null;
@@ -433,6 +441,12 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     document.getElementById("modal-chofer-titulo").textContent = fila ? `Editar repartidor — ${tituloNombre(fila.nombre)}` : "Agregar repartidor";
     document.getElementById("modal-chofer-nombre").value = fila ? (fila.nombre || "") : "";
     document.getElementById("modal-chofer-telefono").value = fila ? (fila.telefono || "") : "";
+    document.getElementById("modal-chofer-cuit").value = fila ? (fila.cuit || "") : "";
+    document.getElementById("modal-chofer-alias-pago").value = fila ? (fila.alias_pago || "") : "";
+    document.getElementById("modal-chofer-cbu").value = fila ? (fila.cbu || "") : "";
+    document.getElementById("modal-chofer-precio-colecta-dia").value = fila && fila.precio_colecta_dia != null ? fila.precio_colecta_dia : "";
+    fijarValorCombo("modal-chofer-modo-pago-colecta", fila ? (fila.modo_pago_colecta || "punto") : "punto", "Por punto");
+    actualizarEstadoPrecioColectaDia();
     actualizarPreviewTelefonoModalChofer();
     fijarValorCombo("modal-chofer-vehiculo", fila ? fila.tipo_vehiculo : "", "Elegir…");
     document.getElementById("modal-chofer-activo").checked = fila ? !!fila.activo : true;
@@ -473,7 +487,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     const actualizados = finales.filter(t => {
       if(String(t.id).startsWith("tmp")) return false;
       const original = originales.find(o => o.id === t.id);
-      return original && (original.turno !== t.turno || original.zona !== t.zona || original.localidades !== t.localidades || original.modo_pago_colecta !== t.modo_pago_colecta);
+      return original && (original.turno !== t.turno || original.zona !== t.zona || original.localidades !== t.localidades);
     });
 
     if(aBorrar.length){
@@ -481,12 +495,12 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       if(error) return { error };
     }
     for(const t of actualizados){
-      const { error } = await sb.from("choferes_roster_turno").update({ turno: t.turno, zona: t.zona, localidades: t.localidades, modo_pago_colecta: t.modo_pago_colecta }).eq("id", t.id);
+      const { error } = await sb.from("choferes_roster_turno").update({ turno: t.turno, zona: t.zona, localidades: t.localidades }).eq("id", t.id);
       if(error) return { error };
     }
     let insertados = [];
     if(nuevos.length){
-      const payload = nuevos.map((t, i) => ({ chofer_id: choferId, turno: t.turno, zona: t.zona, localidades: t.localidades, modo_pago_colecta: t.modo_pago_colecta, orden: originales.length + i }));
+      const payload = nuevos.map((t, i) => ({ chofer_id: choferId, turno: t.turno, zona: t.zona, localidades: t.localidades, orden: originales.length + i }));
       const { data, error } = await sb.from("choferes_roster_turno").insert(payload).select();
       if(error) return { error };
       insertados = data;
@@ -505,6 +519,11 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     const vals = {
       nombre: document.getElementById("modal-chofer-nombre").value.trim(),
       telefono: normalizarTelefonoWhatsapp(document.getElementById("modal-chofer-telefono").value) || null,
+      cuit: document.getElementById("modal-chofer-cuit").value.trim() || null,
+      alias_pago: document.getElementById("modal-chofer-alias-pago").value.trim() || null,
+      cbu: document.getElementById("modal-chofer-cbu").value.trim() || null,
+      precio_colecta_dia: document.getElementById("modal-chofer-precio-colecta-dia").value === "" ? null : Number(document.getElementById("modal-chofer-precio-colecta-dia").value),
+      modo_pago_colecta: document.getElementById("modal-chofer-modo-pago-colecta").dataset.valorActual || "punto",
       tipo_vehiculo: document.getElementById("modal-chofer-vehiculo").dataset.valorActual || null,
       activo: document.getElementById("modal-chofer-activo").checked,
       asiste_sabado: document.getElementById("modal-chofer-asiste-sabado").checked,
@@ -519,7 +538,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       adminChoferesData.push(data);
 
       if(turnosModalChofer.length){
-        const payload = turnosModalChofer.map((t, i) => ({ chofer_id: data.id, turno: t.turno, zona: t.zona, localidades: t.localidades, modo_pago_colecta: t.modo_pago_colecta, orden: i }));
+        const payload = turnosModalChofer.map((t, i) => ({ chofer_id: data.id, turno: t.turno, zona: t.zona, localidades: t.localidades, orden: i }));
         const { data: turnosInsertados, error: errorTurnos } = await sb.from("choferes_roster_turno").insert(payload).select();
         if(errorTurnos){ console.error(errorTurnos); await mostrarAviso("El repartidor se creó, pero no se pudieron guardar sus turnos -- agregalos editándolo."); }
         else adminChoferesTurnos[data.id] = turnosInsertados;
@@ -560,7 +579,6 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     const turno = document.getElementById("modal-chofer-turno-turno").dataset.valorActual || "";
     const zona = document.getElementById("modal-chofer-turno-zona").dataset.valorActual || null;
     const localidades = document.getElementById("modal-chofer-turno-localidades").dataset.valorActual || null;
-    const modo_pago_colecta = document.getElementById("modal-chofer-turno-modo-pago-colecta").value || null;
     if(!turno){ await mostrarAviso("El turno es obligatorio."); return; }
 
     // Bug real 2026-12-12: sin este chequeo, un doble clic acá (o volver a
@@ -574,9 +592,9 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
     if(yaExiste){ await mostrarAviso("Ese turno ya está cargado para este repartidor."); return; }
 
     if(turnoEditandoIndex == null){
-      turnosModalChofer.push({ id: `tmp${++contadorTmpTurno}`, turno, zona, localidades, modo_pago_colecta });
+      turnosModalChofer.push({ id: `tmp${++contadorTmpTurno}`, turno, zona, localidades });
     } else {
-      turnosModalChofer[turnoEditandoIndex] = { ...turnosModalChofer[turnoEditandoIndex], turno, zona, localidades, modo_pago_colecta };
+      turnosModalChofer[turnoEditandoIndex] = { ...turnosModalChofer[turnoEditandoIndex], turno, zona, localidades };
     }
     resetearFormularioTurno();
     renderTurnosModalChofer();
@@ -595,7 +613,6 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
       fijarValorCombo("modal-chofer-turno-turno", fila.turno, "Elegir…");
       fijarValorCombo("modal-chofer-turno-zona", fila.zona, "Elegir…");
       fijarValorMultiselect("modal-chofer-turno-localidades", fila.localidades);
-      document.getElementById("modal-chofer-turno-modo-pago-colecta").value = fila.modo_pago_colecta || "";
       document.getElementById("btn-agregar-turno-modal-chofer").innerHTML = '<i data-lucide="check"></i>';
       document.getElementById("btn-agregar-turno-modal-chofer").title = "Guardar cambios de este turno";
       document.getElementById("btn-cancelar-edicion-turno-modal-chofer").hidden = false;

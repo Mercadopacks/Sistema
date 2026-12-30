@@ -17,6 +17,7 @@
 <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
 <!-- Pedido 2026-12-29: "Descargar todos (PDF)" de Liquidación Repartidores arma un .zip con un PDF por repartidor (se mandan por WhatsApp uno por uno, no sirve un PDF combinado) -->
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <!-- Pedido 2026-12-16: mapa de pines en Colectas · Seguimiento, ver js/pantallas/colectas-seguimiento.js -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -1083,7 +1084,8 @@
   main > #vista-liquidacion-clientes, main > #vista-liquidacion-consolidada,
   main > #vista-extras-liquidacion-clientes, main > #vista-extras-liquidacion-repartidores,
   main > #vista-liquidacion-repartidores, main > #vista-fallidos,
-  main > #vista-remitos, main > #vista-repa-ruta, main > #vista-repa-asistencia{
+  main > #vista-remitos, main > #vista-repa-ruta, main > #vista-repa-asistencia,
+  main > #vista-conciliacion-pagos-repartidores{
     height:100%; display:flex; flex-direction:column; min-height:0;
   }
   /* El/los `.card` que contienen la tabla principal absorben el espacio
@@ -1112,7 +1114,8 @@
   main > #vista-liquidacion-repartidores > .card,
   #vista-fallidos > .card,
   main > #vista-remitos > .card,
-  main > #vista-repa-asistencia > .card{
+  main > #vista-repa-asistencia > .card,
+  main > #vista-conciliacion-pagos-repartidores > .card{
     flex:1; display:flex; flex-direction:column; min-height:260px; overflow:hidden;
   }
   /* Seguimiento en Ruta: el wrapper propio #ruta-main-content tiene,
@@ -1169,7 +1172,8 @@
   main > #vista-remitos > .card > .tabla-scroll,
   main > #vista-repa-asistencia > .card > .tabla-scroll,
   #vista-fallidos > .card > .tabla-scroll,
-  #ruta-main-content > .card:last-child > .tabla-scroll{
+  #ruta-main-content > .card:last-child > .tabla-scroll,
+  main > #vista-conciliacion-pagos-repartidores > .card > .tabla-scroll{
     flex:1; min-height:230px; max-height:none;
   }
   .cel-input{
@@ -1177,6 +1181,16 @@
     font-family:inherit; font-size:12px; color:var(--negro); background:#fff;
   }
   .cel-input.ancho{min-width:110px;}
+  /* Pedido 2026-12-29: en Conciliación de Pagos los campos de Cliente/Monto
+     1-3 quedaban muy pegados entre sí (misma densidad que una grilla de
+     solo texto, pero acá cada celda tiene un control interactivo) -- más
+     padding de celda + un piso de ancho mayor para combos/inputs de esta
+     tabla puntual, sin tocar el resto de las grillas del sistema. */
+  #vista-conciliacion-pagos-repartidores table th,
+  #vista-conciliacion-pagos-repartidores table td{padding:10px 12px;}
+  #vista-conciliacion-pagos-repartidores .cel-input{min-width:100px;}
+  #vista-conciliacion-pagos-repartidores .combo-filtro{min-width:150px;}
+  #vista-conciliacion-pagos-repartidores table td{white-space:nowrap;}
   .cel-input:disabled{background:var(--fondo); color:#777; cursor:not-allowed;}
   input.cel-input[type="checkbox"]{width:16px; height:16px; min-width:0; accent-color:var(--dorado); cursor:pointer;}
   .btn-borrar-fila{background:transparent; color:#c0392b; padding:4px;}
@@ -1729,6 +1743,9 @@
         <button class="nav-subitem" data-vista="liquidacion-repartidores">
           <i data-lucide="wallet"></i><span class="texto">Liquidación Repartidores</span>
         </button>
+        <button class="nav-subitem" data-vista="conciliacion-pagos-repartidores">
+          <i data-lucide="hand-coins"></i><span class="texto">Conciliación de Pagos</span>
+        </button>
       </div>
       <!-- Configuración (ex "Administración") — un solo ítem acá; el
            submenú de ABMs vive DENTRO de la pantalla, no en este sidebar
@@ -2272,6 +2289,37 @@
                 <tr><th>Repartidor</th><th>Cant. envíos</th><th>Monto a pagar</th><th>Estado</th><th>Última actualización</th><th class="col-opciones">Opciones</th></tr>
               </thead>
               <tbody id="tabla-liquidacion-repartidores"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Conciliación de Pagos (pedido 2026-12-28): repartir el pago de
+           cada liquidación YA GENERADA entre hasta 3 clientes/fletes que le
+           transfieren directo al repartidor, y registrar quién pagó y
+           cuándo. Reemplaza la hoja Pagos_Repartidores + Apps Script de la
+           planilla vieja. -->
+      <div id="vista-conciliacion-pagos-repartidores" hidden>
+        <div class="card">
+          <div class="buscar-mas-filtrar">
+            <input id="buscar-conciliacion-pagos-repartidores" class="buscador" placeholder="Buscar repartidor…" />
+            <div id="combo-conciliacion-pagos-periodo-wrap"></div>
+            <span class="total-liquidacion-grilla" id="total-conciliacion-pagos-repartidores"></span>
+            <div class="acciones-icono">
+              <button type="button" class="btn-icono-chico btn-dorado" id="btn-actualizar-datos-pago-conciliacion" title="Actualizar CUIT/Alias/CBU" aria-label="Vuelve a traer CUIT/Alias/CBU del ABM de Repartidores"><i data-lucide="refresh-cw"></i></button>
+              <button type="button" class="btn-icono-chico btn-dorado" id="btn-generar-excels-tienda" title="Generar Excels por tienda" aria-label="Descarga un ZIP con un Excel por cada tienda a transferir"><i data-lucide="file-spreadsheet"></i></button>
+            </div>
+          </div>
+          <div class="tabla-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Repartidor</th><th>CUIT</th><th>Alias</th><th>CBU</th><th>Total a pagar</th>
+                  <th>Cliente 1</th><th>Monto 1</th><th>Cliente 2</th><th>Monto 2</th><th>Cliente 3</th><th>Monto 3</th>
+                  <th>Diferencia</th><th>Pagado</th><th>Fecha de pago</th>
+                </tr>
+              </thead>
+              <tbody id="tabla-conciliacion-pagos-repartidores"></tbody>
             </table>
           </div>
         </div>
@@ -3078,6 +3126,14 @@
             </label>
             <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="circle-dollar-sign"></i>Precio</span>
               <input type="number" min="0" step="0.01" id="colecta-diaria-precio" class="cel-input" />
+            </label>
+            <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="package-check"></i>Modo de pago (este día)</span>
+              <select id="colecta-diaria-modo-pago" class="cel-input">
+                <option value="">— Según configuración del repartidor —</option>
+                <option value="dia">Por día (monto fijo)</option>
+                <option value="punto">Por punto</option>
+              </select>
+              <small style="color:var(--texto-secundario, #6b6b6b); font-size:12px;">Afecta a TODAS las colectas de este repartidor ese día, no solo esta.</small>
             </label>
             <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="message-square"></i>Observaciones</span>
               <input type="text" id="colecta-diaria-observacion" class="cel-input" />
@@ -4096,6 +4152,15 @@
           <input class="cel-input" id="modal-chofer-telefono" placeholder="Ej: 11 2233-4455 (código de área + número, sin 0 ni 15)" />
           <small id="modal-chofer-telefono-preview" style="color:var(--texto-secundario, #6b6b6b); font-size:12px;"></small>
         </label>
+        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="credit-card"></i>CUIT</span>
+          <input class="cel-input" id="modal-chofer-cuit" />
+        </label>
+        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="at-sign"></i>Alias (pago)</span>
+          <input class="cel-input" id="modal-chofer-alias-pago" />
+        </label>
+        <label class="modal-abm-label"><span class="label-con-icono"><i data-lucide="landmark"></i>CBU</span>
+          <input class="cel-input" id="modal-chofer-cbu" />
+        </label>
         <div class="modal-abm-label"><span class="label-con-icono"><i data-lucide="car"></i>Vehículo</span>
           <div class="combo-filtro" id="modal-chofer-vehiculo" data-valor-actual="">
             <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Elegir…</button>
@@ -4103,8 +4168,6 @@
           </div>
         </div>
         <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-activo" /> <span class="label-con-icono"><i data-lucide="check-circle-2"></i>Activo</span></label>
-        <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-asiste-sabado" /> <span class="label-con-icono"><i data-lucide="calendar"></i>Asiste sábado</span></label>
-        <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-backup" /> <span class="label-con-icono"><i data-lucide="repeat"></i>Es backup (sin turno fijo)</span></label>
         <label class="modal-abm-label campo-span-completo"><span class="label-con-icono"><i data-lucide="sticky-note"></i>Observaciones</span>
           <input class="cel-input" id="modal-chofer-observaciones" />
         </label>
@@ -4112,6 +4175,10 @@
     </div>
 
     <div class="tab-cuerpo-chofer" data-tab-cuerpo="turnos" hidden>
+      <div style="display:flex; gap:24px; margin-bottom:14px;">
+        <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-asiste-sabado" /> <span class="label-con-icono"><i data-lucide="calendar"></i>Asiste sábado</span></label>
+        <label class="modal-abm-check"><input type="checkbox" id="modal-chofer-backup" /> <span class="label-con-icono"><i data-lucide="repeat"></i>Es backup (sin turno fijo)</span></label>
+      </div>
       <p class="texto-muted" style="font-size:13px; margin:0 0 10px;">Un repartidor puede hacer distinta zona/localidades según el turno (ej. CABA a las 12:00 y Zona Norte a las 15:00). Se guardan recién al tocar "Guardar".</p>
       <div style="display:flex; align-items:flex-end; gap:14px;">
         <div class="modal-abm-label" style="flex:1;"><span class="label-con-icono"><i data-lucide="clock"></i>Turno</span>
@@ -4126,7 +4193,7 @@
             <ul class="combo-filtro-lista" role="listbox" hidden><li data-valor="" aria-selected="true">Elegir…</li></ul>
           </div>
         </div>
-        <div class="modal-abm-label" style="flex:1;"><span class="label-con-icono"><i data-lucide="map-pinned"></i>Localidades</span>
+        <div class="modal-abm-label" style="flex:2;"><span class="label-con-icono"><i data-lucide="map-pinned"></i>Localidades</span>
           <div class="combo-filtro" id="modal-chofer-turno-localidades" data-valor-actual="">
             <button type="button" class="combo-filtro-btn" aria-haspopup="true" aria-expanded="false">Elegir…</button>
             <div class="panel-filtros-ruta panel-multiselect" hidden>
@@ -4136,25 +4203,32 @@
             </div>
           </div>
         </div>
-        <div class="modal-abm-label" style="flex:1;"><span class="label-con-icono"><i data-lucide="package-check"></i>Pago colecta</span>
-          <select id="modal-chofer-turno-modo-pago-colecta" class="cel-input">
-            <option value="">— N/A —</option>
-            <option value="dia">Por día</option>
-            <option value="punto">Por punto</option>
-          </select>
-        </div>
         <button type="button" class="btn-icono-chico" id="btn-cancelar-edicion-turno-modal-chofer" title="Cancelar edición" hidden><i data-lucide="x"></i></button>
         <button type="button" class="btn-icono-chico btn-icono-dorado" id="btn-agregar-turno-modal-chofer" title="Agregar turno"><i data-lucide="plus"></i></button>
       </div>
       <div class="tabla-scroll" style="margin-top:14px;">
         <table>
-          <thead><tr><th>Turno</th><th>Zona</th><th>Localidades</th><th>Pago colecta</th><th class="col-opciones">Opciones</th></tr></thead>
+          <thead><tr><th>Turno</th><th>Zona</th><th>Localidades</th><th class="col-opciones">Opciones</th></tr></thead>
           <tbody id="tabla-turnos-modal-chofer"></tbody>
         </table>
       </div>
     </div>
 
     <div class="tab-cuerpo-chofer" data-tab-cuerpo="precios" hidden>
+      <div style="display:flex; gap:14px; margin-bottom:16px;">
+        <div class="modal-abm-label" style="max-width:260px;"><span class="label-con-icono"><i data-lucide="package-check"></i>Pago colecta</span>
+          <div class="combo-filtro" id="modal-chofer-modo-pago-colecta" data-valor-actual="punto">
+            <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Por punto</button>
+            <ul class="combo-filtro-lista" role="listbox" hidden>
+              <li data-valor="punto" aria-selected="true">Por punto</li>
+              <li data-valor="dia">Por día</li>
+            </ul>
+          </div>
+        </div>
+        <label class="modal-abm-label" style="max-width:260px;"><span class="label-con-icono"><i data-lucide="package-check"></i>Monto colecta por día</span>
+          <input class="cel-input" id="modal-chofer-precio-colecta-dia" type="number" step="0.01" placeholder="Ej: 100000" />
+        </label>
+      </div>
       <p class="texto-muted" style="font-size:13px; margin:0 0 10px;">Precio por envío entregado, según Cordón y Tamaño del paquete. Se guardan recién al tocar "Guardar".</p>
       <div class="tabla-scroll" id="modal-chofer-seccion-precios">
         <table>
@@ -4299,6 +4373,7 @@ import { cargarAdminUsuarios } from "./js/admin/usuarios.js";
 import { prepararLiquidacionClientes } from "./js/pantallas/liquidacion-clientes.js";
 // Pedido 2026-12-26: Liquidación Repartidores (motor semanal, espejo leve de Liquidación Clientes).
 import { prepararLiquidacionRepartidores } from "./js/pantallas/liquidacion-repartidores.js";
+import { prepararConciliacionPagos } from "./js/pantallas/conciliacion-pagos.js";
 import { cargarLiquidacionConsolidada, cargarAdminRelacionesClientes } from "./js/pantallas/liquidacion-consolidada.js";
 import { cargarAdminParametrosVistas } from "./js/admin/parametros-vistas.js";
 // Pedido 2026-11-25: Mis Liquidaciones (solo lectura, acotada al propio cliente) en js/.
@@ -4545,6 +4620,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     "detalle-liquidacion-repartidor": { titulo: "Liquidación Repartidores", icono: "truck", el: document.getElementById("vista-detalle-liquidacion-repartidor"), volver: "liquidacion-repartidores" },
     "extras-liquidacion-clientes": { titulo: "Adicionales (Clientes)", icono: "list-plus", el: document.getElementById("vista-extras-liquidacion-clientes"), volver: "liquidacion-clientes" },
     "extras-liquidacion-repartidores": { titulo: "Adicionales (Repartidores)", icono: "list-plus", el: document.getElementById("vista-extras-liquidacion-repartidores"), volver: "liquidacion-repartidores" },
+    "conciliacion-pagos-repartidores": { titulo: "Conciliación de Pagos", icono: "hand-coins", el: document.getElementById("vista-conciliacion-pagos-repartidores") },
     "admin": { titulo: "Configuración", icono: "settings", el: document.getElementById("vista-admin") },
   };
 
@@ -4598,9 +4674,10 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     document.querySelector('.nav-group-label[data-grupo="repartidores"]').classList.toggle("activo", v === "repa-ruta" || v === "repa-asistencia" || v === "repa-vivo");
     document.querySelector('.nav-group-label[data-grupo="colectas"]').classList.toggle("activo", v === "colectas-planificacion" || v === "colectas-seguimiento" || v === "colectas-historial");
     document.querySelector('.nav-group-label[data-grupo="liquidacion-clientes"]').classList.toggle("activo", v === "mis-liquidaciones" || v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente" || v === "liquidacion-consolidada" || v === "extras-liquidacion-clientes");
-    document.querySelector('.nav-group-label[data-grupo="liquidacion-repartidores"]').classList.toggle("activo", v === "liquidacion-repartidores" || v === "detalle-liquidacion-repartidor" || v === "extras-liquidacion-repartidores");
+    document.querySelector('.nav-group-label[data-grupo="liquidacion-repartidores"]').classList.toggle("activo", v === "liquidacion-repartidores" || v === "detalle-liquidacion-repartidor" || v === "extras-liquidacion-repartidores" || v === "conciliacion-pagos-repartidores");
     document.querySelector('.nav-subitem[data-vista="liquidacion-clientes"]').classList.toggle("activo", v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente");
     document.querySelector('.nav-subitem[data-vista="liquidacion-repartidores"]').classList.toggle("activo", v === "liquidacion-repartidores" || v === "detalle-liquidacion-repartidor");
+    document.querySelector('.nav-subitem[data-vista="conciliacion-pagos-repartidores"]').classList.toggle("activo", v === "conciliacion-pagos-repartidores");
     Object.entries(vistas).forEach(([key, cfg])=>{ cfg.el.hidden = key !== v; });
     document.getElementById("titulo-vista").textContent = vistas[v].titulo;
     // Pedido 2026-11-24: ">" (hijo directo) a propósito — el ícono del
@@ -4648,6 +4725,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     if(v === "liquidacion-consolidada") cargarLiquidacionConsolidada();
     if(v === "extras-liquidacion-clientes") moduloExtrasClientes.inicializar().then(()=> moduloExtrasClientes.cargar());
     if(v === "extras-liquidacion-repartidores") moduloExtrasRepartidores.inicializar().then(()=> moduloExtrasRepartidores.cargar());
+    if(v === "conciliacion-pagos-repartidores") prepararConciliacionPagos();
     if(v === "admin") seleccionarModoAdmin(modoAdminActual);
   }
   registrarNavegador(seleccionarVista);
