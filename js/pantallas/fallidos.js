@@ -1181,18 +1181,27 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     // modo "todos"
     renderKpisFallidos(stateFallidos.filas);
 
-    // Pedido 2026-12-12: con una búsqueda activa (2+ caracteres), se
-    // ignoran Tipo/Destino/Estatus y la ventana de 21 días -- los
-    // resultados vienen de fallidos_buscar() (ver buscarFallidosGlobal()),
-    // que ya busca en TODO el historial del servidor.
+    // Pedido 2026-12-12: con una búsqueda activa (2+ caracteres), se ignora
+    // la ventana de 21 días -- los resultados vienen de fallidos_buscar()
+    // (ver buscarFallidosGlobal()), que ya busca en TODO el historial del
+    // servidor. Pedido 2026-12-30: los filtros de Tipo/Destino/Estatus SÍ
+    // se siguen aplicando sobre esos resultados (antes se ignoraban del
+    // todo -- bug real: buscar "pendientes" de un repartidor mezclaba
+    // entregas ya cerradas de otros casos con el mismo texto, ej. otro
+    // repartidor con el mismo apellido).
     const infoBusqueda = document.getElementById("fallidos-busqueda-info");
     const textoBuscado = stateFallidos.search;
     if(textoBuscado.length >= 2){
       infoBusqueda.hidden = false;
       infoBusqueda.textContent = stateFallidos.buscandoGlobal
         ? `Buscando "${textoBuscado}" en todo el historial…`
-        : `Mostrando resultados de "${textoBuscado}" en todo el historial, ignorando los filtros de Tipo/Destino/Estatus.`;
-      let filas = [...(stateFallidos.resultadoBusqueda || [])].sort((a, b) => (b.dias ?? -1) - (a.dias ?? -1));
+        : `Mostrando resultados de "${textoBuscado}" en todo el historial (ignorando la ventana de 21 días).`;
+      let filas = [...(stateFallidos.resultadoBusqueda || [])];
+      if(stateFallidos.tipo !== "todos") filas = filas.filter(f => f.tipo === stateFallidos.tipo);
+      if(stateFallidos.destino) filas = filas.filter(f => f.destino === stateFallidos.destino);
+      if(stateFallidos.estatus === "pendiente") filas = filas.filter(f => f.estatus === "pendiente");
+      else if(stateFallidos.estatus === "cerrados") filas = filas.filter(f => f.estatus !== "pendiente");
+      filas = filas.sort((a, b) => (b.dias ?? -1) - (a.dias ?? -1));
       renderTablaFallidos(filas, "tabla-fallidos", {
         incluirRepartidor: true, colspanVacio: 15,
         checkTodosId: "check-todos-fallidos", btnCerrarId: "btn-cerrar-seleccionados-fallidos", countId: "fallidos-seleccionados-count",
