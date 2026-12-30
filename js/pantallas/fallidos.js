@@ -419,7 +419,9 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       // repartidor (chofer_lightdata_id) que tenía el envío AL MOMENTO
       // DE CERRAR el caso contra el que tiene AHORA -- si cambió, es un
       // reparto nuevo y debe tratarse como una falla nueva.
-      const reabierto = !!(original && original.estatus !== "pendiente"
+      // Sin clasif (ej. ya "Entregado") no hay falla nueva: que lo haya
+      // entregado otro repartidor es el recorrido normal, no una reapertura.
+      const reabierto = !!(clasif && original && original.estatus !== "pendiente"
         && original.chofer_lightdata_id_cierre != null
         && envio.chofer_lightdata_id != null
         && envio.chofer_lightdata_id !== original.chofer_lightdata_id_cierre);
