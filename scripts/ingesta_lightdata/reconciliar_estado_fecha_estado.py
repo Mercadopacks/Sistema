@@ -192,8 +192,12 @@ def construir_mapa_canonico():
     conn = psycopg2.connect(os.environ["SUPABASE_DB_URL"])
     try:
         cur = conn.cursor()
-        cur.execute("select distinct estado from envios where estado is not null")
-        mapa = {}
+        # Si conviven dos variantes en la base, gana la de
+        # parametros_fallidos_mapeo (match exacto en Fallidos) y después la
+        # más usada; con un DISTINCT sin orden podía ganar la minúscula.
+        cur.execute("select estado from parametros_fallidos_mapeo")
+        mapa = {estado.lower(): estado for (estado,) in cur.fetchall()}
+        cur.execute("select estado from envios where estado is not null group by estado order by count(*) desc")
         for (estado,) in cur.fetchall():
             mapa.setdefault(estado.lower(), estado)
         return mapa

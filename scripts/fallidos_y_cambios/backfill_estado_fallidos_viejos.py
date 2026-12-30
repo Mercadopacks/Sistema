@@ -6,11 +6,11 @@ agregado 2026-11-20) para mantener al día los casos de Fallidos y Cambios
 que quedan fuera de los 3 días que cubre el refresco en vivo normal
 (`vincular_choferes_envios.py`, `RANGO_DIAS_LIVE`).
 
-Alcance reducido (2026-12-10): `envios.estado`/`fecha_estado` ya NO se
-tocan acá -- `reconciliar_estado_fecha_estado.py` (ver
-scripts/ingesta_lightdata/, mismo cron diario de Fallidos pero 15 min
-después) los cubre para TODO envío. Este script sigue existiendo solo para
-`chofer_lightdata_id`/`logistica_inversa_real`.
+Actualiza `chofer_lightdata_id`/`logistica_inversa_real` de los candidatos y
+`estado`/`fecha_estado` de todo envío sin entregar fuera de esa ventana. Bug
+real 2026-12-30 (426A, Ecommerce Lab): el estado dependía solo de
+`reconciliar_estado_fecha_estado.py` (1 vez por día, últimos 7 días), así que
+un envío entregado al 4to día seguía como pendiente hasta el día siguiente.
 
 Arma la lista de candidatos DESDE NUESTRA PROPIA BASE (los que hoy están
 en `parametros_fallidos_mapeo`, tienen `logistica_inversa_real=true`, están
@@ -46,7 +46,7 @@ Uso:
     python backfill_estado_fallidos_viejos.py [--dry-run]
 
 Necesita: LIGHTDATA_USER, LIGHTDATA_PASS, SUPABASE_URL,
-SUPABASE_SERVICE_ROLE_KEY (entorno o scripts/.env).
+SUPABASE_SERVICE_ROLE_KEY, SUPABASE_DB_URL (entorno o scripts/.env).
 """
 
 import os
@@ -55,17 +55,21 @@ import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
+import psycopg2
 from dotenv import load_dotenv
 from supabase import create_client
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ingesta_lightdata"))
-from publicar_supabase import texto_o_none, normalizar_id  # noqa: E402
-from reconciliar_estado_fecha_estado import descargar_rango, _filas_crudas  # noqa: E402
+from publicar_supabase import texto_o_none, normalizar_id, parsear_fecha  # noqa: E402
+from reconciliar_estado_fecha_estado import descargar_rango, _filas_crudas, construir_mapa_canonico, _normalizar_para_comparar  # noqa: E402
 from sincronizar_lightdata import con_reintentos  # noqa: E402
 
 load_dotenv()
 
 LOTE_RPC = 500
+PAGINA_LECTURA = 1000  # tope de PostgREST: sin paginar, el resto se pierde sin error
+
+ESTADOS_FINALES = ["Entregado", "Entregado 2DA visita", "Devuelto al cliente"]
 
 # Mismo valor que el default de RANGO_DIAS_LIVE en vincular_choferes_envios.py
 # (ese script ya refresca en vivo, cada 10 min, todo lo que caiga en esta
@@ -96,6 +100,54 @@ def _fecha_art_hoy():
     return (datetime.now(timezone.utc) + timedelta(hours=-3)).date()
 
 
+def _leer_todo(armar_consulta):
+    filas = []
+    while True:
+        pagina = armar_consulta().order("id_interno") \
+            .range(len(filas), len(filas) + PAGINA_LECTURA - 1).execute().data
+        filas += pagina
+        if len(pagina) < PAGINA_LECTURA:
+            return filas
+
+
+def _es_viejo(fecha_mercadopacks):
+    if not fecha_mercadopacks:
+        return True
+    fecha = datetime.strptime(fecha_mercadopacks[:10], "%Y-%m-%d").date()
+    return fecha < _fecha_art_hoy() - timedelta(days=RANGO_DIAS_LIVE_REFERENCIA - 1)
+
+
+def obtener_sin_entregar():
+    """id_interno -> fila de los envíos que ya no toca el refresco en vivo y
+    que en la base todavía no figuran entregados ni devueltos. SQL directo:
+    por PostgREST este filtro corta por statement timeout."""
+    conn = psycopg2.connect(os.environ["SUPABASE_DB_URL"])
+    try:
+        cur = conn.cursor()
+        cur.execute("""select id_interno, tracking, estado, fecha_estado, fecha_mercadopacks
+                       from envios where estado is null or estado <> all(%s)""", (ESTADOS_FINALES,))
+        filas = [{
+            "id_interno": i, "tracking": t, "estado": e,
+            "fecha_estado": fe and fe.isoformat(), "fecha_mercadopacks": fm and fm.isoformat(),
+        } for i, t, e, fe, fm in cur.fetchall()]
+    finally:
+        conn.close()
+    return {f["id_interno"]: f for f in filas if _es_viejo(f["fecha_mercadopacks"])}
+
+
+def calcular_cambios_estado(sin_entregar, filas_por_id, mapa_canonico):
+    cambios = []
+    for id_interno, actual in sin_entregar.items():
+        fila = filas_por_id.get(id_interno)
+        if not fila or not fila["estado"] or not fila["fecha_estado"]:
+            continue
+        estado = mapa_canonico.get(fila["estado"].lower(), fila["estado"])
+        if estado != actual["estado"] or \
+                _normalizar_para_comparar(fila["fecha_estado"]) != _normalizar_para_comparar(actual.get("fecha_estado")):
+            cambios.append({"id_interno": id_interno, "estado": estado, "fecha_estado": fila["fecha_estado"]})
+    return cambios
+
+
 def obtener_candidatos(sb):
     mapeo = sb.table("parametros_fallidos_mapeo").select("estado").execute().data
     estados = [m["estado"] for m in mapeo if m["estado"] != "A retirar"]
@@ -109,16 +161,9 @@ def obtener_candidatos(sb):
     # duplicaba el tiempo de corrida. Se agrega el mismo corte de fecha que
     # ya usa el refresco en vivo, para que este backfill solo procese lo que
     # de verdad quedó afuera de esa ventana.
-    limite_viejo = _fecha_art_hoy() - timedelta(days=RANGO_DIAS_LIVE_REFERENCIA - 1)
-
-    def _es_viejo(fecha_mercadopacks):
-        if not fecha_mercadopacks:
-            return True
-        fecha = datetime.strptime(fecha_mercadopacks[:10], "%Y-%m-%d").date()
-        return fecha < limite_viejo
-
-    por_estado = sb.table("envios").select("id_interno,tracking,fecha_mercadopacks").in_("estado", estados).execute().data
-    por_logistica = sb.table("envios").select("id_interno,tracking,fecha_mercadopacks").eq("logistica_inversa_real", True).execute().data
+    columnas = "id_interno,tracking,fecha_mercadopacks"
+    por_estado = _leer_todo(lambda: sb.table("envios").select(columnas).in_("estado", estados))
+    por_logistica = _leer_todo(lambda: sb.table("envios").select(columnas).eq("logistica_inversa_real", True))
 
     # Bug real 2026-12-29 (tracking 21124, Doña Huana): "En planta de
     # procesamiento" + chofer asignado ("Estancado", agregado 2026-12-23 en
@@ -130,8 +175,8 @@ def obtener_candidatos(sb):
     # `chofer_lightdata_id` desactualizado PARA SIEMPRE: nada volvía a
     # consultarle a Lightdata por ellos, aunque Lightdata ya los hubiera
     # reasignado (o desasignado) varias veces desde entonces.
-    por_estancado = sb.table("envios").select("id_interno,tracking,fecha_mercadopacks") \
-        .eq("estado", "En planta de procesamiento").not_.is_("chofer_lightdata_id", "null").execute().data
+    por_estancado = _leer_todo(lambda: sb.table("envios").select(columnas)
+                               .eq("estado", "En planta de procesamiento").not_.is_("chofer_lightdata_id", "null"))
 
     seg_pendientes = sb.table("fallidos_seguimiento").select("id_interno").eq("estatus", "pendiente").execute().data
     ids_seguimiento = {s["id_interno"] for s in seg_pendientes}
@@ -200,9 +245,7 @@ def construir_mapa_nombre_a_lightdata_id(sb):
 def leer_filas_excel_fallidos(ruta):
     """Extrae id_interno/Cadete/Logistica Inversa de 1 Excel de Lightdata
     -- mismo parser de filas crudas que `reconciliar_estado_fecha_estado.py`
-    (header "ID (Interno)" dentro de las primeras 10 filas), columnas
-    distintas (acá no hace falta Estado/Fecha estado, eso ya lo cubre ese
-    otro script)."""
+    (header "ID (Interno)" dentro de las primeras 10 filas)."""
     filas_crudas = _filas_crudas(ruta)
 
     fila_encabezado = None
@@ -226,6 +269,8 @@ def leer_filas_excel_fallidos(ruta):
         filas_por_id[id_interno] = {
             "cadete": texto_o_none(valores[idx["Cadete"]]) if "Cadete" in idx else None,
             "logistica_inversa": texto_o_none(valores[idx["Logistica Inversa"]]) if "Logistica Inversa" in idx else None,
+            "estado": texto_o_none(valores[idx["Estado"]]) if "Estado" in idx else None,
+            "fecha_estado": parsear_fecha(valores[idx["Fecha estado"]]) if "Fecha estado" in idx else None,
         }
     return filas_por_id
 
@@ -247,11 +292,15 @@ def main():
           f" logistica_inversa_real=true, Estancado en planta con chofer asignado,"
           f" o con caso pendiente en fallidos_seguimiento).")
 
-    if not candidatos:
+    sin_entregar = obtener_sin_entregar()
+    print(f"{len(sin_entregar)} envíos sin entregar fuera de la ventana en vivo, para refrescar estado.")
+    mapa_canonico = construir_mapa_canonico()
+
+    if not candidatos and not sin_entregar:
         print("Nada para actualizar.")
         return
 
-    fechas = [info["fecha_mercadopacks"][:10] for info in candidatos.values() if info.get("fecha_mercadopacks")]
+    fechas = [info["fecha_mercadopacks"][:10] for info in [*candidatos.values(), *sin_entregar.values()] if info.get("fecha_mercadopacks")]
     hoy = _fecha_art_hoy()
     fecha_desde = min(datetime.strptime(f, "%Y-%m-%d").date() for f in fechas) if fechas else hoy - timedelta(days=RANGO_DIAS_MAXIMO_RESPALDO)
     dias_totales = (hoy - fecha_desde).days + 1
@@ -268,6 +317,9 @@ def main():
         filas_por_id.update(leer_filas_excel_fallidos(ruta))
         tanda_desde = tanda_hasta + timedelta(days=1)
     print(f"Excel(s) descargados y leídos en {time.monotonic() - inicio:.1f}s. {len(filas_por_id)} filas con ID (Interno).")
+
+    cambios_estado = calcular_cambios_estado(sin_entregar, filas_por_id, mapa_canonico)
+    print(f"{len(cambios_estado)} envíos con estado/fecha_estado desactualizado.")
 
     mapa_nombres, ambiguos = construir_mapa_nombre_a_lightdata_id(sb)
     if ambiguos:
@@ -313,11 +365,13 @@ def main():
         print("(--dry-run: no se escribió nada en Supabase)")
         for a in actualizaciones[:20]:
             print(" ", a)
+        for c in cambios_estado[:20]:
+            print(" ", c)
         return
 
-    if not actualizaciones:
-        print("Nada para actualizar.")
-        return
+    for i in range(0, len(cambios_estado), LOTE_RPC):
+        sb.rpc("actualizar_estado_fecha_estado_lote", {"filas": cambios_estado[i:i + LOTE_RPC]}).execute()
+        print(f"  estados actualizados {min(i + LOTE_RPC, len(cambios_estado))}/{len(cambios_estado)}")
 
     for i in range(0, len(actualizaciones), LOTE_RPC):
         lote = actualizaciones[i:i + LOTE_RPC]

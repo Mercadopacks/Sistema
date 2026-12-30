@@ -86,6 +86,7 @@ jobs:
           LIGHTDATA_PASS: ${{ secrets.LIGHTDATA_PASS }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           PYTHONUNBUFFERED: "1"
         run: python3 -u backfill_estado_fallidos_viejos.py
 
@@ -94,5 +95,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: error-backfill-fallidos
-          path: scripts/ingesta_lightdata/error_descarga.png
+          path: scripts/ingesta_lightdata/error_reconciliar.png
           if-no-files-found: ignore
