@@ -37,7 +37,7 @@ disponible en el Excel que descarga publicar_supabase.py.
   retirar" en Fallidos). Se traduce con `texto_estado()`.
 
 Trae un RANGO de días (hoy en ART hacia atrás, RANGO_DIAS_LIVE días, default
-3) o el día puntual de FECHA_DESCARGA si se pasa, y actualiza nada más que
+2) o el día puntual de FECHA_DESCARGA si se pasa, y actualiza nada más que
 esas 5 columnas, en un solo RPC por lote — no toca ningún otro campo del
 envío.
 
@@ -57,14 +57,23 @@ minutos sin responder ni tirar error — NO es un problema de nuestro
 timeout (se probó subiéndolo a 60s en `_pedir_todas_las_paginas` y pasó
 igual), el propio endpoint de Lightdata se degrada de forma no lineal
 pasado cierto rango de fechas (asumible: una consulta sin índice
-adecuado del lado de ellos para rangos amplios). Por eso el default queda
-en 3 días — cubre el umbral "pedir" completo (2 días,
+adecuado del lado de ellos para rangos amplios). Por eso el default quedó
+en 3 días hasta el 2026-12-30 — cubre el umbral "pedir" completo (2 días,
 `parametros_alertas_fallidos`) y casi todo "prioridad" (3 días), pero NO
 "revisar" (5 días): un caso que llega a ese umbral sin resolverse deja de
 refrescarse en vivo igual. Si hace falta cubrir ese caso, la solución NO
 es subir este número (ya probado que rompe) — ver `qa_fallidos_estado.md`,
 sección "Alcance no cubierto", para la alternativa (consulta dirigida por
 tracking en vez de barrido por fecha).
+
+Bug real 2026-12-30 (426A, Ecommerce Lab, entregado al 4to día): el rango
+era solo por fecha de INGRESO, así que todo lo que se entregaba después del
+3er día quedaba sin refrescar. Ahora se consulta ayer y hoy por 3 fechas
+distintas (ver TIPOS_FECHA_CAMBIOS), así entra lo que cambió sin importar
+cuándo ingresó. Medido contra el Excel completo: "Fecha últi. movimiento"
+trajo 6.453 de 6.453 cambios de estado, en 15s contra 71s del rango viejo.
+No registra reasignar el repartidor sin cambiar el estado (18 casos), por
+eso se suma "Fecha Asignación".
 
 Uso:
     python vincular_choferes_envios.py [--dry-run]
@@ -92,6 +101,7 @@ LIGHTDATA_URL = "https://mercadopacks.lightdata.app/"
 LIGHTDATA_ENDPOINT_ENVIOS = LIGHTDATA_URL + "modules/envios/listado/procesar_listado.php"
 TIMEOUT_MS = 20_000
 LOTE = 500
+TIPOS_FECHA_CAMBIOS = ["1", "3", "15"]  # ingreso, asignación, último movimiento
 
 FILTROS_DEFAULT = {
     "asignado": "2", "nombrecliente": "", "codigocliente": "", "nombre": "", "cp": "",
@@ -285,7 +295,7 @@ def _pedir_todas_las_paginas(page, filtros):
     return filas
 
 
-def obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_ddmmyyyy, sb):
+def obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_ddmmyyyy, sb, tipos_fecha=("1",)):
     """
     Pagina el endpoint de envíos para un rango de fechas (fecha_desde puede
     ser distinto de fecha_hasta — ver bug real 2026-11-19 parte 3 en el
@@ -347,10 +357,14 @@ def obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_d
             page.get_by_role("link", name="local_shipping Envios").wait_for()
 
             filtros_todos = {**FILTROS_DEFAULT, "fecha_desde": fecha_desde_ddmmyyyy, "fecha_hasta": fecha_hasta_ddmmyyyy, "logisticaInversa": "2"}
-            filas = _pedir_todas_las_paginas(page, filtros_todos)
-
+            filas = []
             filtros_logistica = {**filtros_todos, "logisticaInversa": "1"}
-            filas_con_logistica = _pedir_todas_las_paginas(page, filtros_logistica)
+            filas_con_logistica = []
+            for tipo in tipos_fecha:
+                filas += _pedir_todas_las_paginas(page, {**filtros_todos, "tipo_fecha": tipo})
+                filas_con_logistica += _pedir_todas_las_paginas(page, {**filtros_logistica, "tipo_fecha": tipo})
+            # Un envío puede venir en varias consultas: queda la más nueva.
+            filas = list({f["did"]: f for f in filas if f.get("did")}.values())
             dids_con_logistica = {str(int(float(f["did"]))) for f in filas_con_logistica if f.get("did")}
 
             # Candidatos a "recién pasó a estado final": el texto nuevo
@@ -441,7 +455,7 @@ def main():
         fecha_desde = fecha_hasta
     else:
         fecha_hasta = _fecha_art_hoy()
-        rango_dias = int(os.environ.get("RANGO_DIAS_LIVE", "3"))
+        rango_dias = int(os.environ.get("RANGO_DIAS_LIVE", "2"))
         fecha_desde = fecha_hasta - timedelta(days=rango_dias - 1)
     fecha_desde_ddmmyyyy = fecha_desde.strftime("%d/%m/%Y")
     fecha_hasta_ddmmyyyy = fecha_hasta.strftime("%d/%m/%Y")
@@ -459,7 +473,8 @@ def main():
     print(f"Lightdata: pidiendo envíos del {fecha_desde_ddmmyyyy} al {fecha_hasta_ddmmyyyy} (login por Playwright)...")
     inicio = time.monotonic()
     filas, dids_con_logistica, fecha_real_por_id, pendiente_verificar_por_id = con_reintentos(
-        lambda: obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_ddmmyyyy, sb)
+        lambda: obtener_envios_del_rango(usuario, clave, fecha_desde_ddmmyyyy, fecha_hasta_ddmmyyyy, sb,
+                                         tipos_fecha=["1"] if fecha_descarga else TIPOS_FECHA_CAMBIOS)
     )
     pendientes_sin_resolver = sum(1 for v in pendiente_verificar_por_id.values() if v)
     print(f"{len(filas)} envíos en el rango. {len(dids_con_logistica)} con logística inversa real (Lightdata). "

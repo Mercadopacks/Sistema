@@ -3,7 +3,7 @@ backfill_estado_fallidos_viejos.py
 ------------------------------------
 Corre varias veces por día desde el cron (.github/workflows/backfill_fallidos_diario.yml,
 agregado 2026-11-20) para mantener al día los casos de Fallidos y Cambios
-que quedan fuera de los 3 días que cubre el refresco en vivo normal
+que quedan fuera de los 2 días que cubre el refresco en vivo normal
 (`vincular_choferes_envios.py`, `RANGO_DIAS_LIVE`).
 
 Actualiza `chofer_lightdata_id`/`logistica_inversa_real` de los candidatos y
@@ -75,7 +75,7 @@ ESTADOS_FINALES = ["Entregado", "Entregado 2DA visita", "Devuelto al cliente"]
 # (ese script ya refresca en vivo, cada 10 min, todo lo que caiga en esta
 # ventana) — no es una variable de entorno acá porque este cron no se corre
 # con otro valor, a diferencia del otro script.
-RANGO_DIAS_LIVE_REFERENCIA = 3
+RANGO_DIAS_LIVE_REFERENCIA = 2
 
 # Bug real 2026-12-29: pedir 1 solo Excel para TODO el rango de candidatos
 # (puede ser de meses, si queda un caso viejo estancado) hace que Lightdata
