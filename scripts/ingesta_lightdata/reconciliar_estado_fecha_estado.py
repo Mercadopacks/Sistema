@@ -130,8 +130,17 @@ def descargar_rango(usuario, clave, fecha_desde, fecha_hasta):
             except PlaywrightTimeoutError:
                 pass
 
-            with page.expect_download(timeout=120_000) as download_info:
-                with page.expect_popup(timeout=120_000) as popup_info:
+            # Bug real 2026-12-29: la espera del overlay "Procesando." de arriba
+            # ya escala con el tamaño del rango, pero esta descarga seguía con
+            # un timeout fijo de 120s -- con rangos amplios (ej. los ~51 días
+            # que pide backfill_estado_fallidos_viejos.py cuando hay un caso
+            # viejo estancado) Lightdata termina de generar el archivo recién
+            # después de eso, así que el popup/descarga nunca llegaba a
+            # dispararse a tiempo y el script fallaba siempre, no por una
+            # falla puntual de red. Mismo criterio que el overlay: dar margen
+            # generoso en vez de un número fijo corto.
+            with page.expect_download(timeout=300_000) as download_info:
+                with page.expect_popup(timeout=300_000) as popup_info:
                     page.locator(
                         "#envios_listado > .card > .card-content > div > div:nth-child(3) > .row > div:nth-child(2) > .btn"
                     ).click()

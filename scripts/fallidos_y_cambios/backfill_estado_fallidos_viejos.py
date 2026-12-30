@@ -16,11 +16,11 @@ Arma la lista de candidatos DESDE NUESTRA PROPIA BASE (los que hoy están
 en `parametros_fallidos_mapeo`, tienen `logistica_inversa_real=true`, están
 "Estancados en planta" con chofer asignado, o con caso pendiente en
 `fallidos_seguimiento` — el mismo criterio que usa `cargarFallidos()` en el
-frontend) y los cruza contra UN SOLO Excel de Lightdata (mismo mecanismo
-bulk que ya usa `reconciliar_estado_fecha_estado.py`, probado con rangos
-amplios sin colgarse) que cubre todo el rango de fechas de los candidatos
-actuales -- nunca 1 consulta por tracking ni por día (pedido 2026-12-29,
-ver `feedback_scripts_bulk_insert.md`: las corridas masivas van por
+frontend) y los cruza contra Excel(s) de Lightdata (mismo mecanismo bulk que
+ya usa `reconciliar_estado_fecha_estado.py`) pedidos en tandas de
+`RANGO_DIAS_POR_TANDA` días que cubren todo el rango de fechas de los
+candidatos actuales -- nunca 1 consulta por tracking ni por día (pedido
+2026-12-29, ver `feedback_scripts_bulk_insert.md`: las corridas masivas van por
 archivo/bulk desde el arranque).
 
 Trade-off ACEPTADO explícitamente por el usuario 2026-12-29: el Excel de
@@ -72,6 +72,19 @@ LOTE_RPC = 500
 # ventana) — no es una variable de entorno acá porque este cron no se corre
 # con otro valor, a diferencia del otro script.
 RANGO_DIAS_LIVE_REFERENCIA = 3
+
+# Bug real 2026-12-29: pedir 1 solo Excel para TODO el rango de candidatos
+# (puede ser de meses, si queda un caso viejo estancado) hace que Lightdata
+# devuelva directo "Error al actualizar" al generar el archivo -- no es un
+# timeout nuestro, el popup de error aparece en el browser real (ver
+# error_reconciliar.png). Con tandas de 14 días también falla (esta vez con
+# timeout puro, reproducible, no error inmediato) en semanas de mucho
+# volumen (23/11-06/12: Black Friday/Cyber Monday + previa de Navidad) --
+# 14 días no es un tamaño seguro en general, varía con el volumen real de
+# cada rango. El propio docstring de reconciliar_estado_fecha_estado.py ya
+# deja probado en producción que 7 días/23.934 filas anda bien (42s) -- se
+# usa ESE tamaño ya probado en vez de uno más grande sin validar.
+RANGO_DIAS_POR_TANDA = 7
 
 # Tope de seguridad para el rango del Excel si por algún motivo no hay
 # NINGÚN candidato con fecha propia (nunca debería pasar en la práctica,
@@ -241,13 +254,20 @@ def main():
     fechas = [info["fecha_mercadopacks"][:10] for info in candidatos.values() if info.get("fecha_mercadopacks")]
     hoy = _fecha_art_hoy()
     fecha_desde = min(datetime.strptime(f, "%Y-%m-%d").date() for f in fechas) if fechas else hoy - timedelta(days=RANGO_DIAS_MAXIMO_RESPALDO)
-    print(f"Pidiendo 1 solo Excel de Lightdata, rango {fecha_desde.strftime('%d/%m/%Y')} a {hoy.strftime('%d/%m/%Y')}"
-          f" ({(hoy - fecha_desde).days + 1} días)...")
+    dias_totales = (hoy - fecha_desde).days + 1
+    print(f"Pidiendo Excel(s) de Lightdata, rango {fecha_desde.strftime('%d/%m/%Y')} a {hoy.strftime('%d/%m/%Y')}"
+          f" ({dias_totales} días, en tandas de {RANGO_DIAS_POR_TANDA})...")
 
+    filas_por_id = {}
     inicio = time.monotonic()
-    ruta = con_reintentos(lambda: descargar_rango(usuario, clave, fecha_desde, hoy))
-    filas_por_id = leer_filas_excel_fallidos(ruta)
-    print(f"Excel descargado y leído en {time.monotonic() - inicio:.1f}s. {len(filas_por_id)} filas con ID (Interno).")
+    tanda_desde = fecha_desde
+    while tanda_desde <= hoy:
+        tanda_hasta = min(tanda_desde + timedelta(days=RANGO_DIAS_POR_TANDA - 1), hoy)
+        print(f"  Tanda {tanda_desde.strftime('%d/%m/%Y')} a {tanda_hasta.strftime('%d/%m/%Y')}...")
+        ruta = con_reintentos(lambda: descargar_rango(usuario, clave, tanda_desde, tanda_hasta))
+        filas_por_id.update(leer_filas_excel_fallidos(ruta))
+        tanda_desde = tanda_hasta + timedelta(days=1)
+    print(f"Excel(s) descargados y leídos en {time.monotonic() - inicio:.1f}s. {len(filas_por_id)} filas con ID (Interno).")
 
     mapa_nombres, ambiguos = construir_mapa_nombre_a_lightdata_id(sb)
     if ambiguos:
