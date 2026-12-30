@@ -53,6 +53,7 @@ import { primeraMayuscula } from "./formato.js";
     { clave: "repa-vivo", label: "Operación en vivo" },
     { clave: "colectas-planificacion", label: "Colectas · Planificación" },
     { clave: "colectas-seguimiento", label: "Colectas · Seguimiento" },
+    { clave: "colectas-pendientes", label: "Colectas · Pendientes de ingreso" },
     { clave: "colectas-historial", label: "Colectas · Histórico" },
     { clave: "liquidacion-clientes", label: "Liquidación Clientes" },
     { clave: "liquidacion-repartidores", label: "Liquidación Repartidores" },

@@ -983,6 +983,56 @@
   #lista-colectas-seguimiento{flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:6px; min-height:0;}
   .leyenda-mapa-colectas{display:flex; align-items:center; gap:6px; font-size:12px; margin-bottom:6px; flex-shrink:0;}
   #mapa-colectas-seguimiento{flex:1; min-height:300px; border-radius:8px; overflow:hidden;}
+  /* Colectas · Pendientes de ingreso (2026-12-30): misma grilla lista+mapa. */
+  :root{--paquete-grande:#d9480f; --paquete-chico:#1f6fb2; --paquete-sin-clasificar:#8a8a8a;}
+  #vista-colectas-pendientes{height:100%; display:flex; flex-direction:column; min-height:0;}
+  #vista-colectas-pendientes > .card{margin-bottom:8px; padding:7px 12px; flex-shrink:0;}
+  #vista-colectas-pendientes > .card .buscar-mas-filtrar{margin-bottom:0;}
+  #grilla-colectas-pendientes[hidden]{display:none;}
+  /* Cabecera compacta (pedido 2026-12-30): lo importante es lista + mapa. */
+  #kpis-colectas-pendientes{grid-template-columns:repeat(5, 1fr); gap:8px; margin-bottom:8px; flex-shrink:0;}
+  #kpis-colectas-pendientes .kpi-ruta{display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 12px;}
+  #kpis-colectas-pendientes .valor{font-size:18px; line-height:1.2;}
+  @media (min-width:1101px){
+    /* Usa parte del margen vertical de main para darle más alto al mapa. */
+    #vista-colectas-pendientes{height:calc(100% + 28px); margin:-14px 0;}
+  }
+  #grilla-colectas-pendientes{gap:8px;}
+  #grilla-colectas-pendientes > .card{padding:8px 10px;}
+  #vista-colectas-pendientes .leyenda-mapa-colectas .chip{padding:4px 12px; font-size:12px;}
+  #kpis-colectas-pendientes:empty{display:none;}
+  @media (max-width:768px){ #kpis-colectas-pendientes{grid-template-columns:repeat(2, 1fr);} }
+  #kpis-colectas-pendientes .label{margin-bottom:0; min-width:0;}
+  #kpis-colectas-pendientes .label svg{width:14px; height:14px; flex-shrink:0;}
+  .punto-paquete{display:inline-block; width:10px; height:10px; border-radius:50%; flex:0 0 auto;}
+  #vista-colectas-pendientes .leyenda-mapa-colectas{flex-wrap:wrap;}
+  #vista-colectas-pendientes .leyenda-mapa-colectas .punto-paquete{margin-left:6px;}
+  #lista-colectas-pendientes{flex:1; overflow-y:auto; overflow-x:hidden; min-height:0;}
+  #mapa-colectas-pendientes{flex:1; min-height:300px; border-radius:8px; overflow:hidden; isolation:isolate;}
+  @media (max-width:1100px){
+    #lista-colectas-pendientes{flex:none; max-height:340px;}
+    #mapa-colectas-pendientes{flex:none; height:420px;}
+  }
+  .zona-pendientes{border-bottom:1px solid var(--borde);}
+  .zona-pendientes-cabecera, .envio-pendiente{
+    width:100%; display:flex; align-items:center; gap:10px; padding:6px; border:0;
+    background:transparent; font:inherit; font-size:13px; text-align:left; cursor:pointer; color:inherit;
+  }
+  .zona-pendientes-cabecera:hover, .envio-pendiente:hover{background:var(--fondo);}
+  .zona-pendientes-nombre{flex:0 0 38%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .zona-pendientes-barra{flex:1 1 auto; min-width:0;}
+  .zona-pendientes-barra > span{display:flex; gap:2px; height:10px;}
+  .zona-pendientes-barra i{border-radius:3px;}
+  .zona-pendientes-cabecera strong{flex:0 0 26px; text-align:right;}
+  .zona-pendientes-cabecera .chevron{flex:0 0 auto; width:14px; height:14px; transition:transform .15s;}
+  .zona-pendientes.abierta .chevron{transform:rotate(180deg);}
+  .zona-pendientes.abierta .zona-pendientes-nombre{font-weight:800;}
+  .envio-pendiente{padding-left:16px;}
+  .envio-pendiente-texto{flex:1 1 auto; min-width:0;}
+  .envio-pendiente-texto > *{display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .envio-pendiente-texto > span{color:#777; font-size:12px;}
+  .pin-pendientes span{width:100%; height:100%; border-radius:50%; display:flex; align-items:center; justify-content:center; box-shadow:0 1px 4px rgba(0,0,0,.4);}
+  .pin-pendientes b{width:calc(100% - 10px); height:calc(100% - 10px); border-radius:50%; background:#fff; color:var(--negro); display:flex; align-items:center; justify-content:center; font-size:12px;}
   /* Pin con número (pedido 2026-12-18): cuántas colectas quedan por
      resolver en un mismo punto (2+ turnos en la misma tienda) -- baja de
      a una a medida que se marcan "Llegó", mismo color que el estado
@@ -1712,6 +1762,9 @@
         </button>
         <button class="nav-subitem" data-vista="colectas-seguimiento">
           <i data-lucide="map-pin"></i><span class="texto">Seguimiento de Colectas</span>
+        </button>
+        <button class="nav-subitem" data-vista="colectas-pendientes">
+          <i data-lucide="package-open"></i><span class="texto">Pendientes de ingreso</span>
         </button>
         <button class="nav-subitem" data-vista="colectas-historial">
           <i data-lucide="history"></i><span class="texto">Historial de Colectas</span>
@@ -3044,6 +3097,80 @@
         </div>
       </div>
 
+      <!-- Pedido 2026-12-30: paquetes Flex que todavía no ingresaron (Excel
+           flex-pendientes), con mapa y ranking por localidad. -->
+      <div id="vista-colectas-pendientes" hidden>
+        <div class="kpis-ruta" id="kpis-colectas-pendientes"></div>
+        <div class="card">
+          <div class="buscar-mas-filtrar">
+            <input id="buscar-colectas-pendientes" class="buscador" placeholder="Buscar envío, dirección, localidad o producto…" />
+            <div class="combo-filtro" id="combo-entrega-colectas-pendientes">
+              <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas las entregas</button>
+              <ul class="combo-filtro-lista" role="listbox" hidden>
+                <li data-valor="" aria-selected="true">Todas las entregas</li>
+              </ul>
+            </div>
+            <div class="combo-filtro" id="popover-filtros-colectas-pendientes">
+              <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false"><i data-lucide="sliders-horizontal"></i>Filtrar</button>
+              <div class="panel-filtros-ruta abre-derecha" hidden>
+                <div class="panel-filtros-ruta-campo">Situación
+                  <div class="combo-filtro" id="combo-situacion-colectas-pendientes">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Pendientes</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="">Todos</li>
+                      <li data-valor="pendiente" aria-selected="true">Pendientes</li>
+                      <li data-valor="ingresado">Ya ingresados</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Tamaño
+                  <div class="combo-filtro" id="combo-tamano-colectas-pendientes">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todos</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todos</li>
+                      <li data-valor="Grande">Grandes</li>
+                      <li data-valor="Chico">Chicos</li>
+                      <li data-valor="Sin clasificar">Sin clasificar</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="panel-filtros-ruta-campo">Cuenta
+                  <div class="combo-filtro" id="combo-cuenta-colectas-pendientes">
+                    <button type="button" class="combo-filtro-btn" aria-haspopup="listbox" aria-expanded="false">Todas</button>
+                    <ul class="combo-filtro-lista" role="listbox" hidden>
+                      <li data-valor="" aria-selected="true">Todas</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <span id="corte-colectas-pendientes"></span>
+            <span class="acciones-icono">
+              <input type="file" id="archivo-colectas-pendientes" accept=".xlsx" hidden />
+              <button type="button" class="btn-icono-chico btn-dorado" id="btn-actualizar-colectas-pendientes" title="Actualizar" aria-label="Actualizar"><i data-lucide="refresh-cw"></i></button>
+              <button type="button" class="btn-icono-chico btn-dorado" id="btn-cargar-colectas-pendientes" title="Cargar Excel de pendientes" aria-label="Cargar Excel de pendientes"><i data-lucide="upload"></i></button>
+            </span>
+          </div>
+        </div>
+        <div class="card" id="mensaje-colectas-pendientes" hidden></div>
+        <div class="grilla-seguimiento-colectas" id="grilla-colectas-pendientes" hidden>
+          <div class="card col-lista-seguimiento-colectas">
+            <div id="lista-colectas-pendientes"></div>
+          </div>
+          <div class="card col-mapa-seguimiento-colectas">
+            <div class="leyenda-mapa-colectas texto-muted">
+              <button type="button" class="chip activo" data-modo-mapa="envios">Envíos</button>
+              <button type="button" class="chip" data-modo-mapa="zonas">Zonas</button>
+              <span class="punto-paquete" style="background:var(--paquete-grande);"></span>Grande
+              <span class="punto-paquete" style="background:var(--paquete-chico);"></span>Chico
+              <span class="punto-paquete" style="background:var(--paquete-sin-clasificar);"></span>Sin clasificar
+              <span id="sin-ubicar-colectas-pendientes"></span>
+            </div>
+            <div id="mapa-colectas-pendientes"></div>
+          </div>
+        </div>
+      </div>
+
       <!-- Pedido 2026-12-17: "cuántas colectas se realizaron y el monto
            total" de un rango (ej. la semana) -- no existía forma de verlo
            sin sumar a mano filas de colectas_diarias. Totales agregados en
@@ -4367,6 +4494,7 @@ import { moduloExtrasClientes, moduloExtrasRepartidores } from "./js/pantallas/e
 // Módulo Colectas (pedido 2026-12-09/10): Planificación + Seguimiento.
 import { cargarColectasPlanificacion } from "./js/pantallas/colectas-planificacion.js";
 import { cargarColectasSeguimiento } from "./js/pantallas/colectas-seguimiento.js";
+import { cargarColectasPendientes } from "./js/pantallas/colectas-pendientes.js";
 import { cargarColectasHistorial } from "./js/pantallas/colectas-historial.js";
 import { cargarAdminUsuarios } from "./js/admin/usuarios.js";
 // Etapa 7b: Liquidación Clientes en js/.
@@ -4612,6 +4740,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     "repa-vivo": { titulo: "Operación en vivo", icono: "radio", el: document.getElementById("vista-repa-vivo") },
     "colectas-planificacion": { titulo: "Colectas · Planificación", icono: "calendar-clock", el: document.getElementById("vista-colectas-planificacion") },
     "colectas-seguimiento": { titulo: "Colectas · Seguimiento", icono: "map-pin", el: document.getElementById("vista-colectas-seguimiento") },
+    "colectas-pendientes": { titulo: "Colectas · Pendientes de ingreso", icono: "package-open", el: document.getElementById("vista-colectas-pendientes") },
     "colectas-historial": { titulo: "Colectas · Historial", icono: "history", el: document.getElementById("vista-colectas-historial") },
     "liquidacion-clientes": { titulo: "Liquidación Clientes", icono: "building-2", el: document.getElementById("vista-liquidacion-clientes") },
     "liquidacion-consolidada": { titulo: "Liquidación Consolidada", icono: "layers", el: document.getElementById("vista-liquidacion-consolidada") },
@@ -4672,7 +4801,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     document.querySelectorAll(".nav-item, .nav-subitem").forEach(b=>b.classList.toggle("activo", b.dataset.vista === v));
     document.querySelector('.nav-group-label[data-grupo="fallidos-cambios"]').classList.toggle("activo", v === "fallidos" || v === "remitos");
     document.querySelector('.nav-group-label[data-grupo="repartidores"]').classList.toggle("activo", v === "repa-ruta" || v === "repa-asistencia" || v === "repa-vivo");
-    document.querySelector('.nav-group-label[data-grupo="colectas"]').classList.toggle("activo", v === "colectas-planificacion" || v === "colectas-seguimiento" || v === "colectas-historial");
+    document.querySelector('.nav-group-label[data-grupo="colectas"]').classList.toggle("activo", v === "colectas-planificacion" || v === "colectas-seguimiento" || v === "colectas-pendientes" || v === "colectas-historial");
     document.querySelector('.nav-group-label[data-grupo="liquidacion-clientes"]').classList.toggle("activo", v === "mis-liquidaciones" || v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente" || v === "liquidacion-consolidada" || v === "extras-liquidacion-clientes");
     document.querySelector('.nav-group-label[data-grupo="liquidacion-repartidores"]').classList.toggle("activo", v === "liquidacion-repartidores" || v === "detalle-liquidacion-repartidor" || v === "extras-liquidacion-repartidores" || v === "conciliacion-pagos-repartidores");
     document.querySelector('.nav-subitem[data-vista="liquidacion-clientes"]').classList.toggle("activo", v === "liquidacion-clientes" || v === "detalle-liquidacion-cliente");
@@ -4719,6 +4848,7 @@ import { cargarMisLiquidaciones } from "./js/pantallas/mis-liquidaciones.js";
     if(v === "repa-vivo") cargarOperacionVivo();
     if(v === "colectas-planificacion") cargarColectasPlanificacion();
     if(v === "colectas-seguimiento") cargarColectasSeguimiento();
+    if(v === "colectas-pendientes") cargarColectasPendientes();
     if(v === "colectas-historial") cargarColectasHistorial();
     if(v === "liquidacion-clientes") prepararLiquidacionClientes();
     if(v === "liquidacion-repartidores") prepararLiquidacionRepartidores();
