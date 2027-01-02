@@ -1,5 +1,6 @@
 // Picking Tamaños: lectura de pistola GRA-/MED- contra envíos programados hoy.
 // Viene de index.html (Etapa 3a de migración a ES Modules, 2026-11-24).
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { fechaART, limiteDiaART, diaSiguienteStr } from "../core/fechas.js";
 
@@ -101,7 +102,7 @@ import { fechaART, limiteDiaART, diaSiguienteStr } from "../core/fechas.js";
     const { data, error } = await construirQueryPickingTamanos();
     if(error){
       console.error("Error cargando picking_tamanos:", error);
-      tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Error cargando los datos.</td></tr>`;
+      tbody.innerHTML = filaEstado(4, `Error cargando los datos.`);
       return;
     }
     tbody.innerHTML = (data && data.length)
@@ -113,7 +114,7 @@ import { fechaART, limiteDiaART, diaSiguienteStr } from "../core/fechas.js";
           <td>${f.tipo_envio}</td>
         </tr>
       `).join("")
-      : `<tr><td colspan="4" class="sin-datos">Sin escaneos para este filtro.</td></tr>`;
+      : filaEstado(4, `Sin escaneos para este filtro.`);
   }
 
   document.getElementById("picking-tamanos-fecha").value = statePickingTamanos.fecha;

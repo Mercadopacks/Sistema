@@ -6,6 +6,7 @@
 // editable sin tocar código — ver parametros_vistas (tabla) y
 // js/admin/usuarios.js (vistasValidasPara(), que lee esta misma tabla
 // al guardar "Vistas permitidas" de un usuario).
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { mostrarAviso } from "../ui/dialogos.js";
 import { VISTAS_DISPONIBLES } from "../core/sesion.js";
@@ -23,9 +24,9 @@ const COLUMNAS = [
 
 export async function cargarAdminParametrosVistas(){
   const tbody = document.getElementById("tabla-admin-vistas");
-  tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Cargando…</td></tr>`;
+  tbody.innerHTML = filaEstado(4, `Cargando…`);
   const { data, error } = await sb.from("parametros_vistas").select("clave,visible_para_clientes,visible_para_administrativos,visible_para_repartidores");
-  if(error){ console.error("Error cargando parametros_vistas:", error); tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Error cargando: ${error.message || "revisá la consola"}.</td></tr>`; return; }
+  if(error){ console.error("Error cargando parametros_vistas:", error); tbody.innerHTML = filaEstado(4, `Error cargando: ${error.message || "revisá la consola"}.`); return; }
   const porClave = new Map((data || []).map(v => [v.clave, v]));
   // Toda vista declarada en VISTAS_DISPONIBLES aparece acá, aunque
   // todavía no tenga fila sembrada en parametros_vistas (vista nueva) —

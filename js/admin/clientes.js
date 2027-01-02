@@ -5,6 +5,7 @@
 // Colectas · Planificación (js/pantallas/colectas-planificacion.js).
 // Viene de index.html (Etapa 5a de migración a ES Modules, 2026-11-25).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado, mensajeEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { formatearMoneda, parsearMoneda } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
@@ -95,7 +96,7 @@ import { tituloTexto } from "../core/formato.js";
     }
     const tbody = document.getElementById("tabla-admin-clientes");
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="7" class="sin-datos">Sin clientes cargados — ¿corrió ya sincronizar_clientes_lightdata.py?</td></tr>`;
+      tbody.innerHTML = filaEstado(7, `Sin clientes cargados — ¿corrió ya sincronizar_clientes_lightdata.py?`);
       return;
     }
     tbody.innerHTML = filas.map(c => {
@@ -200,8 +201,8 @@ import { tituloTexto } from "../core/formato.js";
           </div>
         `).join("")}
       </div>
-      <h4 style="margin:18px 0 8px;">Cuentas asociadas</h4>
-      <div class="tabla-scroll tabla-cuentas-cliente-scroll"><p class="sin-datos">Cargando…</p></div>
+      <h4 class="e-m-18px-0-8px">Cuentas asociadas</h4>
+      <div class="tabla-scroll tabla-cuentas-cliente-scroll">${mensajeEstado("Cargando…")}</div>
     `;
     lucide.createIcons();
 
@@ -212,13 +213,13 @@ import { tituloTexto } from "../core/formato.js";
     const { data: cuentas, error } = await sb.from("lightdata_cuentas").select("*").eq("did_cliente", c.did);
     if(error) console.error("Error cargando cuentas del cliente:", error);
     const tablaCuentas = (cuentas || []).length ? `
-      <table style="margin-top:10px;">
+      <table class="e-mt-10px">
         <thead><tr><th>Integración</th><th>IDs</th></tr></thead>
         <tbody>
           ${cuentas.map(cu => `<tr><td>${labelTipoCuenta(cu.tipo_cuenta)}</td><td>${idsDeCuenta(cu)}</td></tr>`).join("")}
         </tbody>
       </table>
-    ` : `<p class="sin-datos">Sin cuentas asociadas.</p>`;
+    ` : mensajeEstado(`Sin cuentas asociadas.`);
     const contCuentas = document.querySelector("#modal-detalle-cliente-cuerpo .tabla-cuentas-cliente-scroll");
     if(contCuentas) contCuentas.innerHTML = tablaCuentas;
   }
@@ -300,7 +301,7 @@ import { tituloTexto } from "../core/formato.js";
     document.getElementById("modal-precios-cliente-colecta").value = formatearMoneda(cab ? cab.precio_colecta : null);
 
     if(!cordones.length || !tamanos.length || categoriasCliente.some(cat => !cat.ids.length)){
-      document.getElementById("precios-cliente-matriz-envios").innerHTML = `<p class="sin-datos">Cargá los Tamaños de paquete (Pequeño, Mediano y Grande) y al menos un Cordón en Configuración antes de armar el tarifario.</p>`;
+      document.getElementById("precios-cliente-matriz-envios").innerHTML = mensajeEstado(`Cargá los Tamaños de paquete (Pequeño, Mediano y Grande) y al menos un Cordón en Configuración antes de armar el tarifario.`);
     } else {
       document.getElementById("precios-cliente-matriz-envios").innerHTML = `
         <table>
@@ -495,7 +496,7 @@ import { tituloTexto } from "../core/formato.js";
     const altura = document.getElementById("sucursal-cliente-altura").value.trim();
     const localidad = comboLocalidadSucursal.dataset.valorActual || "";
     const aviso = document.getElementById("sucursal-cliente-aviso-busqueda");
-    if(!calle){ aviso.textContent = "Cargá la Calle."; aviso.style.color = "#c0392b"; return; }
+    if(!calle){ aviso.textContent = "Cargá la Calle."; aviso.style.color = "var(--rojo)"; return; }
     const btn = document.getElementById("btn-buscar-sucursal-cliente");
     btn.disabled = true;
     aviso.textContent = "Buscando…";
@@ -506,17 +507,17 @@ import { tituloTexto } from "../core/formato.js";
       const resultado = await geocodificarEnArgentina(consulta, altura);
       if(!resultado){
         aviso.textContent = "No se encontró esa dirección dentro de Buenos Aires — ajustá el pin a mano.";
-        aviso.style.color = "#c0392b";
+        aviso.style.color = "var(--rojo)";
         return;
       }
       aviso.textContent = "Encontrada — ajustá el pin si hace falta y guardá.";
-      aviso.style.color = "#1e7e3c";
+      aviso.style.color = "var(--verde)";
       mapaSucursalCliente.setView([resultado.lat, resultado.lon], 16);
       marcadorSucursalCliente.setLatLng([resultado.lat, resultado.lon]);
     } catch(e){
       console.error("Error buscando dirección de sucursal:", e);
       aviso.textContent = "Error buscando la dirección.";
-      aviso.style.color = "#c0392b";
+      aviso.style.color = "var(--rojo)";
     } finally {
       btn.disabled = false;
     }
@@ -528,9 +529,9 @@ import { tituloTexto } from "../core/formato.js";
     const calle = document.getElementById("sucursal-cliente-calle").value.trim();
     const altura = document.getElementById("sucursal-cliente-altura").value.trim();
     const localidad = comboLocalidadSucursal.dataset.valorActual || "";
-    if(!nombre){ aviso.textContent = "Cargá el Nombre de la sucursal."; aviso.style.color = "#c0392b"; return; }
-    if(!calle){ aviso.textContent = "Cargá la Calle."; aviso.style.color = "#c0392b"; return; }
-    if(!localidad){ aviso.textContent = "Elegí una Localidad."; aviso.style.color = "#c0392b"; return; }
+    if(!nombre){ aviso.textContent = "Cargá el Nombre de la sucursal."; aviso.style.color = "var(--rojo)"; return; }
+    if(!calle){ aviso.textContent = "Cargá la Calle."; aviso.style.color = "var(--rojo)"; return; }
+    if(!localidad){ aviso.textContent = "Elegí una Localidad."; aviso.style.color = "var(--rojo)"; return; }
     const { lat, lng } = marcadorSucursalCliente.getLatLng();
     const payload = { nombre, direccion: `${calle} ${altura}`.trim(), localidad, latitud: lat, longitud: lng };
     const btn = document.getElementById("btn-guardar-sucursal-cliente");
@@ -553,14 +554,14 @@ import { tituloTexto } from "../core/formato.js";
   function renderSucursalesCliente(){
     const tbody = document.getElementById("tabla-sucursales-cliente");
     if(!sucursalesClienteData.length){
-      tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Sin sucursales cargadas.</td></tr>`;
+      tbody.innerHTML = filaEstado(4, `Sin sucursales cargadas.`);
       lucide.createIcons();
       return;
     }
     tbody.innerHTML = sucursalesClienteData.map(s => `
       <tr>
         <td>${s.nombre}</td>
-        <td>${s.direccion}${s.latitud == null ? ' <i data-lucide="alert-triangle" style="width:13px; height:13px; color:#c0392b; vertical-align:-2px;" title="Sin ubicar en el mapa"></i>' : ""}</td>
+        <td>${s.direccion}${s.latitud == null ? ' <i class="e-ancho-13px-alto-13px-color-c0392b" data-lucide="alert-triangle" title="Sin ubicar en el mapa"></i>' : ""}</td>
         <td>${s.localidad ? tituloTexto(s.localidad) : "—"}</td>
         <td class="col-opciones">
           <span class="opciones-fila">

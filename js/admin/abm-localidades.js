@@ -1,6 +1,7 @@
 // ABM de Localidad con CP/Cordon/Zona por FK.
 // Viene de index.html (Etapa 2 de migración a ES Modules, 2026-11-24).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { tituloTexto } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
@@ -81,7 +82,7 @@ import { crearComboGenerico, crearPopoverGenerico, agregarOpcionesCombo } from "
       );
       const tbody = document.getElementById("tabla-admin-localidades");
       if(!filas.length){
-        tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">${filtroCordon ? "Sin resultados para este filtro." : "Sin localidades cargadas."}</td></tr>`;
+        tbody.innerHTML = filaEstado(4, `${filtroCordon ? "Sin resultados para este filtro." : "Sin localidades cargadas."}`);
         return;
       }
       tbody.innerHTML = filas.map(f => {

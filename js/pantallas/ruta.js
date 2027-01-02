@@ -1,6 +1,7 @@
 // Seguimiento de Repartidores en ruta.
 // Viene de index.html (Etapa 3a de migración a ES Modules, 2026-11-24).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado, mensajeEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { tituloNombre } from "../core/formato.js";
 import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
@@ -231,7 +232,7 @@ import { _fmtPct } from "../core/porcentajes.js";
     const { data, error } = await sb.rpc("choferes_en_ruta", { p_fecha: fecha });
     if(error){
       console.error("Error cargando choferes_en_ruta:", error);
-      document.getElementById("tabla-ruta").innerHTML = `<tr><td colspan="7" class="sin-datos">Error cargando los datos.</td></tr>`;
+      document.getElementById("tabla-ruta").innerHTML = filaEstado(7, `Error cargando los datos.`);
       return;
     }
 
@@ -310,7 +311,7 @@ import { _fmtPct } from "../core/porcentajes.js";
 
     const tbody = document.getElementById("tabla-ruta");
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="7" class="sin-datos">Sin repartidores para este filtro.</td></tr>`;
+      tbody.innerHTML = filaEstado(7, `Sin repartidores para este filtro.`);
       return;
     }
     tbody.innerHTML = filas.map(f => {
@@ -349,13 +350,13 @@ import { _fmtPct } from "../core/porcentajes.js";
       .sort((a, b) => (b.minEntreEntregas ?? -1) - (a.minEntreEntregas ?? -1));
     const cont = document.getElementById("ruta-alertas-lista");
     if(!demorados.length){
-      cont.innerHTML = `<p class="sin-datos">Ningún repartidor está demorado ni sin actividad en este filtro.</p>`;
+      cont.innerHTML = mensajeEstado(`Ningún repartidor está demorado ni sin actividad en este filtro.`);
       return;
     }
     cont.innerHTML = demorados.map(f => `
       <div class="ruta-alerta-fila">
         <span><strong>${tituloNombre(f.cadete)}</strong> <span class="texto-muted">(${f.zona})</span></span>
-        <span style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <span class="e-d-flex-alinear-center-gap-10px-4">
           <span class="texto-muted">${f.entregados}/${f.asignados} entregados · faltan ${f.pendientes}</span>
           <span class="badge ${f.rendimiento.color}">${f.rendimiento.label} · ${f.rendimiento.label === "Sin actividad" ? "hace " + Math.round(f.minutosSinActividad) + " min" : (f.minEntreEntregas === null ? "sin datos" : f.minEntreEntregas.toFixed(1) + " min/entrega")}</span>
         </span>
@@ -386,7 +387,7 @@ import { _fmtPct } from "../core/porcentajes.js";
     document.getElementById("ruta-detalle-overlay").hidden = false;
     document.getElementById("buscar-ruta-detalle").value = "";
     detalleRutaItems = [];
-    document.getElementById("tabla-ruta-detalle").innerHTML = `<tr><td colspan="7" class="sin-datos">Cargando…</td></tr>`;
+    document.getElementById("tabla-ruta-detalle").innerHTML = filaEstado(7, `Cargando…`);
     const fecha = fechaRutaActual();
     const { data, error } = await sb.from("envios")
       .select("tracking,cliente,localidad,zona,estado,fecha_estado,origen")
@@ -409,7 +410,7 @@ import { _fmtPct } from "../core/porcentajes.js";
 
     const tbody = document.getElementById("tabla-ruta-detalle");
     if(!items.length){
-      tbody.innerHTML = `<tr><td colspan="7" class="sin-datos">Sin resultados.</td></tr>`;
+      tbody.innerHTML = filaEstado(7, `Sin resultados.`);
       return;
     }
     tbody.innerHTML = items.map(it => {
@@ -424,7 +425,7 @@ import { _fmtPct } from "../core/porcentajes.js";
         <td>${it.origen || "—"}</td>
         <td>${it.localidad || "—"}</td>
         <td>${it.zona || "—"}</td>
-        <td><span class="mini-dot ${gestionado ? "verde" : "rojo"}" style="margin-right:6px;"></span>${it.estado || "—"}</td>
+        <td><span class="e-mr-6px mini-dot ${gestionado ? "verde" : "rojo"}"></span>${it.estado || "—"}</td>
         <td>${hora}</td>
       </tr>`;
     }).join("");

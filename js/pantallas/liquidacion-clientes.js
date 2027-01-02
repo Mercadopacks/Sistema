@@ -1,6 +1,7 @@
 // Liquidación Clientes (períodos, resumen matriz, detalle itemizado,
 // guardar/confirmar/anular) — sacado de index.html en la Etapa 7b de
 // migración a ES Modules (2026-11-25).
+import { filaEstado } from "../ui/estados.js";
 import { sb, selectTodasLasFilas } from "../core/supabase.js";
 import { formatearFecha, formatearFechaHora, formatearMoneda, tituloTexto } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
@@ -168,7 +169,7 @@ async function prepararLiquidacionClientes(){
 async function buscarLiquidacionClientes(){
   // Pedido 2026-11-24: feedback visual mientras carga (antes la grilla
   // quedaba igual y parecía que no pasaba nada al cambiar de período).
-  document.getElementById("tabla-liquidacion-clientes").innerHTML = `<tr><td colspan="6" class="sin-datos">Cargando…</td></tr>`;
+  document.getElementById("tabla-liquidacion-clientes").innerHTML = filaEstado(6, `Cargando…`);
 
   // Pedido 2026-12-07: las 3 consultas son independientes entre sí (ninguna
   // necesita el resultado de otra) -- antes se esperaba precios_cliente
@@ -249,7 +250,7 @@ function renderLiquidacionClientes(){
     return true;
   });
   if(!filas.length){
-    tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">${stateLiquidacionClientes.filas.length ? "Sin resultados para la búsqueda/filtro." : "Sin clientes configurados con este tipo de servicio (ver Precios por Cliente en Configuración)."}</td></tr>`;
+    tbody.innerHTML = filaEstado(6, `${stateLiquidacionClientes.filas.length ? "Sin resultados para la búsqueda/filtro." : "Sin clientes configurados con este tipo de servicio (ver Precios por Cliente en Configuración)."}`);
     return;
   }
   tbody.innerHTML = filas.map(f => {
@@ -285,14 +286,14 @@ function renderLiquidacionClientes(){
 
 async function abrirHistorialLiquidacion(liquidacionClienteId){
   const tbody = document.getElementById("tabla-historial-liquidacion");
-  tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">Cargando…</td></tr>`;
+  tbody.innerHTML = filaEstado(3, `Cargando…`);
   document.getElementById("modal-historial-liquidacion").hidden = false;
   const { data, error } = await sb.from("liquidaciones_clientes_historial_estado")
     .select("estado_anterior,estado_nuevo,cambiado_en")
     .eq("liquidacion_cliente_id", liquidacionClienteId)
     .order("cambiado_en");
-  if(error){ console.error("Error cargando historial de la liquidación:", error); tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">No se pudo cargar el historial.</td></tr>`; return; }
-  if(!data || !data.length){ tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">Sin movimientos registrados.</td></tr>`; return; }
+  if(error){ console.error("Error cargando historial de la liquidación:", error); tbody.innerHTML = filaEstado(3, `No se pudo cargar el historial.`); return; }
+  if(!data || !data.length){ tbody.innerHTML = filaEstado(3, `Sin movimientos registrados.`); return; }
   tbody.innerHTML = data.map(h => `
     <tr>
       <td>${formatearFechaHora(h.cambiado_en)}</td>
@@ -677,7 +678,7 @@ async function abrirPantallaLiquidacionCliente(periodo){
   // del período anterior, incluida su columna de edición, hasta que el
   // fetch termina y recién ahí las reemplaza.
   document.getElementById("liq-cliente-tarjetas").innerHTML = "";
-  document.getElementById("liq-cliente-tabla-detalle").innerHTML = `<tr><td colspan="11" class="sin-datos">Cargando…</td></tr>`;
+  document.getElementById("liq-cliente-tabla-detalle").innerHTML = filaEstado(11, `Cargando…`);
 
   const reg = periodo.registroExistente;
   periodo.pallets = reg ? (reg.cantidad_pallets || 0) : 0;
@@ -779,7 +780,7 @@ async function abrirModalCorregirEnvio(fila){
   // tocar ese componente compartido para un caso de uso tan puntual.
   const cont = document.getElementById("modal-abm-campos");
   cont.insertAdjacentHTML("afterbegin", `
-    <div class="campo-span-completo" style="margin-bottom:14px; padding:10px 12px; background:var(--fondo); border-radius:8px; font-size:13px; line-height:1.5;">
+    <div class="e-mb-14px-p-10px-12px-fondo-fondo campo-span-completo">
       <div><strong>${tituloTexto(fila.direccion) || "Sin dirección"}</strong>${fila.localidad ? ` · ${tituloTexto(fila.localidad)}` : ""}</div>
       <div class="texto-muted">${formatearFecha(fila.fecha)} · ${fila.cuenta || "—"}${fila.id_venta ? ` · ID Venta ${fila.id_venta}` : ""}</div>
     </div>
@@ -872,19 +873,19 @@ function renderResumenMatrizLiquidacion(){
           <tbody>
             <tr>
               <td>Almacenamiento (pallets)</td>
-              <td class="col-num"><input type="number" min="0" step="1" class="cel-input" id="liq-cliente-input-pallets" value="${periodo.pallets}" ${soloLectura ? "disabled" : ""} style="width:60px; text-align:right;" /></td>
+              <td class="col-num"><input type="number" min="0" step="1" class="e-ancho-60px-text-align-right cel-input" id="liq-cliente-input-pallets" value="${periodo.pallets}" ${soloLectura ? "disabled" : ""} /></td>
               <td class="col-num">${formatearMoneda(precioDeposito)}</td>
               <td class="col-num">${formatearMoneda(montoDeposito)}</td>
             </tr>
             <tr>
               <td>Armado (Última Milla)</td>
-              <td class="col-num"><input type="number" class="cel-input" value="${cantidadDespachoUltimaMilla}" disabled style="width:60px; text-align:right;" /></td>
+              <td class="col-num"><input type="number" class="e-ancho-60px-text-align-right cel-input" value="${cantidadDespachoUltimaMilla}" disabled /></td>
               <td class="col-num">${formatearMoneda(precioDespacho)}</td>
               <td class="col-num">${formatearMoneda(montoDespachoUltimaMilla)}</td>
             </tr>
             <tr>
               <td>Armado (Correo)</td>
-              <td class="col-num"><input type="number" min="0" step="1" class="cel-input" id="liq-cliente-input-correo" value="${cantidadCorreo}" ${soloLectura ? "disabled" : ""} style="width:60px; text-align:right;" /></td>
+              <td class="col-num"><input type="number" min="0" step="1" class="e-ancho-60px-text-align-right cel-input" id="liq-cliente-input-correo" value="${cantidadCorreo}" ${soloLectura ? "disabled" : ""} /></td>
               <td class="col-num">${formatearMoneda(precioDespacho)}</td>
               <td class="col-num">${formatearMoneda(montoDespachoCorreo)}</td>
             </tr>

@@ -4,6 +4,7 @@
 // completa y se usa siempre el último. Llega por mail y lo carga solo
 // scripts/gmail/flex_pendientes.gs, por eso no hay carga manual. Lo que ya existe en `envios` se
 // descuenta solo (ver colectas_pendientes_datos en la migración 2027-01-05).
+import { mensajeEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { tituloTexto, formatearFecha, formatearFechaHora } from "../core/formato.js";
 import { fechaART } from "../core/fechas.js";
@@ -14,8 +15,8 @@ import { mostrarAviso } from "../ui/dialogos.js";
 const VISTA = "vista-colectas-pendientes";
 const TAMANOS = [
   { clave: "Grande", plural: "Grandes", variable: "--paquete-grande" },
-  { clave: "Chico", plural: "Chicos", variable: "--paquete-chico" },
-  { clave: "Sin clasificar", plural: "Sin clasificar", variable: "--paquete-sin-clasificar" },
+  { clave: "Chico", plural: "Chicos", variable: "--azul" },
+  { clave: "Sin clasificar", plural: "Sin clasificar", variable: "--texto-secundario" },
 ];
 const MINUTOS_ACTUALIZACION = 5;
 
@@ -97,7 +98,7 @@ function agruparZonas(lista){
 function renderLista(zonas){
   const cont = el("lista-colectas-pendientes");
   if(!zonas.length){
-    cont.innerHTML = `<p class="sin-datos">No hay envíos con los filtros elegidos.</p>`;
+    cont.innerHTML = mensajeEstado(`No hay envíos con los filtros elegidos.`);
     return;
   }
   const maximo = zonas[0].envios.length;
@@ -163,7 +164,7 @@ function popupEnvio(e){
 function renderMapa(zonas){
   zonasVisibles = zonas;
   const cont = el("mapa-colectas-pendientes");
-  if(typeof L === "undefined"){ cont.innerHTML = `<p class="sin-datos">No se pudo cargar el mapa. Actualizá la página.</p>`; return; }
+  if(typeof L === "undefined"){ cont.innerHTML = mensajeEstado(`No se pudo cargar el mapa. Actualizá la página.`); return; }
   if(!mapa){
     mapa = L.map(cont).setView([-34.6037, -58.3816], 10);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap", maxZoom: 19 }).addTo(mapa);
@@ -240,7 +241,7 @@ function mostrarMensaje(html){
 async function cargar({ silencioso = false } = {}){
   if(cargando) return;
   cargando = true;
-  if(!datos) mostrarMensaje(`<p class="sin-datos">Cargando…</p>`);
+  if(!datos) mostrarMensaje(mensajeEstado(`Cargando…`));
   const { data, error } = await sb.rpc("colectas_pendientes_datos");
   cargando = false;
   if(error){
@@ -248,7 +249,7 @@ async function cargar({ silencioso = false } = {}){
     if(silencioso && datos) return; // se deja lo que ya se ve, se reintenta en la próxima
     datos = null;
     el("corte-colectas-pendientes").textContent = "";
-    mostrarMensaje(`<p class="sin-datos">No se pudieron cargar los pendientes.</p><button type="button" class="btn-filtrar" id="btn-reintentar-colectas-pendientes">Reintentar</button>`);
+    mostrarMensaje(`${mensajeEstado("No se pudieron cargar los pendientes.")}<button type="button" class="btn-filtrar" id="btn-reintentar-colectas-pendientes">Reintentar</button>`);
     el("btn-reintentar-colectas-pendientes").addEventListener("click", () => cargar());
     return;
   }
@@ -257,7 +258,7 @@ async function cargar({ silencioso = false } = {}){
   const corte = el("corte-colectas-pendientes");
   if(!datos){
     corte.textContent = "";
-    mostrarMensaje(`<p class="sin-datos">Todavía no llegó ningún archivo de pendientes.</p>`);
+    mostrarMensaje(mensajeEstado(`Todavía no llegó ningún archivo de pendientes.`));
     return;
   }
   // Un archivo de otro día se marca: los totales ya no reflejan lo de hoy.

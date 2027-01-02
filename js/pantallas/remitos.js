@@ -9,6 +9,7 @@
 // modal propio con la selección de envíos, y un remito ya generado se
 // puede anular (revierte fallidos_seguimiento a 'recibido_planta').
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { tituloTexto, formatearFechaHora } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
@@ -121,7 +122,7 @@ function renderCandidatosRemitos(){
 
   const tbody = document.getElementById("tabla-remitos-candidatos");
   if(!filas.length){
-    tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">No hay envíos recibidos en planta pendientes de devolver.</td></tr>`;
+    tbody.innerHTML = filaEstado(6, `No hay envíos recibidos en planta pendientes de devolver.`);
     actualizarToolbarSeleccionRemitos([]);
     return;
   }
@@ -129,7 +130,7 @@ function renderCandidatosRemitos(){
     const clave = claveCandidatoRemito(c);
     return `
     <tr>
-      <td style="text-align:center;"><input type="checkbox" class="check-fila-remito" data-clave="${clave}" ${stateRemitos.seleccionados.has(clave) ? "checked" : ""} /></td>
+      <td class="e-text-align-center"><input type="checkbox" class="check-fila-remito" data-clave="${clave}" ${stateRemitos.seleccionados.has(clave) ? "checked" : ""} /></td>
       <td>${tituloTexto(c.envios.origen) || "—"}</td>
       <td>${c.envios.tracking || "—"}${c.duplicado ? ' <span class="badge gris">Duplicado</span>' : ""}</td>
       <td>${formatearFechaHora(c.envios.fecha_mercadopacks)}</td>
@@ -239,7 +240,7 @@ async function abrirConfirmacionRemito(){
   // truco que abrirModalCorregirEnvio() en liquidacion-clientes.js.
   const cont = document.getElementById("modal-abm-campos");
   cont.insertAdjacentHTML("afterbegin", `
-    <div class="campo-span-completo texto-muted" style="margin-bottom:14px; max-height:180px; overflow-y:auto; font-size:13px; line-height:1.6;">
+    <div class="e-mb-14px-max-height-180px-overflow-y-auto campo-span-completo texto-muted">
       ${elegidos.map(c => `${c.envios.tracking || "—"} · ${direccionDe(c.envios)}`).join("<br>")}
     </div>
   `);
@@ -267,7 +268,7 @@ function renderHistorialRemitos(){
 
   const tbody = document.getElementById("tabla-remitos-historial");
   if(!filas.length){
-    tbody.innerHTML = `<tr><td colspan="5" class="sin-datos">Todavía no se generó ningún remito.</td></tr>`;
+    tbody.innerHTML = filaEstado(5, `Todavía no se generó ningún remito.`);
     return;
   }
   tbody.innerHTML = filas.map(r => `
@@ -364,8 +365,8 @@ document.getElementById("tabla-remitos-historial").addEventListener("click", asy
   abrirModalAbm(`Remito ${remitoId} — ${tituloTexto(remito.cliente)}${remito.anulado_en ? " (Anulado)" : ""}`, [], {}, async ()=>{});
   const cont = document.getElementById("modal-abm-campos");
   cont.insertAdjacentHTML("afterbegin", `
-    <div class="campo-span-completo texto-muted" style="font-size:13px; line-height:1.6;">
-      <div style="margin-bottom:8px;">${formatearFechaHora(remito.creado_en)} · ${detalle.length} envío${detalle.length === 1 ? "" : "s"}${remito.observaciones ? ` · ${remito.observaciones}` : ""}</div>
+    <div class="e-letra-13px-line-height-1-6 campo-span-completo texto-muted">
+      <div class="e-mb-8px">${formatearFechaHora(remito.creado_en)} · ${detalle.length} envío${detalle.length === 1 ? "" : "s"}${remito.observaciones ? ` · ${remito.observaciones}` : ""}</div>
       ${detalle.map(d => { const f = filaPdfDesdeDetalle(d); return `${f.tracking || "—"} · ${f.direccion}`; }).join("<br>")}
     </div>
   `);

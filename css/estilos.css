@@ -1,0 +1,1645 @@
+  *{box-sizing:border-box;}
+  body{
+    margin:0; font-family:var(--fuente);
+    background:var(--fondo); color:var(--negro);
+    -webkit-user-select:none; user-select:none;
+  }
+  /* El sistema es una app, no un documento: títulos, botones, menús,
+     íconos, etc. no deben poder "seleccionarse como texto" (pedido
+     2026-11-15: clickear cualquier parte fija mostraba el cursor de
+     texto/caret parpadeante, como si fuera editable). Reactivado SOLO
+     donde hace falta: los campos reales (input/textarea) y el contenido
+     de datos que alguien querría copiar (celdas de tabla, texto de
+     detalle). */
+  input, textarea, .cel-input, td, .linea-detalle-asist, .hora-detalle, .zc-estado-texto{
+    -webkit-user-select:text; user-select:text;
+  }
+  /* Regla base para TODOS los botones (ver reglas_de_negocio.md sección
+     0): cualquier botón con ícono + texto queda SIEMPRE alineado
+     horizontalmente en una sola línea, centrado verticalmente — nunca el
+     ícono arriba y el texto abajo. No parchear esto por botón (clase
+     .btn-x { display:flex }): si un botón nuevo no se ve alineado, el
+     problema está en que algo le está pisando esta regla base, no en que
+     le falte una regla propia. */
+  button{
+    cursor:pointer; border:none; border-radius:var(--radio-8); font-size:var(--letra-14); font-weight:700; font-family:inherit;
+    display:inline-flex; align-items:center; justify-content:flex-start; gap:var(--espacio-8);
+  }
+  button svg{flex-shrink:0;}
+
+  /* ===================== Marca ===================== */
+  .marca-nombre{font-weight:800;}
+  .marca-nombre .mercado{color:var(--negro);}
+  .marca-nombre .packs{color:var(--dorado);}
+
+  /* ===================== Login ===================== */
+  #login-view{
+    min-height:100vh; display:flex; align-items:center; justify-content:center;
+    background:var(--negro);
+  }
+  #login-view .caja{
+    display:flex; flex-direction:column; align-items:center; gap:var(--espacio-24); width:320px;
+    animation:login-fade-in .6s ease-out;
+  }
+  @keyframes login-fade-in{
+    from{ opacity:0; transform:translateY(8px); }
+    to{ opacity:1; transform:translateY(0); }
+  }
+  #login-view .marca-row{display:flex; align-items:center; justify-content:center; gap:var(--espacio-12); width:320px;}
+  #login-view .marca-row img.logo{width:84px; height:84px; flex-shrink:0;}
+  #login-view .marca-row img.logo-login-texto{width:224px; height:auto;}
+  #login-view form{display:flex; flex-direction:column; gap:var(--espacio-12); width:100%;}
+  #login-view input{
+    padding:var(--espacio-12) var(--espacio-12); border:1px solid var(--borde); border-radius:var(--radio-8); font-size:var(--letra-14);
+    font-family:inherit;
+  }
+  #login-error{color:var(--rojo); font-size:var(--letra-13); min-height:18px; text-align:center;}
+  #login-error:empty{display:none;}
+  .btn-primario{background:var(--dorado); color:var(--negro); height:var(--alto-control); padding:0 var(--espacio-16); font-size:var(--letra-13); justify-content:center;}
+  .btn-primario:disabled{opacity:.6; cursor:not-allowed;}
+  /* Login: campos y botón con la misma altura, más cómoda para tocar. */
+  #login-view input, #login-view .btn-primario{height:var(--alto-control-grande); box-sizing:border-box; font-size:var(--letra-14);}
+
+  /* ===================== Botones de ícono (Lucide) ===================== */
+  .btn-icono{
+    background:var(--negro); color:var(--blanco); border-radius:var(--radio-8); padding:var(--espacio-8);
+    display:flex; align-items:center; justify-content:center; flex-shrink:0;
+  }
+  .btn-icono:hover{background:var(--negro-suave);}
+  .btn-icono svg{width:18px; height:18px;}
+  .btn-icono-dorado{background:var(--dorado); color:var(--negro);}
+  .btn-icono-dorado:hover{background:var(--dorado-oscuro);}
+
+  /* ===================== App shell: sidebar + contenido ===================== */
+  /* height:100vh (fijo) + overflow:hidden en vez de min-height: el
+     sidebar tiene que quedar siempre fijo en pantalla, sin moverse con el
+     scroll de la página — antes, al no tener una altura tope acá, el
+     contenido de #contenido estiraba a #app-view entero y el navegador
+     scrolleaba todo junto (sidebar incluido) en vez de scrollear solo el
+     contenido (bug real reportado 2026-11-16). Ver #contenido y main más
+     abajo para el scroll interno real. */
+  /* RWD regla general (ver CLAUDE.md "Responsive"): nunca debe aparecer
+     scroll horizontal de toda la página -- cada contenedor ancho (tabla,
+     fila de tarjetas) scrollea por sí mismo, no el body entero. */
+  html, body{height:100%; overflow-x:hidden;}
+  #app-view{display:flex; height:100vh; overflow:hidden; opacity:0; transition:opacity .2s ease;}
+  #app-view.visible{opacity:1;}
+
+  /* Pedido 2026-11-27: antes, entre cerrar el login y mostrar la app, no
+     había NADA en pantalla (fondo liso) mientras se esperaba el perfil del
+     usuario — se sentía "roto"/lento aunque tardara poco. Este loader se
+     muestra en ese hueco (y en la carga inicial de la página, mientras se
+     decide si hay sesión activa) y desaparece con un fade cuando #app-view
+     ya está listo para mostrarse (o cuando se vuelve al login). */
+  #boot-loader{
+    position:fixed; inset:0; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:var(--espacio-14); background:var(--fondo); z-index:50;
+  }
+  #boot-loader img{width:56px; height:56px; animation:boot-pulso 1.1s ease-in-out infinite;}
+  #boot-loader.oculto{display:none;}
+  @keyframes boot-pulso{
+    0%, 100%{opacity:.45; transform:scale(.94);}
+    50%{opacity:1; transform:scale(1);}
+  }
+
+  /* Skeleton genérico (shimmer) para contenido que todavía no llegó —
+     pedido 2026-11-27: antes las tarjetas del dashboard quedaban con el
+     cuerpo vacío (blanco) hasta que los datos resolvían y "aparecían" de
+     golpe; esto da una señal de carga en vez de un vacío sin explicación. */
+  .skeleton-linea{
+    height:14px; border-radius:var(--radio-6); margin:var(--espacio-6) 0;
+    background:linear-gradient(90deg, var(--borde) 25%, var(--fondo-suave) 37%, var(--borde) 63%);
+    background-size:400% 100%; animation:skeleton-shimmer 1.4s ease infinite;
+  }
+  @keyframes skeleton-shimmer{
+    0%{background-position:100% 50%;}
+    100%{background-position:0 50%;}
+  }
+
+  .sidebar{
+    width:var(--sidebar-w); flex-shrink:0; background:var(--negro); color:var(--blanco);
+    display:flex; flex-direction:column; transition:width .18s ease;
+    overflow:hidden; height:100%;
+  }
+  .sidebar.colapsado{width:var(--sidebar-w-colapsado);}
+
+  /* RWD (ver CLAUDE.md "Responsive"): bajo 768px el sidebar deja de ser
+     una columna fija que empuja el contenido -- pasa a ser un panel
+     superpuesto (overlay) oculto por defecto, con un backdrop oscuro
+     detrás. El botón hamburguesa (#sidebar-toggle) sigue siendo el mismo;
+     la diferencia de comportamiento según el ancho se resuelve en JS
+     (ver "Sidebar: navegación + colapsar"), no acá, para no duplicar el
+     breakpoint en dos lugares. */
+  @media (max-width: 768px){
+    .sidebar{
+      position:fixed; inset:0 auto 0 0; z-index:45; width:var(--sidebar-w);
+      transform:translateX(-100%); transition:transform .2s ease;
+    }
+    .sidebar.abierto-mobile{transform:translateX(0);}
+    /* En mobile el sidebar nunca queda en el modo "rail de íconos" de
+       desktop -- o está totalmente oculto, o totalmente desplegado. */
+    .sidebar.colapsado{width:var(--sidebar-w);}
+    .sidebar.colapsado .sidebar-header img,
+    .sidebar.colapsado .sidebar-header .marca-bloque{display:flex;}
+    .sidebar.colapsado .nav-item .texto,
+    .sidebar.colapsado .nav-group-label .texto,
+    .sidebar.colapsado .nav-group-label .chevron{display:unset;}
+  }
+  #sidebar-backdrop{
+    display:none; position:fixed; inset:0; background:var(--sombra-fuerte); z-index:44;
+  }
+  #sidebar-backdrop.visible{display:block;}
+
+  .sidebar-header{
+    display:flex; align-items:center; gap:var(--espacio-12); padding:0 var(--espacio-16);
+    border-bottom:1px solid var(--negro-suave); height:64px; box-sizing:border-box;
+  }
+  /* Pedido 2026-11-27 (5ta vuelta): el logo vuelve a ser hijo directo de
+     .sidebar-header (centrado por el align-items:center de la fila contra
+     TODO el bloque de texto, nombre + "By:" juntos) -- la vuelta anterior
+     lo había metido en una fila propia solo con el nombre, y terminaba
+     centrado contra la línea sola, no contra el conjunto de las 2 líneas.
+     .marca-bloque sigue con flex:1 para ocupar el espacio libre hasta el
+     botón de colapsar (si no, vuelve el hueco de más). */
+  .sidebar-header img{width:28px; height:28px; flex-shrink:0;}
+  /* margin-right chico: sin esto, el bloque de texto queda dimensionado
+     EXACTO al ancho disponible, sin ningún margen -- cualquier mínima
+     diferencia de fuente entre entornos (la fuente real tarda en cargar,
+     fallback temporal, hinting distinto) corta la última letra del
+     nombre del cliente contra el borde. Bug real reportado: "By: MIX
+     STORE" se veía cortado. */
+  .sidebar-header .marca-bloque{display:flex; flex-direction:column; flex:1; min-width:0; line-height:1.3; gap:var(--espacio-2); margin-right:var(--espacio-6);}
+  .sidebar-header .marca-nombre{font-size:var(--letra-16); white-space:nowrap;}
+  .sidebar-header .mercado{color:var(--blanco);}
+  /* Solo para usuarios tipo_usuario="cliente" -- ver actualizarMarcaCliente()
+     en sesion.js. Para el resto (administrativo/repartidor/admin) este
+     elemento queda hidden y el sidebar se ve igual que siempre. */
+  /* Causa real del "se corta la E final" (reportado 2 veces): es texto
+     en cursiva -- el tilde/trazo final de una letra itálica pinta tinta
+     un poco más allá de su ancho de avance lógico (scrollWidth medía
+     IGUAL que clientWidth, osea el layout no detectaba overflow alguno,
+     pero el recorte visual de overflow:hidden igual se comía ese
+     "desborde" de tinta de la itálica). El margin-right del bloque de
+     afuera no alcanza porque el recorte pasa DENTRO de esta misma caja
+     -- hace falta padding-right (adentro del propio overflow:hidden)
+     para darle margen a ese desborde antes del borde de recorte. */
+  .sidebar-header .marca-cliente{
+    display:block; font-size:var(--letra-12); font-weight:800; font-style:italic; color:var(--blanco); text-align:right;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; padding-right:var(--espacio-6);
+  }
+  .sidebar-toggle{
+    background:transparent; color:var(--texto-tenue); padding:var(--espacio-8); margin-left:auto; flex-shrink:0;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .sidebar-toggle:hover{color:var(--blanco);}
+  .sidebar-toggle svg{width:18px; height:18px;}
+  .sidebar.colapsado .sidebar-header{justify-content:center; padding:0;}
+  .sidebar.colapsado .sidebar-header img,
+  .sidebar.colapsado .sidebar-header .marca-bloque{display:none;}
+  .sidebar.colapsado .sidebar-toggle{margin-left:0;}
+
+  .sidebar nav{display:flex; flex-direction:column; gap:var(--espacio-4); padding:var(--espacio-12) var(--espacio-10);}
+  .nav-item{
+    display:flex; align-items:center; gap:var(--espacio-12); padding:var(--espacio-12) var(--espacio-14); border-radius:var(--radio-8);
+    color:var(--texto-sobre-negro); background:transparent; text-align:left; font-weight:600; width:100%;
+    white-space:nowrap; font-size:var(--letra-13);
+  }
+  /* Mismo tamaño de ícono/título que .nav-group-label ("Seguimiento de
+     Repartidores") — antes este quedaba más grande (18px/sin font-size
+     explícito = 16px del navegador) que el grupo, desparejo en el mismo
+     sidebar (pedido 2026-11-16). */
+  .nav-item svg{width:16px; height:16px; flex-shrink:0;}
+  .nav-item:hover{background:var(--negro-suave); color:var(--blanco);}
+  .nav-item.activo{background:var(--dorado); color:var(--negro);}
+  .sidebar.colapsado .nav-item{justify-content:center; padding:var(--espacio-12) 0; position:relative;}
+  .sidebar.colapsado .nav-item .texto{display:none;}
+  /* Colapsado, el contador pasa a ser un puntito en la esquina del ícono
+     en vez de un pill con número al lado del texto (que no existe más). */
+  .sidebar.colapsado .nav-item .nav-contador{
+    position:absolute; top:6px; right:6px; margin-left:0;
+    min-width:8px; height:8px; padding:0; font-size:0; border-radius:50%;
+  }
+
+  .nav-group-label{
+    display:flex; align-items:center; gap:var(--espacio-12); padding:var(--espacio-12) var(--espacio-14); border-radius:var(--radio-8);
+    color:var(--texto-sobre-negro); font-weight:600; font-size:var(--letra-13); width:100%; box-sizing:border-box;
+    white-space:nowrap; margin-top:var(--espacio-8); cursor:pointer;
+  }
+  .nav-group-label:hover{color:var(--texto-sobre-negro);}
+  .nav-group-label svg{width:16px; height:16px; flex-shrink:0;}
+  /* Columna de chevrons: el texto se achica si hace falta (flex:1 1 auto
+     + min-width:0 + ellipsis) y el chevron queda SIEMPRE pegado al mismo
+     borde derecho -- no depender de "sobra espacio" (margin-left:auto sin
+     esto se desborda con nombres largos como "Seguimiento de
+     Repartidores" y el chevron queda en otra columna). Ver
+     REGLAS_DISENO_Mercado_Packs.md sección 2. */
+  .nav-group-label .texto,
+  .nav-item .texto{
+    flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
+  }
+  /* Expandido: solo se marca el sub-ítem activo (ej. "Seguimiento en
+     Ruta"), no el grupo entero. Colapsado, los sub-ítems quedan ocultos
+     (ver regla más abajo), así que ahí el grupo SÍ se resalta — es el
+     único indicador visible de en qué sección se está. */
+  .sidebar.colapsado .nav-group-label.activo{background:var(--dorado); color:var(--negro); font-weight:700;}
+  /* Grupo desplegable (pedido 2026-11-16): la flecha va pegada al borde
+     derecho (margin-left:auto empuja el resto) y rota según esté abierto
+     o cerrado el grupo — "cerrado" (.nav-group sin .abierto) es el estado
+     por defecto al entrar, para no abrir un sidebar lleno de sub-ítems de
+     entrada. */
+  .nav-group-label .chevron{flex:0 0 auto; margin-left:0; width:14px; height:14px; transition:transform .15s ease;}
+  .nav-group.abierto .nav-group-label .chevron{transform:rotate(180deg);}
+  .nav-group:not(.abierto) .nav-subitem{display:none;}
+  .sidebar.colapsado .nav-group-label .chevron{display:none;}
+  .nav-subitem{
+    display:flex; align-items:center; gap:var(--espacio-10); padding:var(--espacio-8) var(--espacio-14) var(--espacio-8) 30px; border-radius:var(--radio-8);
+    color:var(--texto-sobre-negro); background:transparent; text-align:left; font-weight:500; width:100%;
+    white-space:nowrap; font-size:var(--letra-12);
+  }
+  .nav-subitem svg{width:14px; height:14px; flex-shrink:0;}
+  .nav-subitem:hover{background:var(--negro-suave); color:var(--blanco);}
+  .nav-subitem.activo{background:var(--dorado); color:var(--negro); font-weight:700;}
+  .sidebar.colapsado .nav-group-label .texto,
+  .sidebar.colapsado .nav-subitem{display:none;}
+  .sidebar.colapsado .nav-group-label{justify-content:center; padding:var(--espacio-12) 0; margin-top:0;}
+
+  /* #contenido es columna (header fijo + main) con su PROPIO scroll en
+     `main` — el sidebar (altura fija, ver #app-view arriba) nunca entra en
+     ese scroll. */
+  #contenido{flex:1; min-width:0; height:100%; display:flex; flex-direction:column; overflow:hidden;}
+  #contenido header{
+    background:var(--blanco); border-bottom:1px solid var(--borde); padding:0 var(--espacio-24);
+    display:flex; align-items:center; justify-content:space-between; height:64px; box-sizing:border-box;
+    flex-shrink:0;
+  }
+  #contenido header h2{font-size:var(--letra-16); margin:0; font-weight:700;}
+  .header-titulo{display:flex; align-items:center; gap:var(--espacio-10);}
+  /* RWD (ver CLAUDE.md "Responsive"): oculto en desktop -- el sidebar ya
+     está siempre visible (fijo o colapsado a rail), este botón solo tiene
+     sentido cuando el sidebar es un overlay oculto (mobile). */
+  .btn-sidebar-toggle-mobile{display:none;}
+  @media (max-width: 768px){
+    .btn-sidebar-toggle-mobile{display:flex;}
+  }
+  .header-titulo svg{width:19px; height:19px; color:var(--negro);}
+  /* Bug real 2026-11-24: ".header-titulo svg" de arriba (selector por
+     descendiente) también alcanzaba al ícono DENTRO del botón "Volver"
+     (chevron-left), pisándole el color a negro — como el botón también es
+     negro (.btn-icono), quedaba negro sobre negro, invisible. Esta regla,
+     más específica (2 clases en vez de 1), gana sin depender del orden. */
+  .header-titulo .btn-icono svg{width:18px; height:18px; color:var(--blanco);}
+  .header-derecha{display:flex; align-items:center; gap:var(--espacio-14);}
+  .usuario-logueado{
+    display:flex; align-items:center; gap:var(--espacio-8); font-size:var(--letra-13); color:var(--texto-medio); font-weight:600;
+  }
+  .usuario-logueado svg{width:16px; height:16px; color:var(--texto-secundario);}
+  /* RWD (ver CLAUDE.md "Responsive"): ancho fluido en vez de una escalera
+     de `max-width` fijos por breakpoint -- crece de forma continua con el
+     ancho de pantalla (sin el hueco vacío a los costados que dejaba el
+     escalón fijo de antes) y el tope de 2200px solo se nota en monitores
+     ultrawide reales. Logrado con PADDING (no `max-width` + `margin:0
+     auto`): bug real 2026-12-15 (laptop) -- con `margin:0 auto`, el
+     navegador deja un hueco vacío FUERA de la caja de `main` entre el
+     borde derecho de `main` (donde vive su propia scrollbar, porque es
+     `main` el que tiene `overflow-y:auto`) y el borde real de la
+     ventana, así que la scrollbar se veía "flotando", no pegada al
+     borde. Con `width:100%` y padding derecho/izquierdo que crece recién
+     pasados los 2200px (`max(28px, calc((100% - 2200px)/2 + 28px))`), la
+     caja de `main` -- y su scrollbar -- llega siempre hasta el borde
+     real de la ventana; el contenido se sigue viendo centrado/acotado
+     igual que antes, el hueco de centrado ahora es PADDING (adentro de
+     la caja que scrollea) en vez de margin (afuera de ella). */
+  /* RWD (ver CLAUDE.md "Responsive"): `overflow-x:hidden` EXPLÍCITO --
+     sin esto, como overflow-y es "auto" acá, la especificación de CSS
+     computa el overflow-x (que nunca se declaraba) también como "auto"
+     en vez de "visible" (regla real, no un detalle menor: si un eje se
+     fija a un valor que no es "visible", el otro eje que quedó en
+     "visible" pasa a computarse como "auto"). Eso convierte a `main` en
+     un contenedor scrolleable horizontalmente: cualquier contenido 1px
+     más ancho de lo esperado, o un `scrollIntoView()` de algún elemento
+     interno (ej. al cambiar de pestaña/chip), puede dejarlo con
+     scrollLeft > 0 -- la pantalla entera se ve "corrida", con el
+     principio de cada línea de texto cortado (bug real reportado
+     2026-12-15, Dashboard de Envíos, reproducible solo después de tocar
+     las pestañas de reportes). Ninguna pantalla necesita que `main`
+     scrollee horizontalmente -- el contenido ancho real (tablas) ya
+     tiene su propio `.tabla-scroll`. */
+  main{
+    width:100%; flex:1; overflow-y:auto; overflow-x:hidden; box-sizing:border-box;
+    padding-top:var(--espacio-24); padding-bottom:var(--espacio-24);
+    padding-left:28px; padding-right:28px;
+    padding-left:max(28px, calc((100% - 2200px) / 2 + 28px));
+    padding-right:max(28px, calc((100% - 2200px) / 2 + 28px));
+  }
+  @media (max-width: 768px){
+    main{padding:var(--espacio-16);}
+  }
+  .card{
+    background:var(--blanco); border:1px solid var(--borde); border-radius:var(--radio-12);
+    padding:var(--espacio-20); margin-bottom:var(--espacio-16);
+  }
+  /* Submenú de Configuración DENTRO de la pantalla (pedido 2026-11-16) —
+     un "sidebar" propio, liviano, para no confundirlo visualmente con el
+     sidebar principal (oscuro). */
+  .config-layout{display:flex; gap:var(--espacio-20); align-items:flex-start;}
+  .config-sidebar{
+    width:220px; flex-shrink:0; display:flex; flex-direction:column; gap:var(--espacio-4);
+    position:sticky; top:0;
+  }
+  .config-nav-item{
+    display:flex; align-items:center; gap:var(--espacio-10); padding:var(--espacio-10) var(--espacio-14); border-radius:var(--radio-8);
+    background:var(--blanco); border:1px solid var(--borde); color:var(--negro);
+    font-weight:600; font-size:var(--letra-13); text-align:left; width:100%;
+  }
+  .config-nav-item svg{width:16px; height:16px; flex-shrink:0;}
+  .config-nav-item:hover{background:var(--fondo);}
+  .config-nav-item.activo{background:var(--dorado); border-color:var(--dorado);}
+  .config-contenido{flex:1; min-width:0;}
+  /* RWD (ver CLAUDE.md "Responsive"): en mobile, .config-sidebar (220px
+     fijos) le dejaba al contenido real un ancho ridículo (~135px en un
+     iPhone), partiendo cada palabra en su propia línea ("texto alargado",
+     bug real reportado 2026-12-15). Se apila: el submenú pasa a ser una
+     fila de chips que ocupa todo el ancho arriba, y el contenido debajo
+     también a todo el ancho. */
+  @media (max-width: 768px){
+    .config-layout{flex-direction:column; gap:var(--espacio-12);}
+    /* Patrón de franja con scroll horizontal (mismo criterio que
+       ".acciones-icono"/filas de tarjetas anchas en el resto del
+       sistema) en vez de "wrap" con crecimiento automático -- la
+       primera versión (flex-wrap + flex:1 1 auto) deformaba el ancho de
+       cada botón de forma impredecible y cortaba texto (bug real
+       reportado 2026-12-15). Acá cada botón conserva su ancho natural
+       (ninguno crece/encoge) y la fila entera scrollea si no entran
+       todos -- nunca se aprieta ni corta texto. */
+    .config-sidebar{
+      width:100%; position:static; flex-direction:row; flex-wrap:nowrap;
+      gap:var(--espacio-8); overflow-x:auto; padding-bottom:var(--espacio-4);
+    }
+    .config-sidebar .config-nav-item{width:auto; flex:0 0 auto; white-space:nowrap;}
+  }
+  .kpis{display:flex; gap:var(--espacio-16); flex-wrap:wrap;}
+  .kpi{flex:1; min-width:160px;}
+  .kpi .valor{font-size:var(--letra-28); font-weight:800;}
+  .kpi .label{font-size:var(--letra-13); color:var(--texto-medio);}
+  table{width:100%; border-collapse:collapse; font-size:var(--letra-13);}
+  th, td{text-align:left; padding:var(--espacio-8) var(--espacio-6); border-bottom:1px solid var(--borde);}
+  th{background:var(--fondo-suave);}
+  /* Wrapper reusable para listas largas: muestra ~10 filas y scrollea el
+     resto adentro de la tarjeta (en vez de alargar toda la página), con
+     el encabezado de columnas fijo arriba mientras se scrollea — mismo
+     patrón que usa dashboard_logistica.html (ver reglas_de_negocio.md
+     seccion 20.9), aplicado acá vía position:sticky en vez del sistema
+     de capas del dashboard viejo. */
+  /* RWD (ver CLAUDE.md "Responsive"): overflow-x:auto acá en la base, no
+     solo en el modificador "-asistencia" -- cualquier tabla que use este
+     wrapper (el patrón establecido para tablas anchas) queda protegida
+     contra desborde horizontal en mobile por defecto, sin tener que
+     acordarse de agregar un modificador extra por pantalla. */
+  .tabla-scroll{max-height:460px; overflow-y:auto; overflow-x:auto; border:1px solid var(--borde); border-radius:var(--radio-8);}
+  /* Pedido 2026-11-24 (2da vuelta): resumen de liquidación rediseñado
+     como lo armaría un analista de liquidaciones — por SECCIÓN (una fila
+     divisoria por Cordón/Extras/Fulfillment), con su SUBTOTAL al cierre
+     de cada sección, y un TOTAL final destacado. Bug real de la versión
+     anterior: usaba `:nth-child` para alinear columnas, pero las filas
+     con `rowspan` (celda de Grupo fusionada) tienen MENOS <td> reales que
+     las demás — "la 3ra celda" dejaba de ser Cantidad en esas filas,
+     corriendo todo un lugar. Se reemplaza el rowspan por completo: ya no
+     hay columna "Grupo" (cada sección es su propia fila divisoria de
+     ancho completo), así que cada fila de datos tiene SIEMPRE las mismas
+     4 columnas — alineación por clase (.col-num), nunca por posición. */
+  .tabla-resumen-liquidacion th, .tabla-resumen-liquidacion td{padding:var(--espacio-6) var(--espacio-10); font-size:var(--letra-13);}
+  .tabla-resumen-liquidacion th.col-num, .tabla-resumen-liquidacion td.col-num{text-align:right; white-space:nowrap;}
+  .tabla-resumen-liquidacion td.col-concepto{padding-left:var(--espacio-24);}
+  .tabla-resumen-liquidacion tr.fila-seccion-liquidacion td{background:var(--fondo-suave); font-weight:800; padding-top:var(--espacio-8); padding-bottom:var(--espacio-8);}
+  .tabla-resumen-liquidacion tr.fila-subtotal-liquidacion td{font-weight:700; border-top:1px solid var(--borde); color:var(--texto-medio);}
+  .tabla-resumen-liquidacion tfoot tr{font-weight:700;}
+  .tabla-resumen-liquidacion tfoot tr.fila-total-liquidacion td{background:var(--dorado); color:var(--negro); font-weight:800; font-size:var(--letra-14); border-top:2px solid var(--negro);}
+  .tabla-resumen-liquidacion td.monto-negativo{color:var(--rojo);}
+  /* Pedido 2026-11-24: columnas del detalle itemizado se autoajustan al
+     contenido (antes números/fechas cortos se partían en 2 líneas en una
+     columna angosta) — todo nowrap salvo Dirección, que sí puede ser
+     larga y debe poder wrappear.
+     Bug real 2026-11-27: el selector apuntaba a nth-child(5) ("ID Venta"),
+     no a Dirección (nth-child(6)) — Dirección/Localidad (texto libre de
+     Lightdata, a veces largo) quedaban en nowrap sin ningún tope, así que
+     una sola fila con una dirección larga estiraba la tabla entera y
+     generaba un scroll horizontal excesivo. Se corrige el índice y se le
+     suma max-width (antes solo tenía min-width, que no frena el
+     crecimiento) a Dirección y Localidad -- las únicas 2 columnas de
+     texto libre sin tope real. */
+  .tabla-detalle-liquidacion{table-layout:auto;}
+  .tabla-detalle-liquidacion th, .tabla-detalle-liquidacion td{white-space:nowrap;}
+  .tabla-detalle-liquidacion th:nth-child(6), .tabla-detalle-liquidacion td:nth-child(6),
+  .tabla-detalle-liquidacion th:nth-child(7), .tabla-detalle-liquidacion td:nth-child(7){
+    white-space:normal; min-width:140px; max-width:220px; word-break:break-word;
+  }
+  .tabla-detalle-liquidacion th.col-num, .tabla-detalle-liquidacion td.col-num{text-align:right;}
+
+  /* Pedido 2026-11-25 (rediseño Liquidación Clientes / Mis Liquidaciones,
+     3ra vuelta — sigue al pie de la letra una referencia visual que pasó
+     el usuario, reinterpretada con los tokens de ESTE proyecto, nunca con
+     los de Tailwind/Inter de esa referencia): 2 tarjetas separadas
+     (encabezado+resumen, y Detalle de envíos aparte), chips de
+     servicio/tipo de liquidación, bullet + chip de cantidad en cada
+     tarjeta de zona, columna ID de venta + badge de Zona en el detalle. */
+  .col-num{font-variant-numeric:tabular-nums;}
+
+  .liquidacion-header-unificado{display:flex; align-items:center; justify-content:space-between; gap:var(--espacio-16); flex-wrap:wrap;}
+  .liquidacion-header-datos{display:flex; flex-direction:column; gap:var(--espacio-6);}
+  .liquidacion-header-titulo-fila{display:flex; align-items:center; gap:var(--espacio-8); flex-wrap:wrap;}
+  .liquidacion-header-titulo-fila h2{margin:0; font-size:var(--letra-20);}
+  .liq-chip{
+    display:inline-flex; align-items:center; font-size:var(--letra-11); font-weight:700;
+    padding:var(--espacio-4) var(--espacio-10); border-radius:var(--radio-pill); white-space:nowrap;
+  }
+  .liq-chip-gris{background:var(--fondo); color:var(--texto-secundario); border:1px solid var(--borde);}
+  .liq-chip-dorado{background:var(--dorado-suave); color:var(--ambar-oscuro); border:1px solid var(--dorado-medio);}
+  .liquidacion-header-fechas{display:flex; align-items:center; gap:var(--espacio-8); font-size:var(--letra-12); color:var(--texto-secundario);}
+  .liquidacion-header-fechas i{width:14px; height:14px;}
+  .liquidacion-header-fechas-sep{color:var(--borde);}
+  /* Bug real (4ta vuelta): con align-items:stretch el botón de descarga
+     se estiraba a todo el alto del bloque oscuro (quedaba "alargado",
+     mucho más alto que cualquier otro .btn-icono del sistema). Los
+     .btn-icono del resto del dashboard miden 36px de alto (9px padding +
+     18px de ícono) — acá se corrige con align-items:center en el
+     contenedor y align-self:center en el botón puntual. */
+  .liquidacion-header-resumen{display:flex; align-items:center; gap:var(--espacio-10); flex-wrap:wrap;}
+  .liquidacion-header-resumen > .btn-icono{align-self:center;}
+  /* 5ta vuelta: mismo estilo para los 2 datos (fondo negro, título
+     blanco, ícono blanco, número en dorado) — separados por una línea
+     blanca, sin un bloque "destacado" aparte. */
+  .liquidacion-header-resumen-total{
+    display:flex; align-items:stretch; overflow:hidden;
+    background:var(--negro); border-radius:var(--radio-12);
+  }
+  .liquidacion-header-resumen-dato{display:flex; align-items:center; gap:var(--espacio-8); line-height:1.3; padding:var(--espacio-10) var(--espacio-16);}
+  .liquidacion-header-resumen-dato + .liquidacion-header-resumen-dato{border-left:1px solid var(--realce-sobre-negro);}
+  .liquidacion-header-resumen-dato-icono{
+    width:28px; height:28px; border-radius:50%; flex-shrink:0;
+    display:flex; align-items:center; justify-content:center; background:var(--realce-sobre-negro);
+  }
+  .liquidacion-header-resumen-dato-icono svg{width:14px; height:14px; color:var(--blanco);}
+  .liquidacion-header-resumen-dato-texto{display:flex; flex-direction:column;}
+  .liquidacion-header-resumen-label{font-size:var(--letra-compacta); color:var(--blanco); text-transform:uppercase; letter-spacing:.04em; font-weight:700;}
+  .liquidacion-header-resumen-valor{font-size:var(--letra-16); font-weight:800; font-variant-numeric:tabular-nums; color:var(--dorado);}
+  .liquidacion-header-resumen-destacado .liquidacion-header-resumen-valor{font-size:var(--letra-20);}
+
+  .liq-resumen-section-header{display:flex; align-items:center; justify-content:space-between; gap:var(--espacio-12); flex-wrap:wrap; margin-bottom:var(--espacio-10);}
+  .liq-resumen-section-titulo{font-size:var(--letra-13); font-weight:800; text-transform:uppercase; letter-spacing:.03em; color:var(--texto-medio);}
+  .tarjeta-resumen-aviso{
+    display:inline-flex; align-items:center; gap:var(--espacio-6); font-size:var(--letra-11); color:var(--ambar-oscuro);
+    background:var(--dorado-suave); border:1px solid var(--dorado-medio); border-radius:var(--radio-pill); padding:var(--espacio-4) var(--espacio-12);
+  }
+  .tarjeta-resumen-aviso i{width:14px; height:14px; flex-shrink:0;}
+
+  /* 5ta vuelta: vuelve a una sola línea (como pidió el usuario) — las
+     cards se achican (`flex:1 1 0`, sin min-width grande) para adaptarse
+     al ancho disponible con el sidebar cerrado; si el sidebar está
+     expandido y no entran, recién ahí aparece scroll horizontal (nunca
+     recorte ni overlap, por el mismo motivo que ya se documentó antes:
+     `overflow:hidden` por tarjeta + `table-layout:fixed` por columna). */
+  .tarjetas-resumen-liquidacion-wrap{margin-bottom:0;}
+  .tarjetas-resumen-liquidacion-fila{
+    display:flex; align-items:stretch; gap:var(--espacio-10); overflow-x:auto; padding-bottom:var(--espacio-2);
+  }
+  /* Pedido 2026-11-27: antes las tarjetas usaban flex:1 1 0 (crecen/se
+     achican según cuántas entren) — con 4 tarjetas en la fila (2 zonas +
+     Extras + Fulfillment) se achicaban por debajo de un ancho legible y
+     la info quedaba amontonada/cortada. Ancho FIJO (flex-basis fijo, sin
+     grow ni shrink): el estilo de cada tarjeta queda siempre igual, haya
+     1 tarjeta o 10 — si no entran todas, el contenedor ya tiene
+     overflow-x:auto para eso (scroll horizontal), nunca apretarlas. */
+  .tarjeta-resumen-liquidacion{
+    background:var(--blanco); border:1px solid var(--borde); border-radius:var(--radio-12);
+    display:flex; flex-direction:column; overflow:hidden;
+    flex:0 0 310px; width:310px;
+  }
+  /* La tabla ocupa todo el alto disponible (footer "Subtotal"/"Subtotal
+     Extras" siempre pegado abajo, en vez de quedar flotando a mitad de
+     tarjeta cuando hay pocas filas). */
+  .tarjeta-resumen-liquidacion table{flex:1 1 auto;}
+  .tarjeta-resumen-header{
+    display:flex; justify-content:space-between; align-items:center; font-weight:800;
+    padding:var(--espacio-8) var(--espacio-8); border-bottom:1px solid var(--borde); background:var(--fondo-suave);
+    border-radius:var(--radio-12) var(--radio-12) 0 0; white-space:nowrap; gap:var(--espacio-6); font-size:var(--letra-12);
+  }
+  .tarjeta-resumen-titulo{display:inline-flex; align-items:center; gap:var(--espacio-6);}
+  .tarjeta-resumen-bullet{width:7px; height:7px; border-radius:50%; background:var(--dorado); flex-shrink:0;}
+  .tarjeta-resumen-bullet-negro{background:var(--negro);}
+  .tarjeta-resumen-total-chico{
+    font-size:var(--letra-compacta); color:var(--texto-secundario); font-weight:700; background:var(--fondo);
+    padding:var(--espacio-2) var(--espacio-8); border-radius:var(--radio-pill); white-space:nowrap;
+  }
+  .tabla-tarjeta-resumen{width:100%; border-collapse:collapse;}
+  /* table-layout:fixed + anchos explícitos por columna (en vez de que el
+     navegador reparta el espacio por contenido) — necesario para que
+     Precio/Total (las columnas con los números más largos) se lleven más
+     ancho que Tamaño/Cant., consistente en las 4 tarjetas de zona. */
+  .tabla-tarjeta-resumen{table-layout:fixed;}
+  .tabla-tarjeta-resumen:not(.tabla-tarjeta-resumen-extras):not(.tabla-tarjeta-resumen-fulfillment) th:nth-child(1),
+  .tabla-tarjeta-resumen:not(.tabla-tarjeta-resumen-extras):not(.tabla-tarjeta-resumen-fulfillment) td:nth-child(1){width:20%;}
+  .tabla-tarjeta-resumen:not(.tabla-tarjeta-resumen-extras):not(.tabla-tarjeta-resumen-fulfillment) th:nth-child(2),
+  .tabla-tarjeta-resumen:not(.tabla-tarjeta-resumen-extras):not(.tabla-tarjeta-resumen-fulfillment) td:nth-child(2){width:13%;}
+  .tabla-tarjeta-resumen:not(.tabla-tarjeta-resumen-extras):not(.tabla-tarjeta-resumen-fulfillment) th:nth-child(3),
+  .tabla-tarjeta-resumen:not(.tabla-tarjeta-resumen-extras):not(.tabla-tarjeta-resumen-fulfillment) td:nth-child(3){width:33%;}
+  .tabla-tarjeta-resumen:not(.tabla-tarjeta-resumen-extras):not(.tabla-tarjeta-resumen-fulfillment) th:nth-child(4),
+  .tabla-tarjeta-resumen:not(.tabla-tarjeta-resumen-extras):not(.tabla-tarjeta-resumen-fulfillment) td:nth-child(4){width:34%;}
+  .tabla-tarjeta-resumen-extras th:nth-child(1), .tabla-tarjeta-resumen-extras td:nth-child(1){width:40%;}
+  .tabla-tarjeta-resumen-extras th:nth-child(2), .tabla-tarjeta-resumen-extras td:nth-child(2){width:16%;}
+  .tabla-tarjeta-resumen-extras th:nth-child(3), .tabla-tarjeta-resumen-extras td:nth-child(3){width:44%;}
+  /* Fulfillment (pedido 2026-11-27, 3ra vuelta): el precio de depósito
+     puede ser un monto grande ("$ 540.000,00", 12 caracteres) -- con
+     22% de 310px (~68px) ni siquiera un monto así entraba en una línea
+     y se partía "$" / "540.000,00" en 2 renglones, pisándose visualmente
+     con la fila de al lado. La tarjeta de Fulfillment pasa a tener su
+     PROPIO ancho (más ancha que el resto, ver .tarjeta-fulfillment más
+     abajo) y columnas con más aire para Precio/Total. */
+  .tabla-tarjeta-resumen-fulfillment th:nth-child(1), .tabla-tarjeta-resumen-fulfillment td:nth-child(1){width:30%;}
+  .tabla-tarjeta-resumen-fulfillment th:nth-child(2), .tabla-tarjeta-resumen-fulfillment td:nth-child(2){width:18%;}
+  .tabla-tarjeta-resumen-fulfillment th:nth-child(3), .tabla-tarjeta-resumen-fulfillment td:nth-child(3){width:26%;}
+  .tabla-tarjeta-resumen-fulfillment th:nth-child(4), .tabla-tarjeta-resumen-fulfillment td:nth-child(4){width:26%;}
+  /* Mismo flex fijo que el resto de las tarjetas, pero más ancha --
+     necesita más lugar para Precio/Total (montos de 6-7 cifras) que una
+     tarjeta de zona/extras. */
+  .tarjeta-resumen-liquidacion.tarjeta-fulfillment{flex:0 0 420px; width:420px;}
+  /* Liquidación Consolidada (pedido 2026-11-26, 4ta vuelta): las tarjetas
+     de una SUBCUENTA agregan una 5ta columna "Diferencia" — con
+     table-layout:fixed, 5 columnas sin anchos propios quedaban casi en
+     0% (los 4 anchos de arriba ya suman 100%). Misma especificidad que
+     la regla de 4 columnas (2 clases) — gana por venir DESPUÉS en el
+     archivo. */
+  .tabla-tarjeta-resumen.tabla-tarjeta-resumen-dif th:nth-child(1), .tabla-tarjeta-resumen.tabla-tarjeta-resumen-dif td:nth-child(1){width:16%;}
+  .tabla-tarjeta-resumen.tabla-tarjeta-resumen-dif th:nth-child(2), .tabla-tarjeta-resumen.tabla-tarjeta-resumen-dif td:nth-child(2){width:10%;}
+  .tabla-tarjeta-resumen.tabla-tarjeta-resumen-dif th:nth-child(3), .tabla-tarjeta-resumen.tabla-tarjeta-resumen-dif td:nth-child(3){width:24%;}
+  .tabla-tarjeta-resumen.tabla-tarjeta-resumen-dif th:nth-child(4), .tabla-tarjeta-resumen.tabla-tarjeta-resumen-dif td:nth-child(4){width:24%;}
+  .tabla-tarjeta-resumen.tabla-tarjeta-resumen-dif th:nth-child(5), .tabla-tarjeta-resumen.tabla-tarjeta-resumen-dif td:nth-child(5){width:26%;}
+  .tabla-tarjeta-resumen th, .tabla-tarjeta-resumen td{
+    padding:var(--espacio-4) var(--espacio-6); font-size:var(--letra-compacta);
+  }
+  /* Bug real 2026-11-26: con `text-overflow:ellipsis` un monto grande
+     ("$ 1.882.400,00") se cortaba a "$ 1.882.40…" — recortar un número de
+     plata es engañoso, nunca aceptable. Las columnas de moneda (Precio/
+     Total/Importe/Cant.) envuelven a una 2da línea en vez de perder
+     dígitos.
+     Pedido 2026-11-27: la 1ra columna (texto) TAMBIÉN deja el
+     nowrap+ellipsis de antes -- esa regla asumía que acá solo iban
+     palabras cortas tipo "Pequeños"/"Grandes" (donde un "…" no cambia el
+     significado), pero la tarjeta de Fulfillment agregó conceptos largos
+     ("Almacenamiento (pallets)") que SÍ perdían significado al
+     truncarse ("Almace…"). Ahora envuelve a varias líneas, igual que las
+     columnas de moneda -- consistente para cualquier texto, corto o largo. */
+  .tabla-tarjeta-resumen td:not(.col-num), .tabla-tarjeta-resumen th:not(.col-num){
+    white-space:normal; word-break:break-word; line-height:1.25;
+  }
+  .tabla-tarjeta-resumen td.col-num{white-space:normal; word-break:break-word; line-height:1.25;}
+  .tabla-tarjeta-resumen th{
+    color:var(--texto-tenue); font-weight:700; text-align:left; font-size:var(--letra-compacta);
+    text-transform:uppercase; letter-spacing:.02em; border-bottom:1px solid var(--borde);
+  }
+  .tabla-tarjeta-resumen th.col-num, .tabla-tarjeta-resumen td.col-num{text-align:right;}
+  .tabla-tarjeta-resumen tr.fila-sin-movimiento{color:var(--texto-tenue);}
+  .tabla-tarjeta-resumen td.monto-negativo{color:var(--rojo);}
+  #liq-rep-tabla-detalle td.monto-negativo{color:var(--rojo);}
+  /* Liquidación Consolidada (pedido 2026-11-26, 5ta vuelta): celdas que
+     "no corresponden" (ej. precio/diferencia de referencia en la fila de
+     la propia cuenta principal) muestran un guión apagado — nunca $0,00
+     ni vacío, pedido explícito ("no se vea mal"). */
+  .tabla-detalle-liquidacion td.celda-na{color:var(--texto-tenue);}
+  /* Liquidación Consolidada (pedido 2026-11-26, 6ta vuelta): tabla propia
+     (no comparte .tabla-detalle-liquidacion, que fuerza width:100% y
+     tiene una regla de la 5ta columna pensada para OTRA pantalla — acá
+     la 5ta es "Cantidad", no una Dirección larga) — ancho ajustado al
+     contenido (no estira columnas angostas a lo pavote) y valores
+     centrados en vez de alineados a la derecha. */
+  .tabla-consolidada-grilla{width:100%; table-layout:auto;}
+  .tabla-consolidada-grilla th, .tabla-consolidada-grilla td{text-align:center; white-space:nowrap; padding:var(--espacio-8) var(--espacio-14);}
+  .tabla-consolidada-grilla td.celda-na{color:var(--texto-tenue);}
+  .tarjeta-resumen-pie{
+    display:flex; justify-content:space-between; align-items:center; gap:var(--espacio-8);
+    padding:var(--espacio-8) var(--espacio-10); font-weight:800; border-top:1px solid var(--borde);
+    font-size:var(--letra-11); white-space:nowrap; background:var(--fondo); border-radius:0 0 var(--radio-12) var(--radio-12);
+  }
+  .tarjeta-resumen-pie-izq{display:inline-flex; align-items:center; gap:var(--espacio-6);}
+  .tarjeta-resumen-pie-chip{
+    display:inline-flex; align-items:center; justify-content:center; min-width:18px;
+    font-size:var(--letra-compacta); font-weight:800; background:var(--blanco); border:1px solid var(--borde);
+    border-radius:var(--radio-pill); padding:1px var(--espacio-6); color:var(--texto-medio);
+  }
+
+  /* Tarjeta de Detalle de envíos, separada de la del resumen (pedido
+     explícito: dividir en 2 .card). */
+  .liq-detalle-header{display:flex; align-items:baseline; justify-content:space-between; gap:var(--espacio-12); flex-wrap:wrap; margin-bottom:var(--espacio-10);}
+  .liq-detalle-header-titulo{display:flex; align-items:center; gap:var(--espacio-8);}
+  .liq-detalle-titulo{font-size:var(--letra-16); font-weight:800;}
+  .liq-detalle-subtotal-filtrado{font-size:var(--letra-12); color:var(--texto-secundario);}
+  .liq-detalle-subtotal-filtrado strong{font-variant-numeric:tabular-nums; color:var(--negro);}
+  .tabla-detalle-liquidacion th.col-num, .tabla-detalle-liquidacion td.col-num{text-align:right;}
+  .badge-zona-detalle{
+    display:inline-flex; align-items:center; font-size:var(--letra-compacta); font-weight:700;
+    padding:var(--espacio-2) var(--espacio-8); border-radius:var(--radio-pill); white-space:nowrap;
+  }
+  .badge-zona-detalle.negro{background:var(--negro); color:var(--blanco);}
+  .badge-zona-detalle.dorado{background:var(--dorado); color:var(--negro);}
+  .badge-zona-detalle.gris{background:var(--fondo); color:var(--texto-medio); border:1px solid var(--borde);}
+  .badge-zona-detalle.azul{background:var(--azul-fondo); color:var(--azul);}
+  .badge-zona-detalle.verde{background:var(--verde-fondo); color:var(--verde);}
+  .badge-zona-detalle.amarillo{background:var(--ambar-fondo); color:var(--ambar-oscuro);}
+  /* Reserva el mismo alto siempre (no solo "hasta 460px") para que
+     filtrar/buscar y quedarse con pocas filas no encoja la caja — pedido
+     2026-11-15: a medida que se escribía en el buscador de "Choferes en
+     ruta", la lista se achicaba con cada letra y toda la pantalla saltaba
+     para arriba/abajo siguiendo ese cambio de alto. */
+  .tabla-scroll-ruta-estable{height:460px;}
+  .tabla-scroll-chica{max-height:230px;}
+  .tabla-scroll table{border:none;}
+  .tabla-scroll thead tr:first-child th{
+    position:sticky; top:0; height:38px; box-sizing:border-box;
+    background:var(--fondo-suave); z-index:2; box-shadow:0 1px 0 var(--borde);
+  }
+  .tabla-scroll td, .tabla-scroll th{padding:var(--espacio-8) var(--espacio-10);}
+  .fila-filtros th{
+    position:sticky; top:38px; z-index:2; background:var(--fondo-suave);
+    padding-top:var(--espacio-4); padding-bottom:var(--espacio-6); box-shadow:0 1px 0 var(--borde);
+  }
+  .input-filtro-col{
+    width:100%; padding:var(--espacio-4) var(--espacio-8); border:1px solid var(--borde); border-radius:var(--radio-6);
+    font-family:inherit; font-size:var(--letra-12); font-weight:400; color:var(--negro); background:var(--blanco);
+  }
+  /* Regla de diseño fija para todo el proyecto (ver reglas_de_negocio.md
+     sección 21): cualquier filtro de columna con opciones fijas (no texto
+     libre) usa ESTE combo con lista propia — nunca un <select> nativo, que
+     no se puede re-estilar en su estado abierto (bug real 2026-11-15:
+     quedaba con la apariencia default del navegador, distinta de toda la
+     página). Port del mismo componente de dashboard_logistica.html. */
+  .combo-filtro{position:relative; width:100%;}
+  .combo-filtro.combo-ancho{width:auto; min-width:150px;}
+  /* Altura uniforme (36px) para TODO control de la barra de filtros —
+     combos, el <input type="date"> y los botones ícono — bug real
+     2026-11-15: esta regla vivía solo en #ruta-toolbar-superior, así que
+     cualquier combo nuevo fuera de esa pantalla (p.ej. Asistencia) salía
+     más bajo que el <input type="date"> de al lado (36px) y se veía
+     desparejo. Ahora es la altura por defecto de CUALQUIER combo-filtro-btn,
+     no una excepción por pantalla. */
+  .combo-filtro-btn{
+    width:100%; text-align:left; background:var(--blanco); border:1px solid var(--borde);
+    color:var(--negro); border-radius:var(--radio-6); padding:0 22px 0 var(--espacio-8); font-size:var(--letra-12);
+    font-family:inherit; font-weight:400; cursor:pointer; position:relative;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    height:var(--alto-control); box-sizing:border-box; display:flex; align-items:center;
+  }
+  .combo-filtro-btn::after{
+    content:""; position:absolute; right:8px; top:50%; margin-top:-2px;
+    width:0; height:0; border-left:4px solid transparent; border-right:4px solid transparent;
+    border-top:5px solid var(--texto-secundario);
+  }
+  .combo-filtro-btn[aria-expanded="true"]{border-color:var(--dorado);}
+  .combo-filtro-btn:focus-visible{outline:2px solid var(--dorado); outline-offset:1px;}
+  .combo-filtro-lista{
+    position:absolute; top:calc(100% + 4px); left:0; min-width:100%; z-index:40;
+    background:var(--blanco); border:1px solid var(--borde); border-radius:var(--radio-8);
+    box-shadow:0 10px 24px var(--sombra); padding:var(--espacio-4); margin:0; list-style:none;
+    max-height:220px; overflow-y:auto; font-size:var(--letra-12); white-space:nowrap;
+  }
+  .combo-filtro-lista li{padding:var(--espacio-6) var(--espacio-10); border-radius:var(--radio-6); cursor:pointer; color:var(--negro);}
+  .combo-filtro-lista li:hover{background:var(--fondo);}
+  .combo-filtro-lista li[aria-selected="true"]{background:var(--dorado); font-weight:700;}
+  .combo-filtro-lista li:focus{outline:2px solid var(--dorado); outline-offset:-2px; background:var(--fondo);}
+  /* Si no hay espacio abajo, se abre hacia arriba — ver posicionarListaCombo(). */
+  .combo-filtro-lista.abre-arriba{top:auto; bottom:calc(100% + 4px);}
+  /* Buscador automático dentro de un combo con muchas opciones (pedido
+     2026-11-18, ver UMBRAL_BUSCADOR_COMBO) — sticky para que no se pierda
+     de vista al scrollear una lista larga. */
+  .buscador-combo-lista{
+    position:sticky; top:0; z-index:1; display:block; width:100%; box-sizing:border-box;
+    margin-bottom:var(--espacio-4); padding:var(--espacio-6) var(--espacio-8); font-size:var(--letra-12); white-space:normal;
+    border:1px solid var(--borde); border-radius:var(--radio-6); background:var(--blanco); color:var(--negro);
+  }
+  .panel-filtros-ruta.abre-arriba{top:auto; bottom:calc(100% + 6px);}
+  .texto-muted{color:var(--texto-secundario); font-size:var(--letra-12);}
+  /* Fila de tabla que lleva a un detalle al clickear (ej. repartidor en
+     Fallidos y Cambios) — mismo trato visual que una fila "normal" pero
+     con feedback de que es clickeable. */
+  .fila-clicable{cursor:pointer;}
+  .fila-clicable:hover{background:var(--fondo);}
+  th{color:var(--texto-medio); font-weight:700;}
+  .proximamente{text-align:center; padding:60px var(--espacio-20); color:var(--texto-secundario);}
+  .chips{display:flex; gap:var(--espacio-8); margin-bottom:var(--espacio-16); flex-wrap:wrap; align-items:center;}
+  .chip{
+    background:var(--blanco); border:1px solid var(--borde); color:var(--texto-medio); padding:var(--espacio-8) var(--espacio-16);
+    border-radius:var(--radio-pill); font-size:var(--letra-13); height:var(--alto-control);
+  }
+  .chip.activo{background:var(--negro); color:var(--blanco); border-color:var(--negro);}
+  /* Regla de diseño (ver reglas_de_negocio.md sección 21): los campos de
+     entrada (texto, fecha, buscador) SIEMPRE con esta misma apariencia —
+     fondo blanco, borde 1px var(--borde), esquinas rectas (8px, no pastilla),
+     altura 36px para alinear con los chips. La forma de "pastilla"
+     (border-radius:20px) es exclusiva de los chips seleccionables, nunca de
+     un campo donde se escribe o se elige un valor. */
+  #rango-envios, #fecha-ruta-wrap, .rango-fechas-envios-listado{display:inline-flex; align-items:center; gap:var(--espacio-8);}
+  /* RWD (ver CLAUDE.md "Responsive"): verificado con captura real
+     (qa_capturas_mobile.py) -- un primer intento (flex-wrap acá) dejaba
+     cada fecha en su propia línea, más disperso de lo necesario (bug
+     real reportado 2026-12-15, Envíos: "quedó peor, con 4 líneas"). Cada
+     input de fecha achicado a un ancho fijo chico alcanza para que las
+     2 fechas entren juntas en una sola línea en un celular real. */
+  @media (max-width: 768px){
+    #rango-envios input[type="date"], #fecha-ruta-wrap input[type="date"],
+    .rango-fechas-envios-listado input[type="date"]{width:128px; padding:0 var(--espacio-6);}
+  }
+  /* Pedido 2026-12-07: el botón para limpiar el filtro de "un día
+     específico" de Fallidos queda DENTRO del mismo campo (no al lado, como
+     un botón separado), para que se perciba como un solo selector. */
+  .campo-fecha-con-limpiar{position:relative; display:inline-flex; align-items:center;}
+  .campo-fecha-con-limpiar input[type="date"]{padding-right:28px;}
+  .campo-fecha-con-limpiar button{
+    position:absolute; right:4px; top:50%; transform:translateY(-50%);
+    display:flex; align-items:center; justify-content:center;
+    width:22px; height:22px; border:none; background:transparent; border-radius:var(--radio-6);
+    color:var(--texto-tenue); cursor:pointer; padding:0;
+  }
+  .campo-fecha-con-limpiar button:hover{background:var(--fondo); color:var(--negro);}
+  .campo-fecha-con-limpiar button svg{width:14px; height:14px;}
+  /* Pedido 2026-11-21: títulos de columna centrados en la grilla de
+     "Envíos" (no cambia las demás tablas del sistema, que siguen
+     alineadas a la izquierda por default). */
+  #vista-envios-listado thead th{text-align:center;}
+  /* Pedido 2026-11-21: antes el modal de detalle de Cliente crecía con la
+     cantidad de cuentas vinculadas y podía salirse de la pantalla. Fix
+     real: el ancho/alto del modal NO se tocan (quedan como el resto de
+     los modales de detalle de siempre) — solo la LISTA de cuentas tiene
+     su propio tope de alto con scroll interno, que alcanza para que el
+     modal entero nunca necesite un segundo scroll. (El intento anterior
+     de forzar width/max-height en el modal entero generó doble scroll y
+     lo angostó sin que hiciera falta — se revierte.) */
+  .tabla-cuentas-cliente-scroll{max-height:220px; overflow-y:auto;}
+  /* Títulos centrados en la matriz de Precios por cliente (pedido
+     2026-11-21) — también se centran los inputs de precio, tiene más
+     sentido visual en una matriz numérica que alineados a la izquierda
+     (Regla 5 de sección 1: números/checkboxes centrados). */
+  #precios-cliente-matriz-envios th{text-align:center; white-space:nowrap;}
+  #precios-cliente-matriz-envios td:not(:first-child){text-align:center;}
+  .precio-envio-input, .precio-flete-input{text-align:right;}
+  .paginacion-envios-listado{display:flex; align-items:center; justify-content:space-between; gap:var(--espacio-12); margin-top:var(--espacio-14); flex-wrap:wrap;}
+  .paginacion-controles{display:flex; align-items:center; gap:var(--espacio-8);}
+  .paginacion-controles .btn-icono:disabled{opacity:.4; cursor:not-allowed;}
+  input[type="date"]{
+    padding:0 var(--espacio-12); border:1px solid var(--borde); border-radius:var(--radio-8);
+    font-family:inherit; font-size:var(--letra-13); color:var(--negro); background:var(--blanco);
+    height:var(--alto-control);
+  }
+  .sin-datos{color:var(--texto-tenue); font-style:italic;}
+  .tabla-scroll > p.sin-datos{margin:0; padding:var(--espacio-14) var(--espacio-16);}
+  .tag-chica{color:var(--ambar); font-size:var(--letra-11); margin-left:var(--espacio-6);}
+  [hidden]{display:none !important;}
+  [data-tip]{cursor:help;}
+  .modal-overlay{
+    position:fixed; inset:0; background:var(--velo); z-index:1000;
+    display:flex; align-items:flex-start; justify-content:center;
+    padding:48px var(--espacio-20); overflow-y:auto;
+  }
+  /* Pedido 2026-12-18: este modal se abre DESDE Colectas · Planificación/
+     Seguimiento -- con el mismo z-index que `.modal-overlay` quedaba atrás
+     o adelante según el orden en el DOM. Un z-index propio más alto lo deja
+     siempre arriba, sin depender de ese orden. (3ra vuelta: Clientes ·
+     Sucursales ya NO usa este modal -- tiene su propio editor inline, sin
+     modal-sobre-modal, ver #sucursales-cliente-vista-editar.) */
+  #modal-correccion-ubicacion{ z-index:1100; }
+  /* Pedido 2026-12-18 (3ra vuelta): el desplegable de Localidad del editor
+     inline de Sucursales quedaba atrás del mapa Leaflet de al lado (sus
+     panes internas usan z-index propio, independiente del nuestro) --
+     un z-index explícito más alto en la lista del combo lo resuelve sin
+     tocar nada de Leaflet. */
+  #combo-localidad-sucursal-cliente .combo-filtro-lista{ z-index:1200; }
+  .modal-card{
+    background:var(--blanco); border-radius:var(--radio-12); padding:22px; width:100%; max-width:1000px;
+    box-shadow:0 12px 40px var(--sombra);
+  }
+  /* Pedido 2026-12-05, superado por el RWD de 2026-12-15 (ver CLAUDE.md
+     "Responsive"): `main` ya crece de forma continua y fluida
+     (min(96vw,2200px), ver más arriba), así que estos 2 escalones ya no
+     hacen falta para `main` -- quedan solo para `.modal-card`, que sigue
+     con tope fijo propio. */
+  @media (min-width: 1700px){
+    .modal-card{ max-width: 1200px; }
+    .modal-card.modal-abm-card-ancha{ max-width: 900px !important; }
+  }
+  @media (min-width: 2300px){
+    .modal-card{ max-width: 1500px; }
+  }
+  .barra-progreso-track{
+    width:100%; height:10px; border-radius:var(--radio-pill); background:var(--fondo);
+    border:1px solid var(--borde); overflow:hidden; margin:var(--espacio-14) 0 var(--espacio-4);
+  }
+  .barra-progreso-fill{
+    height:100%; background:var(--dorado); border-radius:var(--radio-pill);
+    transition:width .2s ease;
+  }
+  #tooltipFlotante{
+    position:fixed; z-index:9999; background:var(--negro); color:var(--blanco); font-size:var(--letra-12);
+    padding:var(--espacio-8) var(--espacio-10); border-radius:var(--radio-6); max-width:280px; line-height:1.4;
+    box-shadow:0 4px 16px var(--sombra); pointer-events:none;
+  }
+
+  /* ===================== Mini KPIs (tarjetas con detalle) ===================== */
+  .mini-kpis{display:grid; grid-template-columns:repeat(4, 1fr); gap:var(--espacio-14); margin-bottom:var(--espacio-16);}
+  @media (max-width: 1100px){ .mini-kpis{grid-template-columns:repeat(2, 1fr);} }
+  @media (max-width: 560px){ .mini-kpis{grid-template-columns:1fr;} }
+  .mini-kpi{background:var(--blanco); border:1px solid var(--borde); border-radius:var(--radio-12); padding:var(--espacio-16) var(--espacio-16);}
+  .mini-label{display:flex; align-items:center; gap:var(--espacio-6); font-size:var(--letra-13); color:var(--texto-medio); font-weight:700; margin-bottom:var(--espacio-6);}
+  .mini-info{
+    display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px;
+    border-radius:50%; background:var(--borde); color:var(--texto-secundario);
+    cursor:help; position:relative; flex-shrink:0;
+  }
+  .mini-info svg{width:10px; height:10px;}
+  .mini-value-row{display:flex; align-items:center; gap:var(--espacio-8);}
+  .mini-dot{width:9px; height:9px; border-radius:50%; flex-shrink:0;}
+  .mini-dot.verde{background:var(--verde-vivo);} .mini-dot.amarillo{background:var(--naranja);} .mini-dot.rojo{background:var(--rojo-claro);}
+  .mini-value{font-size:var(--letra-28); font-weight:800;}
+  .mini-sub{font-size:var(--letra-12); color:var(--texto-secundario); margin:var(--espacio-2) 0 var(--espacio-10);}
+  .mini-detalle{display:flex; flex-direction:column; gap:var(--espacio-4);}
+  .mini-fila{display:flex; justify-content:space-between; font-size:var(--letra-12); color:var(--texto-medio);}
+  .mini-fila-valor{font-weight:700; color:var(--negro);}
+  .mini-fila-de{font-weight:400; color:var(--texto-tenue);}
+  .mini-sub-seccion{border-top:1px solid var(--borde); margin-top:var(--espacio-12); padding-top:var(--espacio-12);}
+
+  /* ===================== Gráfico de barras por hora ===================== */
+  #chart-horas{width:100%; height:260px;}
+  #chart-horas svg{width:100%; height:100%;}
+  .bucket-bar{display:flex; height:22px; border-radius:var(--radio-6); overflow:hidden; margin-bottom:var(--espacio-10);}
+  .bucket-bar span{display:block; height:100%;}
+  .bucket-leyenda{display:flex; gap:var(--espacio-16); flex-wrap:wrap; margin-bottom:var(--espacio-16); font-size:var(--letra-12); color:var(--texto-medio);}
+  .bucket-leyenda .dot{width:9px; height:9px; border-radius:50%; display:inline-block; margin-right:var(--espacio-4);}
+
+  /* ===================== Ranking: ver más ===================== */
+  .btn-ver-mas{
+    background:transparent; color:var(--negro); border:1px solid var(--borde);
+    padding:var(--espacio-8) var(--espacio-14); font-size:var(--letra-13); margin-top:var(--espacio-10);
+  }
+  .btn-ver-mas:hover{background:var(--fondo);}
+
+  /* ===================== Seguimiento de Repartidores ===================== */
+  .kpis-ruta{display:grid; grid-template-columns:repeat(6, 1fr); gap:var(--espacio-14); margin-bottom:var(--espacio-16);}
+  @media (max-width: 1200px){ .kpis-ruta{grid-template-columns:repeat(3, 1fr);} }
+  @media (max-width: 640px){ .kpis-ruta{grid-template-columns:repeat(2, 1fr);} }
+  /* Pedido 2026-12-18: Colectas · Historial solo tiene 4 KPIs, no 6 -- con
+     el grid de 6 columnas del resto de pantallas de Ruta, las 2 columnas
+     de más quedaban sin tarjeta (se veía el fondo de la página, #efeeea,
+     asomando a la derecha) y las 4 tarjetas reales quedaban más angostas
+     de lo necesario (el texto se cortaba en 2 líneas apenas se achicaba
+     el ancho disponible, ej. al expandir el sidebar). */
+  #kpis-colectas-historial{grid-template-columns:repeat(4, 1fr);}
+  @media (max-width: 1200px){ #kpis-colectas-historial{grid-template-columns:repeat(2, 1fr);} }
+  .kpi-ruta{background:var(--blanco); border:1px solid var(--borde); border-radius:var(--radio-12); padding:var(--espacio-14) var(--espacio-16);}
+  .kpi-ruta .label{font-size:var(--letra-12); color:var(--texto-secundario); margin-bottom:var(--espacio-4); display:flex; align-items:center; gap:var(--espacio-4);}
+  .kpi-ruta .valor{font-size:var(--letra-20); font-weight:800; display:flex; align-items:center; gap:var(--espacio-8);}
+  .badge{
+    display:inline-flex; align-items:center; gap:var(--espacio-6); padding:var(--espacio-4) var(--espacio-10);
+    border-radius:var(--radio-12); font-size:var(--letra-12); font-weight:700; white-space:nowrap;
+  }
+  .badge.verde{background:var(--verde-fondo); color:var(--verde);}
+  .badge.azul{background:var(--azul-fondo); color:var(--azul);}
+  .badge.amarillo{background:var(--ambar-fondo); color:var(--ambar);}
+  .badge.rojo{background:var(--rojo-fondo); color:var(--rojo);}
+  .badge.naranja{background:var(--ambar-fondo); color:var(--ambar);}
+  .badge.gris{background:var(--fondo); color:var(--texto-secundario);}
+  .punto-mapa-colecta{display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:var(--espacio-4); vertical-align:middle;}
+  .punto-mapa-colecta.pendiente{background:var(--rojo);}
+  .punto-mapa-colecta.colectado{background:var(--azul);}
+  .icono-sin-ubicar{width:14px; height:14px; color:var(--rojo); vertical-align:middle; margin-left:var(--espacio-4);}
+
+  /* Colectas · Seguimiento (pedido 2026-12-16/17): listado de cards
+     compactas a la izquierda, mapa a la derecha -- 2 columnas que se
+     apilan en pantallas angostas (mismo breakpoint que el resto del
+     proyecto, ver sección 6 de CLAUDE.md). Cards de máximo 3 líneas
+     (cabecera+íconos / dirección / hora·repartidor·precio) -- Precio,
+     Repartidor, Hora y Observación dejaron de ser inputs sueltos dentro
+     de la card: se editan desde el ícono de lápiz (modal), así la card no
+     crece. Sin títulos de sección redundantes (h3) -- la vista ya tiene
+     su propio título arriba, ver pedido 2026-12-17. */
+  /* Pedido 2026-12-18: con muchas colectas cargadas, la columna de la
+     lista crecía con el contenido (no tenía alto determinado, solo
+     `min-height`) y, como el grid usa `align-items:stretch`, el mapa se
+     estiraba para igualarla -- terminaba extendiéndose muy por debajo de
+     la pantalla. El mapa debe quedar de tamaño fijo y SOLO la lista
+     scrollea adentro suyo (esto es distinto del caso de Seguimiento en
+     Ruta más abajo: ahí eran 2 tarjetas apiladas que debían compartir el
+     único scroll de `main`; acá son 2 columnas lado a lado donde el mapa
+     necesita quedarse del mismo alto siempre y la lista es la que tiene
+     que scrollear por separado). Mismo patrón que el resto de pantallas
+     de listado: la vista fija su alto a la pantalla (`height:100%`) y
+     reparte ese alto entre la tarjeta de filtros (alto natural) y el
+     grid de 2 columnas (`flex:1`), que a su vez reparte su alto fijo
+     entre las 2 columnas. */
+  #vista-colectas-seguimiento{height:100%; display:flex; flex-direction:column; min-height:0;}
+  /* Pedido 2026-12-18: esta tarjeta solo contiene la fila de filtros (no
+     hay tabla ni nada más adentro) -- el `margin-bottom:14px` que
+     `.buscar-mas-filtrar` trae por defecto (para separarse del contenido
+     de ABAJO en el resto de pantallas) acá no separaba nada de nada,
+     sumado al padding propio de la tarjeta dejaba un hueco en blanco bien
+     visible debajo de la fila. Se anula solo acá. */
+  #vista-colectas-seguimiento > .card:first-child{margin-bottom:var(--espacio-10); padding-bottom:var(--espacio-12); flex-shrink:0;}
+  #vista-colectas-seguimiento > .card:first-child .buscar-mas-filtrar{margin-bottom:0;}
+  .grilla-seguimiento-colectas{display:grid; grid-template-columns:minmax(340px, 1fr) 1.4fr; gap:var(--espacio-10); align-items:stretch; flex:1; min-height:340px;}
+  @media (max-width:1100px){ .grilla-seguimiento-colectas{grid-template-columns:1fr; flex:none; height:auto;} }
+  .col-lista-seguimiento-colectas, .col-mapa-seguimiento-colectas{display:flex; flex-direction:column; height:100%; min-height:340px; padding:var(--espacio-12);}
+  @media (max-width:1100px){ .col-lista-seguimiento-colectas, .col-mapa-seguimiento-colectas{height:auto;} }
+  #lista-colectas-seguimiento{flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:var(--espacio-6); min-height:0;}
+  .leyenda-mapa-colectas{display:flex; align-items:center; gap:var(--espacio-6); font-size:var(--letra-12); margin-bottom:var(--espacio-6); flex-shrink:0;}
+  #mapa-colectas-seguimiento{flex:1; min-height:300px; border-radius:var(--radio-8); overflow:hidden;}
+  /* Colectas · Pendientes de ingreso (2026-12-30): misma grilla lista+mapa. */
+  #vista-colectas-pendientes{height:100%; display:flex; flex-direction:column; min-height:0;}
+  #vista-colectas-pendientes > .card{margin-bottom:var(--espacio-8); padding:var(--espacio-8) var(--espacio-12); flex-shrink:0;}
+  #vista-colectas-pendientes > .card .buscar-mas-filtrar{margin-bottom:0;}
+  #grilla-colectas-pendientes[hidden]{display:none;}
+  /* Cabecera compacta (pedido 2026-12-30): lo importante es lista + mapa. */
+  #kpis-colectas-pendientes{grid-template-columns:repeat(5, 1fr); gap:var(--espacio-8); margin-bottom:var(--espacio-8); flex-shrink:0;}
+  #kpis-colectas-pendientes .kpi-ruta{display:flex; align-items:center; justify-content:space-between; gap:var(--espacio-8); padding:var(--espacio-6) var(--espacio-12);}
+  #kpis-colectas-pendientes .valor{font-size:var(--letra-20); line-height:1.2;}
+  @media (min-width:1101px){
+    /* Usa parte del margen vertical de main para darle más alto al mapa. */
+    #vista-colectas-pendientes{height:calc(100% + 28px); margin:-14px 0;}
+  }
+  #grilla-colectas-pendientes{gap:var(--espacio-8);}
+  #grilla-colectas-pendientes > .card{padding:var(--espacio-8) var(--espacio-10);}
+  #vista-colectas-pendientes .leyenda-mapa-colectas .chip{padding:var(--espacio-4) var(--espacio-12); font-size:var(--letra-12);}
+  #kpis-colectas-pendientes:empty{display:none;}
+  @media (max-width:768px){ #kpis-colectas-pendientes{grid-template-columns:repeat(2, 1fr);} }
+  #kpis-colectas-pendientes .label{margin-bottom:0; min-width:0;}
+  #kpis-colectas-pendientes .label svg{width:14px; height:14px; flex-shrink:0;}
+  .punto-paquete{display:inline-block; width:10px; height:10px; border-radius:50%; flex:0 0 auto;}
+  #vista-colectas-pendientes .leyenda-mapa-colectas{flex-wrap:wrap;}
+  #vista-colectas-pendientes .leyenda-mapa-colectas .punto-paquete{margin-left:var(--espacio-6);}
+  #lista-colectas-pendientes{flex:1; overflow-y:auto; overflow-x:hidden; min-height:0;}
+  #mapa-colectas-pendientes{flex:1; min-height:300px; border-radius:var(--radio-8); overflow:hidden; isolation:isolate;}
+  @media (max-width:1100px){
+    #lista-colectas-pendientes{flex:none; max-height:340px;}
+    #mapa-colectas-pendientes{flex:none; height:420px;}
+  }
+  .zona-pendientes{border-bottom:1px solid var(--borde);}
+  .zona-pendientes-cabecera, .envio-pendiente{
+    width:100%; display:flex; align-items:center; gap:var(--espacio-10); padding:var(--espacio-6); border:0;
+    background:transparent; font:inherit; font-size:var(--letra-13); text-align:left; cursor:pointer; color:inherit;
+  }
+  .zona-pendientes-cabecera:hover, .envio-pendiente:hover{background:var(--fondo);}
+  .zona-pendientes-nombre{flex:0 0 38%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .zona-pendientes-barra{flex:1 1 auto; min-width:0;}
+  .zona-pendientes-barra > span{display:flex; gap:var(--espacio-2); height:10px; min-width:6px; border-radius:var(--radio-3); overflow:hidden;}
+  .zona-pendientes-barra i{min-width:2px;}
+  .zona-pendientes-cabecera strong{flex:0 0 26px; text-align:right;}
+  .zona-pendientes-cabecera .chevron{flex:0 0 auto; width:14px; height:14px; transition:transform .15s;}
+  .zona-pendientes.abierta .chevron{transform:rotate(180deg);}
+  .zona-pendientes.abierta .zona-pendientes-nombre{font-weight:800;}
+  .envio-pendiente{padding-left:var(--espacio-16);}
+  .envio-pendiente-texto{flex:1 1 auto; min-width:0;}
+  .envio-pendiente-texto > *{display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .envio-pendiente-texto > span{color:var(--texto-secundario); font-size:var(--letra-12);}
+  .pin-pendientes span{width:100%; height:100%; border-radius:50%; display:flex; align-items:center; justify-content:center; box-shadow:0 1px 4px var(--sombra-fuerte);}
+  .pin-pendientes b{width:calc(100% - 10px); height:calc(100% - 10px); border-radius:50%; background:var(--blanco); color:var(--negro); display:flex; align-items:center; justify-content:center; font-size:var(--letra-12);}
+  /* Pin con número (pedido 2026-12-18): cuántas colectas quedan por
+     resolver en un mismo punto (2+ turnos en la misma tienda) -- baja de
+     a una a medida que se marcan "Llegó", mismo color que el estado
+     (rojo=pendiente, azul=colectado) que usa `renderMapa()`. */
+  .pin-colecta-multiple span{
+    display:flex; align-items:center; justify-content:center;
+    width:24px; height:24px; border-radius:50%; border:2px solid var(--blanco);
+    color:var(--blanco); font-size:var(--letra-12); font-weight:700; box-shadow:0 1px 3px var(--sombra-fuerte);
+  }
+
+  .colecta-item-seguimiento{border:1px solid var(--borde); border-radius:var(--radio-8); padding:var(--espacio-8) var(--espacio-10); background:var(--blanco); line-height:1.35;}
+  /* Pedido 2026-12-18: 3 estados (antes 2) -- Pendiente=rojo, Colectado
+     (lightdata ya escaneó en la tienda, falta llegar a depósito)=azul,
+     Llegó=verde. La franja izquierda y el badge de la cabecera usan el
+     mismo color por estado. */
+  .colecta-item-seguimiento.estado-pendiente{border-left:3px solid var(--rojo);}
+  .colecta-item-seguimiento.estado-colectado{border-left:3px solid var(--azul); background:var(--fondo-suave);}
+  .colecta-item-seguimiento.estado-llego{border-left:3px solid var(--verde); background:var(--fondo-suave);}
+  .colecta-item-cabecera{display:flex; justify-content:space-between; align-items:flex-start; gap:var(--espacio-8);}
+  .colecta-item-cabecera strong{font-size:var(--letra-13); flex:1 1 auto; min-width:0; white-space:normal; max-width:none; overflow:visible; text-overflow:clip;}
+  .badge-estado-colecta{flex-shrink:0; font-size:var(--letra-compacta); font-weight:700; padding:var(--espacio-2) var(--espacio-8); border-radius:var(--radio-pill); white-space:nowrap;}
+  .badge-estado-colecta.pendiente{color:var(--rojo); background:var(--rojo-fondo);}
+  .badge-estado-colecta.colectado{color:var(--azul); background:var(--azul-fondo);}
+  .badge-estado-colecta.llego{color:var(--verde); background:var(--verde-fondo);}
+  .colecta-item-iconos{display:flex; gap:var(--espacio-2); flex-shrink:0;}
+  .colecta-item-iconos .btn-icono-chico{width:26px; height:26px;}
+  .colecta-item-iconos .btn-llego-colecta.pendiente{color:var(--rojo);}
+  .colecta-item-iconos .btn-llego-colecta.llegada{color:var(--verde);}
+  .colecta-item-direccion{font-size:var(--letra-12); color:var(--texto-secundario); white-space:normal; word-break:break-word;}
+  .colecta-item-datos{display:flex; flex-wrap:wrap; gap:var(--espacio-4) var(--espacio-14); align-items:center; font-size:var(--letra-12); color:var(--texto-medio);}
+  .colecta-item-datos .dato{display:flex; align-items:center; gap:var(--espacio-4);}
+  .colecta-item-observacion{display:flex; align-items:flex-start; gap:var(--espacio-4); font-size:var(--letra-12); color:var(--ambar-oscuro); margin-top:var(--espacio-4); white-space:normal; word-break:break-word;}
+  .colecta-item-observacion svg{width:13px; height:13px; flex-shrink:0; margin-top:var(--espacio-2);}
+  .colecta-item-datos .dato svg{width:16px; height:16px; color:var(--texto-secundario); flex-shrink:0;}
+  .btn-toggle-llegados-colectas{
+    display:flex; align-items:center; gap:var(--espacio-6); width:100%; background:transparent; border:none;
+    color:var(--texto-secundario); font-size:var(--letra-12); padding:var(--espacio-8) var(--espacio-4); cursor:pointer; border-top:1px solid var(--borde); margin-top:var(--espacio-4);
+  }
+  .btn-toggle-llegados-colectas:hover{color:var(--negro);}
+  .btn-toggle-llegados-colectas svg{width:14px; height:14px; transition:transform .15s;}
+  .btn-toggle-llegados-colectas.abierto svg{transform:rotate(180deg);}
+  .colectas-llegadas-contenedor{display:flex; flex-direction:column; gap:var(--espacio-6);}
+  .nav-contador{background:var(--rojo); color:var(--blanco); font-size:var(--letra-11); font-weight:700; line-height:1; padding:var(--espacio-2) var(--espacio-6); border-radius:var(--radio-12); margin-left:auto;}
+  /* Alerta genérica (pedido 2026-11-23): reemplaza mostrar números sueltos
+     en el ítem "Configuración" del sidebar — solo avisa QUE hay algo
+     pendiente, sin decir cuánto (el detalle numérico queda adentro de cada
+     sub-sección, donde sí es útil). Un <span> simple, NO un ícono Lucide:
+     lucide.createIcons() reemplaza un <i data-lucide> por un <svg> nuevo
+     que no conserva el id — bug real 2026-11-23, el badge dejaba de
+     encontrarse por getElementById después del primer render de íconos. */
+  .nav-alerta-pendiente{
+    width:9px; height:9px; border-radius:50%; background:var(--rojo);
+    margin-left:auto; flex-shrink:0; box-shadow:0 0 0 2px var(--realce-sobre-negro);
+  }
+  .sidebar.colapsado .nav-item .nav-alerta-pendiente{position:absolute; top:8px; right:8px; margin-left:0;}
+  .fila-pendiente-completar{background:var(--fondo-suave);}
+  /* Punto "pendiente de completar" (pedido 2026-11-17: antes era un badge
+     grande al lado del nombre, ahora un punto chico con el detalle en el
+     hover/focus, vía el mismo mecanismo de .mini-info/data-tip). */
+  .punto-pendiente{
+    display:inline-block; width:8px; height:8px; border-radius:50%;
+    background:var(--ambar); margin-right:var(--espacio-6); vertical-align:middle; cursor:help;
+  }
+  .mini-dot.azul{background:var(--azul);}
+  .mini-dot.naranja{background:var(--naranja);}
+  .mini-dot.gris{background:var(--texto-tenue);}
+  /* ===================== Asistencia de Repartidores (tabla editable) ===================== */
+  #tabla-asistencia-el th{font-size:var(--letra-11); white-space:nowrap; line-height:1.3;}
+  #tabla-asistencia-el td{padding:var(--espacio-4) var(--espacio-6); vertical-align:middle;}
+  /* La cabecera de esta tabla tiene hasta 3 líneas (label + <br> +
+     "Soporte"/"Depósito"), pero la regla genérica .tabla-scroll
+     thead tr:first-child th fuerza height:38px (pensada para un
+     encabezado de una sola línea, como en Ruta) — bug real 2026-11-15:
+     el texto de abajo se salía afuera del área "sticky" de 38px, así que
+     esa parte NO quedaba pegada arriba al scrollear, se veía flotando
+     separada de su propio encabezado y dejaba ver los datos "pasando por
+     detrás". Esta regla, al tener un ID, le gana a la genérica sin
+     importar el orden, y le da el alto real que necesita. */
+  #tabla-asistencia-el thead tr:first-child th{
+    height:52px; vertical-align:middle;
+  }
+  /* RWD (ver CLAUDE.md "Responsive"): patrón GLOBAL de "llenar el alto
+     disponible" para toda pantalla de listado/grilla de una sola tabla
+     principal (no solo Asistencia -- bug real reportado 2026-12-15: se
+     había arreglado primero solo ahí, dejando el resto de las pantallas
+     con el mismo problema). Un primer intento con `calc(100vh - Npx)`
+     (un número fijo estimado) mejoró pero nunca se ajusta solo a la
+     altura real de la cabecera/filtros de cada pantalla/usuario.
+     Reemplazado por `flex:1` de verdad: la vista y su/s tarjeta/s se
+     vuelven una columna flex de la altura disponible real, y la tabla
+     principal ocupa exactamente lo que sobra, sea cual sea la pantalla.
+     Selector explícito por pantalla (no un wildcard sobre
+     `div[id^="vista-"]`) porque el patrón NO aplica igual a pantallas
+     que no son "una grilla" (Dashboard de Envíos con gráficos,
+     Configuración con pestañas, el detalle de liquidación con contenido
+     tipo documento) -- si se agrega una pantalla nueva de listado,
+     sumar su id acá en vez de repetir el patrón a mano. */
+  main > #vista-envios-listado, main > #vista-picking-tamanos,
+  main > #vista-liquidacion-clientes, main > #vista-liquidacion-consolidada,
+  main > #vista-extras-liquidacion-clientes, main > #vista-extras-liquidacion-repartidores,
+  main > #vista-liquidacion-repartidores, main > #vista-fallidos,
+  main > #vista-remitos, main > #vista-repa-ruta, main > #vista-repa-asistencia,
+  main > #vista-conciliacion-pagos-repartidores{
+    height:100%; display:flex; flex-direction:column; min-height:0;
+  }
+  /* El/los `.card` que contienen la tabla principal absorben el espacio
+     sobrante. En pantallas con más de un `.card` apilado y SIEMPRE
+     visibles (ej. Liquidación Consolidada: tarjeta de cabecera +
+     tarjeta de grilla), solo el último debe crecer -- las de arriba son
+     resúmenes/encabezados de alto fijo. #vista-fallidos es la única
+     excepción real: sus 3 `.card` son vistas alternativas que se
+     muestran de a una por vez (combo "Vista") con `hidden`, así que las
+     3 necesitan poder crecer -- la que esté oculta no ocupa lugar.
+     `min-height:260px` (no `min-height:0`) es un PISO, no un número
+     mágico de alto total: bug real 2026-12-15 en laptop (pantalla más
+     baja que un monitor) -- con `min-height:0` la tarjeta/tabla se
+     achicaba hasta casi desaparecer (3 filas visibles de 15 cargadas)
+     para "ceder" todo el espacio que pedían las tarjetas de arriba
+     (KPIs/alertas), dando sensación de información faltante aunque en
+     realidad solo hacía falta scrollear un recuadro casi invisible. Con
+     el piso, la tabla nunca baja de un alto usable (~6 filas); si no
+     entra igual en pantalla, scrollea la pantalla completa (`main` ya
+     tiene `overflow-y:auto`) en vez de un recuadro diminuto. */
+  main > #vista-envios-listado > .card, main > #vista-picking-tamanos > .card,
+  main > #vista-liquidacion-clientes > .card,
+  main > #vista-liquidacion-consolidada > .card:last-child,
+  main > #vista-extras-liquidacion-clientes > .card,
+  main > #vista-extras-liquidacion-repartidores > .card,
+  main > #vista-liquidacion-repartidores > .card,
+  #vista-fallidos > .card,
+  main > #vista-remitos > .card,
+  main > #vista-repa-asistencia > .card,
+  main > #vista-conciliacion-pagos-repartidores > .card{
+    flex:1; display:flex; flex-direction:column; min-height:260px; overflow:hidden;
+  }
+  /* Seguimiento en Ruta: el wrapper propio #ruta-main-content tiene,
+     además del toolbar/KPIs de alto fijo, 2 `.card` apiladas (alertas +
+     lista principal) -- mismo criterio que Liquidación Consolidada,
+     solo la última (la lista) crece. SIN scroll propio (bug real
+     reportado 2026-12-15, 3ra vuelta): un `overflow-y:auto` acá armaba
+     un SEGUNDO scroll anidado adentro de `main` (que ya tiene el suyo) --
+     ese scrollbar interno queda pegado al borde de la tabla/tarjeta, no
+     al borde real de la pantalla ("se ve flotando, pegado a la grilla"),
+     y como cada scroll tiene su propia posición, al cargar los datos uno
+     puede terminar desincronizado del otro (la cabecera/KPIs se ven
+     cortados con un hueco en blanco arriba, aunque `main` esté scrolleado
+     arriba del todo). Sacado el scroll propio: si el contenido no entra,
+     ahora desborda hacia `main` (el único scroll de toda la pantalla,
+     con su propia barra ya pegada al borde real de la ventana -- ver
+     nota de `main` más arriba), igual que en el resto de las pantallas
+     del sistema. */
+  #vista-repa-ruta{height:100%; display:flex; flex-direction:column; min-height:0;}
+  #ruta-main-content{flex:1; display:flex; flex-direction:column; min-height:0;}
+  /* Pedido 2026-12-15: "Repartidores en ruta" es la tarjeta más
+     importante de la pantalla y tenía poca visibilidad -- demasiado
+     padding/espaciado entre los bloques de arriba (toolbar, KPIs,
+     tarjeta de alertas) le dejaba poco lugar. Achicado SOLO acá (no en
+     `.card`/`.kpi-ruta` globales, que se usan en el resto del sistema)
+     para no cambiar el look del resto de las pantallas. Mínimo 5 filas
+     visibles en ambas tarjetas (pedido 2026-12-15, 2da vuelta) -- el
+     primer intento (90px en la tarjeta de alertas, 260px de piso en la
+     de la lista) achicaba demasiado y además el piso de la tarjeta
+     quedaba POR DEBAJO de lo que sus propios hijos no-encogibles (título
+     + buscador, que no tienen flex:1) necesitaban de mínimo -- como
+     `.card` no tenía `overflow:hidden`, la tabla se salía dibujada por
+     fuera del borde redondeado en vez de quedar contenida (bug real
+     reportado 2026-12-15). Con el piso correcto (340px = título + fila
+     de búsqueda + 230px de tabla) y `overflow:hidden` agregado arriba
+     como red de seguridad, no vuelve a pasar aunque cambie el contenido
+     de estos bloques más adelante. 230px de tabla ≈ 38px de encabezado +
+     5 filas de ~38px -- mismo criterio para la tarjeta de alertas. */
+  #ruta-toolbar-superior{margin-bottom:var(--espacio-10);}
+  #ruta-main-content .kpis-ruta{margin-bottom:var(--espacio-10); gap:var(--espacio-10);}
+  #ruta-main-content .kpi-ruta{padding:var(--espacio-10) var(--espacio-14);}
+  #ruta-main-content .kpi-ruta .valor{font-size:var(--letra-20);}
+  #ruta-main-content > .card{padding:var(--espacio-14) var(--espacio-16); margin-bottom:var(--espacio-10);}
+  #ruta-main-content > .card:last-child{flex:1; display:flex; flex-direction:column; min-height:340px; margin-bottom:0;}
+  #ruta-main-content > .card h3{margin-top:0; margin-bottom:var(--espacio-8); font-size:var(--letra-16);}
+  #ruta-main-content > .card .buscar-mas-filtrar{margin-bottom:var(--espacio-8);}
+  #ruta-alertas-lista{min-height:230px;}
+  main > #vista-envios-listado > .card > .tabla-scroll,
+  main > #vista-picking-tamanos > .card > .tabla-scroll,
+  main > #vista-liquidacion-clientes > .card > .tabla-scroll,
+  main > #vista-liquidacion-consolidada > .card:last-child > .tabla-scroll,
+  main > #vista-extras-liquidacion-clientes > .card > .tabla-scroll,
+  main > #vista-extras-liquidacion-repartidores > .card > .tabla-scroll,
+  main > #vista-remitos > .card > .tabla-scroll,
+  main > #vista-repa-asistencia > .card > .tabla-scroll,
+  #vista-fallidos > .card > .tabla-scroll,
+  #ruta-main-content > .card:last-child > .tabla-scroll,
+  main > #vista-conciliacion-pagos-repartidores > .card > .tabla-scroll{
+    flex:1; min-height:230px; max-height:none;
+  }
+  .cel-input{
+    width:100%; min-width:70px; padding:var(--espacio-4) var(--espacio-6); border:1px solid var(--borde); border-radius:var(--radio-6);
+    font-family:inherit; font-size:var(--letra-12); color:var(--negro); background:var(--blanco);
+  }
+  .cel-input.ancho{min-width:110px;}
+  /* Pedido 2026-12-29: en Conciliación de Pagos los campos de Cliente/Monto
+     1-3 quedaban muy pegados entre sí (misma densidad que una grilla de
+     solo texto, pero acá cada celda tiene un control interactivo) -- más
+     padding de celda + un piso de ancho mayor para combos/inputs de esta
+     tabla puntual, sin tocar el resto de las grillas del sistema. */
+  #vista-conciliacion-pagos-repartidores table th,
+  #vista-conciliacion-pagos-repartidores table td{padding:var(--espacio-10) var(--espacio-12);}
+  #vista-conciliacion-pagos-repartidores .cel-input{min-width:100px;}
+  #vista-conciliacion-pagos-repartidores .combo-filtro{min-width:150px;}
+  #vista-conciliacion-pagos-repartidores table td{white-space:nowrap;}
+  .cel-input:disabled{background:var(--fondo); color:var(--texto-secundario); cursor:not-allowed;}
+  input.cel-input[type="checkbox"]{width:16px; height:16px; min-width:0; accent-color:var(--dorado); cursor:pointer;}
+  .btn-borrar-fila{background:transparent; color:var(--rojo); padding:var(--espacio-4);}
+  .btn-borrar-fila svg{width:15px; height:15px;}
+  .ruta-progreso-txt{font-size:var(--letra-12); color:var(--texto-medio); white-space:nowrap;}
+  .repa-meter{height:7px; border-radius:var(--radio-pill); overflow:hidden; margin-top:var(--espacio-6); background:var(--fondo);}
+  .repa-meter.verde{background:var(--verde-fondo);} .repa-meter.verde > div{background:var(--verde-vivo);}
+  .repa-meter.azul{background:var(--azul-fondo);} .repa-meter.azul > div{background:var(--azul);}
+  .repa-meter.amarillo{background:var(--ambar-fondo);} .repa-meter.amarillo > div{background:var(--naranja);}
+  .repa-meter.rojo{background:var(--rojo-fondo);} .repa-meter.rojo > div{background:var(--rojo-claro);}
+  .repa-meter.gris{background:var(--fondo);} .repa-meter.gris > div{background:var(--texto-tenue);}
+  .repa-meter > div{height:100%; border-radius:var(--radio-pill);}
+  #tabla-asistencia-el th{text-align:center;}
+  /* Bug real 2026-12-03: el alto fijo de 38px de ".tabla-scroll thead
+     tr:first-child th" es solo un piso -- un <th> de tabla siempre crece
+     con su contenido, así que las columnas de 2 líneas ("Pallet<br>listo" +
+     el sub-label "Depósito"/"Soporte") empujaban TODA la fila de cabecera
+     a ~55px, dejando a las columnas de una sola línea (Repartidor,
+     Vehículo...) con un montón de relleno vacío de más. Se achica el
+     padding y el interlineado específicamente acá (nunca en la regla
+     genérica .tabla-scroll th, que usan el resto de las pantallas) para
+     que la fila completa quede más compacta. */
+  #tabla-asistencia-el thead th{padding:var(--espacio-6) var(--espacio-8); line-height:1.2;}
+  th.paso .quien{display:block; font-size:var(--letra-compacta); font-weight:400; margin-top:1px;}
+  /* #tabla-asistencia-el adelante para ganarle en especificidad a la
+     regla genérica de fondo del thead sticky (.tabla-scroll thead
+     tr:first-child th), que si no, pisa este color por tener más
+     selectores de tipo (thead/tr/th) aunque este tenga más clases. */
+  #tabla-asistencia-el th.paso.soporte{background:var(--dorado); color:var(--negro);}
+  #tabla-asistencia-el th.paso.soporte .quien{color:var(--negro); opacity:.7;}
+  #tabla-asistencia-el th.paso.deposito{background:var(--negro); color:var(--blanco);}
+  #tabla-asistencia-el th.paso.deposito .quien{color:var(--blanco); opacity:.7;}
+  .btn-icono-chico.detalle:hover{color:var(--azul);}
+  /* Estado pasó de badge de texto a un solo ícono con tooltip (pedido
+     2026-11-15: el texto seguía estirando la columna por más ancho fijo
+     que se le pusiera) — así la columna queda angosta sí o sí. El ancho
+     real tiene que alcanzar para el header ("Estado" + flecha + ícono de
+     info), no solo para el ícono de la fila — bug real 2026-11-15: con
+     56px el ícono de info quedaba recortado/invisible (no es que faltara
+     en el HTML, no entraba). */
+  #tabla-asistencia-el th.col-estado-asist, #tabla-asistencia-el td.col-estado-asist{
+    width:78px; max-width:78px; text-align:center;
+  }
+  #tabla-asistencia-el th.col-estado-asist{
+    white-space:normal; line-height:1.2;
+  }
+  #tabla-asistencia-el th.col-estado-asist .mini-info{
+    margin-left:var(--espacio-4); width:13px; height:13px;
+  }
+  #tabla-asistencia-el th.col-estado-asist .mini-info svg{width:8px; height:8px;}
+  .card-header-acciones{display:flex; align-items:stretch; justify-content:space-between; gap:var(--espacio-14); flex-wrap:wrap; margin-bottom:var(--espacio-14);}
+  .card-header-acciones .chips{margin-bottom:0;}
+  /* Pedido 2026-12-07 (Fallidos y Cambios): el selector de vista (Por
+     repartidor/Por Envíos) queda a la IZQUIERDA de las tarjetas de
+     totales, como una tarjeta más (título arriba, selector abajo, misma
+     altura/estilo que las demás — reusa .kpi-ruta) — y las tarjetas de
+     totales pasan de 4 a 3 columnas reales (eran 3 tarjetas en una grilla
+     pensada para 4, dejando un hueco vacío) para que entre todo sin
+     espacio en blanco sobrante.*/
+  .card-header-acciones .mini-kpis{margin-bottom:0; flex:1;}
+  #mini-kpis-fallidos{grid-template-columns:repeat(3, 1fr);}
+  .kpi-vista-fallidos{min-width:200px; flex-shrink:0; display:flex; flex-direction:column; justify-content:center;}
+  /* RWD (ver CLAUDE.md "Responsive"): esta tarjeta vive junto a .mini-kpis
+     dentro de un `.card-header-acciones` (flex-wrap). En mobile, cuando
+     queda sola en su propia línea (porque .mini-kpis no entra al lado),
+     `min-width:200px` + `justify-content:space-between` del padre la
+     dejaba pegada a la izquierda con una franja de fondo gris sin cubrir
+     a la derecha, dentro de la misma línea (bug real reportado
+     2026-12-15, Fallidos y Cambios) -- se fuerza a ancho completo. */
+  @media (max-width: 768px){
+    .kpi-vista-fallidos{width:100%;}
+  }
+  .kpi-vista-fallidos .label svg{width:13px; height:13px;}
+  .kpi-vista-fallidos .combo-filtro{margin-top:var(--espacio-2);}
+  /* Pedido 2026-12-30: cuántos clientes/repartidores tiene el período de
+     liquidación en pantalla, sin tener que contar filas a mano -- se ubica
+     justo antes de los botones de acción (que ya empujan con
+     margin-left:auto), nunca reemplaza el chip de "Estado" de cada fila. */
+  .total-liquidacion-grilla{font-size:var(--letra-13); color:var(--texto-secundario); white-space:nowrap; flex-shrink:0;}
+  .acciones-icono{display:flex; gap:var(--espacio-4);}
+  .acciones-icono .btn-icono-chico{
+    border:1px solid var(--borde); border-radius:var(--radio-8); padding:var(--espacio-8);
+    height:var(--alto-control); box-sizing:border-box; display:flex; align-items:center; justify-content:center;
+  }
+  .acciones-icono .btn-icono-chico svg{width:16px; height:16px;}
+  /* Pedido 2026-12-28: los íconos de acción (Liquidar todos, Descargar
+     todos, Adicionales) en blanco se confundían con botones inertes --
+     fondo dorado para que se note que son botones de acción, igual
+     criterio que .btn-filtrar.btn-dorado (ver "Agregar"). */
+  .acciones-icono .btn-icono-chico.btn-dorado{background:var(--dorado); border-color:var(--dorado); color:var(--negro);}
+  .acciones-icono .btn-icono-chico.btn-dorado:hover{background:var(--dorado-oscuro); color:var(--negro);}
+  .panel-columnas{display:flex; flex-direction:column; gap:var(--espacio-2); max-height:280px; overflow-y:auto; min-width:190px;}
+  /* El multiselect de un campo del modal (p.ej. "Localidades") tiene que
+     ocupar el mismo ancho que el campo, no el ancho fijo/angosto del
+     popover "Filtrar" (pedido 2026-11-15: se veía pegado a un costado,
+     mucho más angosto que el combo). Como .combo-filtro ya tiene
+     position:relative y ocupa el 100% del campo, basta con left:0/right:
+     auto/width:100% en vez del right:0/width:220px genérico. */
+  /* 2 clases (no 1) a propósito — bug real 2026-11-21: con la misma
+     especificidad que ".panel-filtros-ruta" (que fija width:220px para el
+     popover de Filtrar), gana la regla que esté MÁS ABAJO en el archivo,
+     no importa la intención; ".panel-filtros-ruta" vive después de esta
+     regla en el CSS, así que su width:220px le ganaba a este width:100% en
+     TODO multiselect de un modal (Localidades del ABM de Repartidores y
+     cualquier otro que use este mismo componente), dejando el desplegable
+     visiblemente más angosto que el campo. Repetir las 2 clases sube la
+     especificidad y hace que esta regla gane sin depender del orden. */
+  .panel-filtros-ruta.panel-multiselect{left:0; right:auto; width:100%; box-sizing:border-box; gap:var(--espacio-8);}
+  .buscador-multiselect{
+    width:100%; padding:var(--espacio-8) var(--espacio-10); border:1px solid var(--borde); border-radius:var(--radio-6);
+    font-family:inherit; font-size:var(--letra-13); color:var(--negro); background:var(--blanco); box-sizing:border-box;
+  }
+  .buscador-multiselect:focus{outline:none; border-color:var(--dorado);}
+  .lista-multiselect{display:flex; flex-direction:column; gap:var(--espacio-2); max-height:220px; overflow-y:auto;}
+  /* El check va a la izquierda y el texto a la derecha, en una sola fila
+     — bug real 2026-11-15: la regla genérica ".panel-filtros-ruta label"
+     (usada por los selects de Vehículo/Estado del popover "Filtrar") pisaba
+     a ".check-columna" porque tenía más especificidad (clase + elemento
+     contra una sola clase), y la ganaba aunque .check-columna se hubiera
+     declarado después — por eso quedaba el check arriba y el texto abajo.
+     Acá se repite el selector completo para ganarle esa pulseada. */
+  .panel-filtros-ruta label.check-columna{
+    display:flex; flex-direction:row; align-items:center; gap:var(--espacio-8);
+    font-size:var(--letra-13); font-weight:400; color:var(--negro); padding:var(--espacio-6) var(--espacio-4); cursor:pointer;
+  }
+  .check-columna input{width:15px; height:15px; accent-color:var(--dorado); cursor:pointer; flex-shrink:0;}
+  .col-oculta{display:none !important;}
+  /* Estado como ícono + tooltip (no texto): la columna queda chica sí o sí. */
+  .estado-icono-fila{display:inline-flex; width:22px; height:22px; border-radius:50%; align-items:center; justify-content:center; cursor:help;}
+  .estado-icono-fila svg{width:13px; height:13px;}
+  .estado-icono-fila.verde{background:var(--verde-fondo); color:var(--verde);}
+  .estado-icono-fila.azul{background:var(--azul-fondo); color:var(--azul);}
+  .estado-icono-fila.amarillo{background:var(--ambar-fondo); color:var(--ambar);}
+  .estado-icono-fila.gris{background:var(--fondo); color:var(--texto-secundario);}
+  .estado-icono-fila.rojo{background:var(--rojo-fondo); color:var(--rojo);}
+  .celda-texto-solo{color:var(--negro); max-width:130px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .celda-texto-solo.muted{color:var(--texto-tenue); font-style:italic;}
+  .zonas-vivo{display:grid; grid-template-columns:repeat(auto-fit, minmax(200px,1fr)); gap:var(--espacio-12);}
+  .zona-card-vivo{background:var(--blanco); border:1px solid var(--borde); border-radius:var(--radio-12); padding:var(--espacio-14) var(--espacio-16);}
+  .zona-card-vivo h4{margin:0 0 var(--espacio-10); font-size:var(--letra-13);}
+  .zona-fila-vivo{display:flex; justify-content:space-between; font-size:var(--letra-12); color:var(--texto-medio); margin-bottom:var(--espacio-4);}
+  .zona-fila-vivo b{color:var(--negro);}
+  .zona-choferes-vivo{border-top:1px solid var(--borde); margin-top:var(--espacio-10); padding-top:var(--espacio-10); max-height:180px; overflow-y:auto;}
+  .zona-chofer-fila{padding:var(--espacio-6) 0; border-bottom:1px solid var(--borde);}
+  .zona-chofer-fila:last-child{border-bottom:none;}
+  .zc-fila-arriba{display:flex; align-items:center; gap:var(--espacio-8); font-size:var(--letra-12); color:var(--texto-medio);}
+  .zc-fila-arriba .zc-nombre{flex:1; font-weight:600; color:var(--negro); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .zc-fila-arriba .zc-dato{color:var(--texto-secundario); white-space:nowrap;}
+  .zc-estado-texto{font-size:var(--letra-11); margin-top:var(--espacio-4); margin-left:28px; font-weight:600;}
+  .zc-estado-texto.verde{color:var(--verde);} .zc-estado-texto.azul{color:var(--azul);}
+  .zc-estado-texto.amarillo{color:var(--ambar);} .zc-estado-texto.gris{color:var(--texto-secundario); font-weight:400;}
+  .zc-estado-texto.rojo{color:var(--rojo);}
+  .estado-icono-fila.chico{width:18px; height:18px; flex-shrink:0;}
+  .estado-icono-fila.chico svg{width:10px; height:10px;}
+  .alerta-item-vivo{display:flex; align-items:center; gap:var(--espacio-10); padding:var(--espacio-10) var(--espacio-14); border-bottom:1px solid var(--borde); font-size:var(--letra-13);}
+  .alerta-item-vivo:last-child{border-bottom:none;}
+  .alerta-item-vivo svg{width:15px; height:15px; flex-shrink:0;}
+  .alerta-item-vivo.rojo{color:var(--rojo);} .alerta-item-vivo.rojo svg{color:var(--rojo);}
+  .alerta-item-vivo.amarillo{color:var(--ambar);} .alerta-item-vivo.amarillo svg{color:var(--ambar);}
+  .alerta-item-vivo .nombre-chofer{font-weight:700; color:var(--negro);}
+  #modal-detalle-asistencia .modal-card{max-width:380px;}
+  /* Pedido 2026-12-11 (modal "Imprimir asistencia confirmada"): el
+     .combo-filtro-btn genérico centra el texto con display:flex, pero eso
+     hace que text-overflow:ellipsis NO recorte con "…" un texto largo
+     (ej. "11:00, 13:00, 14:00, 15:00, 16:00" con varios turnos tildados a
+     la vez) -- se corta de forma abrupta sin puntos suspensivos y el
+     texto le gana el espacio a la flecha (bug real reportado, ver
+     captura). No se toca el .combo-filtro-btn global (lo usan decenas de
+     combos en todo el sistema) -- acá se vuelve al centrado clásico con
+     line-height (sin flex, mismo truco que cualquier botón de 1 línea de
+     antes de flexbox) SOLO para estos dos combos, los únicos donde el
+     valor elegido puede ser una lista larga.
+     34px = 36px de alto del combo-filtro-btn menos el borde de 1px arriba
+     y 1px abajo (mismo cálculo que ya usa esa regla para su height). */
+  #combo-turnos-imprimir-asistencia .combo-filtro-btn,
+  #combo-zonas-imprimir-asistencia .combo-filtro-btn{
+    display:block; line-height:34px;
+  }
+  /* Modal de detalle de Fallidos por repartidor (pedido 2026-11-18): ancho
+     a la medida de la tabla (sin scroll horizontal) y tope de ~6 filas
+     visibles con SU PROPIO scroll vertical — la pantalla de atrás y el
+     overlay del modal no deberían necesitar scroll aparte si esto alcanza. */
+  #modal-detalle-fallidos .modal-card{max-width:1300px; width:96vw;}
+  #modal-detalle-fallidos .tabla-scroll{max-height:320px;}
+  .linea-detalle-asist{display:flex; justify-content:space-between; font-size:var(--letra-13); padding:var(--espacio-8) 0; border-bottom:1px solid var(--borde); gap:var(--espacio-10);}
+  .linea-detalle-asist:last-child{border-bottom:none;}
+  .linea-detalle-asist .hora-detalle{color:var(--texto-secundario); white-space:nowrap;}
+  th.ordenable{cursor:pointer; user-select:none;}
+  th.ordenable:hover{color:var(--negro);}
+  th.ordenable .flecha{font-size:var(--letra-compacta); margin-left:var(--espacio-4); color:var(--texto-tenue);}
+  th.ordenable .flecha.activa{color:var(--negro); font-weight:700;}
+  .btn-pendientes{font-size:var(--letra-12); padding:var(--espacio-4) var(--espacio-10); border-radius:var(--radio-8); font-weight:700;}
+
+  /* ===================== Picking Tamaños ===================== */
+  .modal-escaneo-picking-card{max-width:480px;}
+  /* Pedido 2026-11-23 (consolidado 2026-12-09, Concepto sacado 2026-12-28):
+     el modal de Extras/Descuentos (campos a medida: Fecha, Cliente/
+     Repartidor, Signo, Importe, Observaciones, no pasa por abrirModalAbm)
+     reutiliza la MISMA grilla compartida .modal-abm-grid (ver arriba) en
+     vez de una propia -- antes duplicaba la regla acá con su propia clase
+     ".campos-grid". */
+  .input-picking-tamanos{
+    width:100%; font-size:var(--letra-16); padding:var(--espacio-14); text-align:center; box-sizing:border-box;
+    border:2px solid var(--dorado); border-radius:var(--radio-8); font-family:inherit; color:var(--negro);
+  }
+  .input-picking-tamanos:focus{outline:none; box-shadow:0 0 0 3px var(--dorado-medio);}
+  /* Pedido 2026-11-23: tope de ~6 escaneos visibles (el log puede crecer
+     sin límite durante una sesión larga de escaneo) para que el modal no
+     se agrande y se salga de la pantalla — scroll propio a partir de ahí. */
+  .picking-tamanos-historial{margin-top:var(--espacio-16); display:flex; flex-direction:column; gap:var(--espacio-6); max-height:264px; overflow-y:auto;}
+  .picking-item{padding:var(--espacio-8) var(--espacio-14); border-radius:var(--radio-8); font-size:var(--letra-13); border:1px solid var(--borde); background:var(--blanco);}
+  .picking-item.ok{border-color:var(--verde); color:var(--verde);}
+  .picking-item.error{border-color:var(--rojo); color:var(--rojo);}
+  .picking-item.procesando{border-color:var(--ambar); color:var(--ambar);}
+
+  /* ===================== ABM (Administración): modal + columna Opciones ===================== */
+  .btn-secundario-modal{
+    background:var(--blanco); color:var(--negro); border:1px solid var(--borde); height:var(--alto-control); padding:0 var(--espacio-16); font-size:var(--letra-13); justify-content:center;
+  }
+  .btn-secundario-modal:hover{background:var(--fondo);}
+  .tab-modal-cliente{background:none; border:none; border-bottom:3px solid transparent; margin-bottom:-1px; padding:var(--espacio-8) var(--espacio-14); font-size:var(--letra-14); font-weight:600; color:var(--texto-secundario); cursor:pointer; border-radius:var(--radio-6) var(--radio-6) 0 0; transition:color .15s, background-color .15s;}
+  .tab-modal-cliente:hover{color:var(--negro); background:var(--realce);}
+  .tab-modal-cliente.activo{color:var(--negro); border-bottom-color:var(--dorado); background:var(--dorado-suave);}
+  .tab-modal-chofer{background:none; border:none; border-bottom:3px solid transparent; margin-bottom:-1px; padding:var(--espacio-8) var(--espacio-14); font-size:var(--letra-14); font-weight:600; color:var(--texto-secundario); cursor:pointer; border-radius:var(--radio-6) var(--radio-6) 0 0; transition:color .15s, background-color .15s;}
+  .tab-modal-chofer:hover{color:var(--negro); background:var(--realce);}
+  .tab-modal-chofer.activo{color:var(--negro); border-bottom-color:var(--dorado); background:var(--dorado-suave);}
+  .modal-abm-label{display:flex; flex-direction:column; gap:var(--espacio-4); font-size:var(--letra-13); font-weight:600; color:var(--texto-medio);}
+  .modal-abm-label .label-con-icono, .modal-abm-check .label-con-icono{display:inline-flex; align-items:center; gap:var(--espacio-6);}
+  /* Regla general (pedido 2026-12-18, "en todo el sistema"): un campo de
+     formulario dentro de un modal (.modal-abm-label) SIEMPRE mide 36px de
+     alto, sea <input>, <select> o un .combo-filtro-btn -- misma altura que
+     ya usan los combos. Antes esto se parchaba modal por modal (ej.
+     `#modal-colecta-form .cel-input{height:var(--alto-control)}`, una sola pantalla) y
+     quedaba desparejo en el resto: un <input> de precio al lado de un
+     combo se veía 10px más bajo (26px vs 36px). Acá, UNA vez, para
+     cualquier campo nuevo o viejo dentro de esta clase — no scopeado a
+     celdas de grilla/tabla (`.cel-input` ahí sigue compacto a propósito). */
+  .modal-abm-label > input.cel-input, .modal-abm-label > select.cel-input{
+    height:var(--alto-control); box-sizing:border-box; padding:0 var(--espacio-8);
+  }
+  /* El buscador de dirección del modal de mapa no está dentro de un
+     .modal-abm-label (va pegado al botón "Buscar", que es un .btn-filtrar
+     de 36px) -- mismo motivo que la regla de arriba, mismo valor. */
+  #input-buscar-correccion-ubicacion{height:var(--alto-control); box-sizing:border-box; padding:0 var(--espacio-8);}
+  /* Pedido 2026-12-18 (2da vuelta): la etiqueta de Turbo es más larga y
+     envuelve en 2 líneas -- con min-height fijo (lo que había antes) el
+     campo de abajo igual quedaba más abajo que sus vecinos de 1 línea en
+     cuanto el contenido real superaba esa altura estimada a mano (mismo
+     error que calc(100vh - Npx) con un número fijo, ver sección 6 de
+     CLAUDE.md). Arreglo general: grid con 2 filas explícitas (etiqueta /
+     campo) y flujo por columna -- la fila 1 (etiquetas) mide lo que mida
+     la etiqueta más alta de las 3, y la fila 2 (campos) arranca siempre a
+     esa misma altura para los 3, sin estimar nada. */
+  .fila-precios-cabecera{display:grid; grid-auto-flow:column; grid-template-rows:auto 1fr; grid-template-columns:repeat(3, 1fr); column-gap:var(--espacio-16); row-gap:var(--espacio-4);}
+  .fila-precios-cabecera > .modal-abm-label{display:contents;}
+  .fila-precios-cabecera .texto-label-precios{display:flex; align-items:flex-end;}
+  .modal-abm-label .label-con-icono svg, .modal-abm-check .label-con-icono svg{width:14px; height:14px; color:var(--texto-tenue); flex-shrink:0;}
+  /* Pedido 2026-12-28: #modal-extra-liquidacion solo tiene 2 campos reales
+     por fila (Fecha+Cliente/Repartidor, Tipo+Importe -- Cliente y
+     Repartidor nunca se muestran juntos, uno queda hidden según el modo) --
+     con la grilla genérica de 3 columnas quedaba SIEMPRE una 3ra columna
+     vacía de hueco muerto a la derecha de cada fila ("espacios en blanco
+     excesivos"). 2 columnas acá, scoped por id para no tocar el resto de
+     modales que sí usan las 3 columnas completas. */
+  #modal-extra-liquidacion .modal-abm-grid{grid-template-columns:repeat(2, 1fr) !important;}
+  .modal-abm-check{display:flex; align-items:center; gap:var(--espacio-8); font-size:var(--letra-13); font-weight:600; color:var(--texto-medio);}
+  /* Modal ABM en grilla (pedido 2026-11-19, opt-in vía opciones.grid de
+     abrirModalAbm) — el contenedor y la tarjeta usan estilo inline por
+     default, por eso el !important acá. Por CLASE, no por id de
+     #modal-abm: pedido 2026-12-09, cualquier modal nuevo que lo necesite
+     (ej. el modal unificado de Repartidor + Turnos) reutiliza la misma
+     grilla de hasta 3 ítems por fila en vez de inventar una propia. */
+  .modal-card.modal-abm-card-ancha{max-width:720px !important;}
+  .modal-abm-grid{display:grid !important; grid-template-columns:repeat(3, 1fr); gap:var(--espacio-14) var(--espacio-16); align-items:start;}
+  .modal-abm-grid [data-campo-wrap].campo-span-completo, .modal-abm-grid .campo-span-completo{grid-column:1 / -1;}
+  @media (max-width:640px){ .modal-abm-grid{grid-template-columns:1fr;} }
+  /* Detalle de repartidor en grilla compacta (mismo pedido) */
+  .grid-detalle-compacto{display:grid; grid-template-columns:repeat(3, 1fr); gap:var(--espacio-16) var(--espacio-20);}
+  .grid-detalle-compacto .campo-detalle{display:flex; flex-direction:column; gap:var(--espacio-4); min-width:0;}
+  .grid-detalle-compacto .campo-detalle.campo-span-completo{grid-column:1 / -1;}
+  .grid-detalle-compacto .campo-detalle-label{display:flex; align-items:center; gap:var(--espacio-6); font-size:var(--letra-11); font-weight:700; color:var(--texto-tenue); text-transform:uppercase; letter-spacing:.3px;}
+  .grid-detalle-compacto .campo-detalle-label svg{width:13px; height:13px; flex-shrink:0;}
+  .grid-detalle-compacto .campo-detalle-valor{font-size:var(--letra-13); font-weight:600; color:var(--negro); word-break:break-word;}
+  @media (max-width:640px){ .grid-detalle-compacto{grid-template-columns:repeat(2, 1fr);} }
+  th.col-opciones, td.col-opciones{text-align:right; padding-right:var(--espacio-16);}
+  .opciones-fila{display:inline-flex; gap:var(--espacio-4); justify-content:flex-end;}
+  .btn-icono-chico{
+    background:transparent; color:var(--texto-secundario); padding:var(--espacio-6); border-radius:var(--radio-6); display:inline-flex;
+  }
+  .btn-icono-chico:hover{background:var(--fondo); color:var(--negro);}
+  .btn-icono-chico.borrar:hover{color:var(--rojo);}
+  .btn-icono-chico svg{width:15px; height:15px;}
+  .fila-inactiva{color:var(--texto-tenue);}
+  .badge-inactivo{background:var(--fondo); color:var(--texto-tenue); font-size:var(--letra-11); padding:var(--espacio-2) var(--espacio-8); border-radius:var(--radio-12); margin-left:var(--espacio-6);}
+
+  /* Liquidación Consolidada (pedido 2026-11-26) */
+  .lista-verificacion-consolidada{list-style:none; padding:0; margin:var(--espacio-10) 0 0; display:flex; flex-direction:column; gap:var(--espacio-6);}
+  .lista-verificacion-consolidada li{display:flex; align-items:center; gap:var(--espacio-8); font-size:var(--letra-13);}
+  .lista-verificacion-consolidada li i{width:16px; height:16px; flex-shrink:0;}
+  .lista-verificacion-consolidada li.ok{color:var(--verde);}
+  .lista-verificacion-consolidada li.falta{color:var(--ambar-oscuro);}
+  .badge-pendiente-cordon{background:var(--ambar-fondo); color:var(--ambar); font-size:var(--letra-11); font-weight:700; padding:var(--espacio-2) var(--espacio-8); border-radius:var(--radio-12);}
+  .buscar-mas-filtrar{display:flex; align-items:center; gap:var(--espacio-10); margin-bottom:var(--espacio-14);}
+  .buscar-mas-filtrar .buscador{flex:1; max-width:280px; min-width:0; margin-bottom:0;}
+  .buscar-mas-filtrar .combo-filtro{width:auto; flex-shrink:0;}
+  /* #combo-cliente-envios-listado-wrap (Envíos listado) es un <div> sin
+     clase propia -- el combo real (.combo-filtro, con su width:100% de
+     base) lo arma JS adentro. Sin esto, ese .combo-filtro interno se
+     estira al 100% de un wrapper que a su vez se ajusta a SU contenido
+     (circular), y en la práctica terminaba empujando el combo "Todos" a
+     su propia línea en vez de compartir la primera con el buscador
+     (verificado con captura real, 2026-12-15). */
+  .buscar-mas-filtrar #combo-cliente-envios-listado-wrap{flex-shrink:0;}
+  .buscar-mas-filtrar #combo-cliente-envios-listado-wrap .combo-filtro{width:auto;}
+  .buscar-mas-filtrar .acciones-icono{margin-left:auto;}
+  /* RWD (ver CLAUDE.md "Responsive"): el margin-left:auto de arriba
+     empuja los íconos al borde derecho de TODA la fila -- en desktop
+     queda bien (hay una sola línea ancha), pero en mobile, cuando esta
+     fila ya envolvió en varios renglones angostos, deja un hueco enorme
+     entre el botón anterior (ej. "Columnas") y los íconos en la misma
+     línea (verificado con captura real, 2026-12-15, Asistencia: "espacios
+     en blanco entre los botones"). Bajo 768px los íconos quedan pegados
+     al control anterior en vez de ir al extremo. */
+  @media (max-width: 768px){
+    .buscar-mas-filtrar .acciones-icono{margin-left:0;}
+  }
+  /* RWD (ver CLAUDE.md "Responsive"): este componente es compartido por
+     ~13 pantallas, con distinta cantidad de controles adentro (algunas
+     solo tienen buscador+Filtrar, otras suman fecha/Columnas/íconos).
+     Sin esto, en mobile se queda en una sola fila `nowrap` -- como los
+     botones tienen ancho fijo y no ceden, el buscador (único con flex:1
+     + min-width:0) es el que termina absorbiendo todo el déficit de
+     espacio, apretándose hasta casi desaparecer (bug real reportado
+     2026-12-15, visto en Asistencia de Repartidores).
+     Primer intento (flex:1 1 100% fijo): forzaba al buscador a ocupar
+     SIEMPRE toda la fila, empujando a su propio renglón a CUALQUIER
+     botón de al lado -- anduvo bien en pantallas con muchos controles
+     (Asistencia) pero en pantallas simples (buscador + Filtrar nomás,
+     ej. Seguimiento en Ruta) dejaba el botón solo en una línea aparte
+     sin necesidad (bug real reportado 2026-12-15). Con un `flex-basis`
+     chico + un piso de `min-width` (en vez de forzar 100%), el buscador
+     se encoge pero nunca desaparece, y comparte línea con lo que
+     entre -- en pantallas simples entra todo junto; en las más
+     cargadas, lo que no entra pasa solo a la línea siguiente. */
+  @media (max-width: 768px){
+    .buscar-mas-filtrar{flex-wrap:wrap; row-gap:var(--espacio-8);}
+    .buscar-mas-filtrar .buscador{flex:1 1 160px; min-width:140px; max-width:none;}
+  }
+  .btn-filtrar{
+    display:flex; align-items:center; gap:var(--espacio-8); background:var(--blanco); border:1px solid var(--borde);
+    color:var(--negro); border-radius:var(--radio-8); padding:0 var(--espacio-14); height:var(--alto-control); font-size:var(--letra-13); font-weight:600;
+    white-space:nowrap; flex-shrink:0;
+  }
+  .btn-filtrar svg{width:15px; height:15px;}
+  .btn-filtrar[aria-expanded="true"]{border-color:var(--dorado);}
+  .btn-filtrar.btn-dorado{background:var(--dorado); border-color:var(--dorado); color:var(--negro);}
+  .panel-filtros-ruta{
+    position:absolute; top:calc(100% + 6px); right:0; z-index:40; width:220px;
+    background:var(--blanco); border:1px solid var(--borde); border-radius:var(--radio-12);
+    box-shadow:0 10px 24px var(--sombra); padding:var(--espacio-14); display:flex; flex-direction:column; gap:var(--espacio-12);
+  }
+  /* Pedido 2026-11-22: el popover "Filtrar" de Envíos abría hacia la
+     IZQUIERDA del botón (ancla por right:0, de arriba) y se veía fuera de
+     lugar — acá se ancla por la izquierda en cambio. Modificador opt-in
+     (no se toca el default de los otros popovers "Filtrar" del sistema,
+     que sí están bien anclados a la derecha). */
+  .panel-filtros-ruta.abre-derecha{left:0; right:auto;}
+  /* Pedido 2026-11-22: los combo-filtro-lista de adentro de un
+     panel-filtros-ruta (Estado/Origen/Cliente/etc.) se salían del panel de
+     220px porque .combo-filtro-lista no tiene max-width (solo min-width:
+     100%) y usa white-space:nowrap — una opción larga (p.ej. un nombre de
+     cliente) empuja la lista a ser más ancha que el panel que la contiene.
+     Acotado solo DENTRO de .panel-filtros-ruta para no angostar los combos
+     sueltos de otras pantallas, que si quieren ensancharse para mostrar
+     texto largo no tienen ese problema de contenedor. */
+  .panel-filtros-ruta .combo-filtro-lista{max-width:100%; white-space:normal;}
+  /* DIV, no <label>: un <label> alrededor de un combo hace que el
+     navegador reenvíe el click de cualquier <li> de adentro al PRIMER
+     control "labelable" que encuentre (el botón del combo) — eso es lo
+     que reabría la lista apenas se elegía una opción (bug real
+     2026-11-15, confirmado con un test automatizado: el stack trace
+     mostraba literalmente "HTMLLabelElement._activationBehavior ->
+     sendClickToAssociatedNode"). Un <label> solo puede envolver el
+     control que de verdad le pertenece (un checkbox, un <input> de
+     texto) — nunca un combo propio ni nada con una lista adentro. */
+  .panel-filtros-ruta-campo{font-size:var(--letra-12); color:var(--texto-medio); font-weight:600; display:flex; flex-direction:column; gap:var(--espacio-4);}
+  /* Botón "Limpiar filtros", global para cualquier panel-filtros-ruta que
+     tenga combos adentro (pedido 2026-11-18) — ver agregarLimpiarFiltros(). */
+  .btn-limpiar-filtros{
+    display:inline-flex; align-items:center; gap:var(--espacio-4); align-self:flex-start;
+    background:transparent; border:none; color:var(--texto-secundario); font-size:var(--letra-12); font-weight:700;
+    padding:0; cursor:pointer;
+  }
+  .btn-limpiar-filtros:hover{color:var(--negro);}
+  .btn-limpiar-filtros svg{width:13px; height:13px;}
+  /* Popover "Imprimir" de Asistencia de Repartidores (pedido 2026-12-07):
+     menú de 2 opciones en vez de un solo botón con una sola acción fija. */
+  .panel-acciones-imprimir{width:250px; padding:var(--espacio-6); gap:var(--espacio-2);}
+  .btn-accion-popover{
+    display:flex; align-items:center; gap:var(--espacio-8); width:100%; text-align:left;
+    background:transparent; border:none; border-radius:var(--radio-6); padding:var(--espacio-8) var(--espacio-10);
+    font-size:var(--letra-13); font-weight:600; color:var(--negro); cursor:pointer;
+  }
+  .btn-accion-popover:hover{background:var(--fondo);}
+  .btn-accion-popover svg{width:15px; height:15px; flex-shrink:0; color:var(--texto-secundario);}
+  #modal-cargar-repartidores label svg{width:14px; height:14px;}
+  /* Escaneo por pistola en "Por Envíos" de Fallidos y Cambios (pedido
+     2026-12-07) — mismo look que la fila de escaneo del modal de detalle
+     por repartidor (ver #modal-detalle-fallidos). */
+  .fallidos-scan-todos-wrap{display:flex; align-items:center; gap:var(--espacio-8); margin-left:auto; flex-shrink:0;}
+  .fallidos-scan-todos-wrap svg{width:16px; height:16px; color:var(--texto-secundario); flex-shrink:0;}
+  .fallidos-scan-todos-wrap input{max-width:260px; margin-bottom:0;}
+  .fallidos-scan-todos-wrap span{font-size:var(--letra-13); font-weight:700; white-space:nowrap;}
+  /* Pedido 2026-12-07: "Por Envíos" (y el mismo detalle por repartidor,
+     que comparte renderTablaFallidos) se veía con mucha separación entre
+     columnas -- sin ancho explícito, el navegador reparte el espacio
+     sobrante de forma pareja entre TODAS las columnas, dándole lo mismo a
+     "Tipo"/"Estatus" (una palabra corta) que a "Observaciones" (texto
+     libre largo). `width:1% + white-space:nowrap` es el truco estándar de
+     tablas HTML para que una columna se encoja a su contenido real,
+     dejando el espacio sobrante para las columnas de texto libre (Cliente/
+     Localidad/Dirección/Observaciones), que sí lo necesitan. */
+  .tabla-fallidos-compacta th.col-compacta, .tabla-fallidos-compacta td.col-compacta{width:1%; white-space:nowrap;}
+  .btn-pendientes.sin-resolver{background:var(--rojo-fondo); color:var(--rojo);}
+  .btn-pendientes.gestionado{background:var(--fondo); color:var(--texto-secundario);}
+  .ruta-alerta-fila{
+    display:flex; justify-content:space-between; align-items:center; gap:var(--espacio-10);
+    padding:var(--espacio-8) var(--espacio-10); border-bottom:1px solid var(--borde); flex-wrap:wrap;
+    font-size:var(--letra-13); font-weight:400;
+  }
+  .ruta-alerta-fila:last-child{border-bottom:none;}
+  .ruta-alerta-fila strong{font-weight:600;}
+  .buscador{
+    padding:0 var(--espacio-12); border:1px solid var(--borde); border-radius:var(--radio-8); font-size:var(--letra-13);
+    font-family:inherit; width:260px; margin-bottom:var(--espacio-14); height:var(--alto-control);
+  }
+
+  /* Mapas: Leaflet trae su propia fuente, se usa la del sistema. */
+  .leaflet-container, .leaflet-control-zoom-in, .leaflet-control-zoom-out{font-family:var(--fuente);}

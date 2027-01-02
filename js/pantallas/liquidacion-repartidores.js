@@ -5,6 +5,7 @@
 // no un botón propio) con resumen por cordón, detalle itemizado con
 // Dirección/Localidad/Zona/Tamaño, corrección de envío (misma RPC que usa
 // Clientes) y descarga de PDF -- individual o masivo para toda la semana.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { formatearFecha, formatearFechaHora, formatearMoneda, tituloTexto } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
@@ -86,7 +87,7 @@ async function prepararLiquidacionRepartidores(){
 }
 
 async function buscarLiquidacionRepartidores(){
-  document.getElementById("tabla-liquidacion-repartidores").innerHTML = `<tr><td colspan="6" class="sin-datos">Cargando…</td></tr>`;
+  document.getElementById("tabla-liquidacion-repartidores").innerHTML = filaEstado(6, `Cargando…`);
   const p = periodoDesde(stateLiqRep.fechaReferencia);
   const [
     { data: roster, error: errRoster },
@@ -143,7 +144,7 @@ function renderLiquidacionRepartidores(){
     return true;
   });
   if(!filas.length){
-    tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">${stateLiqRep.filas.length ? "Sin resultados para la búsqueda/filtro." : "Sin repartidores con actividad en este período."}</td></tr>`;
+    tbody.innerHTML = filaEstado(6, `${stateLiqRep.filas.length ? "Sin resultados para la búsqueda/filtro." : "Sin repartidores con actividad en este período."}`);
     return;
   }
   tbody.innerHTML = filas.map(f => {
@@ -363,7 +364,7 @@ function renderDetalleLiqRep(){
   // siempre con el mismo color en las dos pantallas.
   const ordenZonas = abmCordones.obtenerActivosConId().map(c => c.texto);
   tbody.innerHTML = !pagina.length
-    ? `<tr><td colspan="8" class="sin-datos">${total ? "Sin resultados para el filtro." : "Sin envíos, colectas ni extras en este período."}</td></tr>`
+    ? filaEstado(8, `${total ? "Sin resultados para el filtro." : "Sin envíos, colectas ni extras en este período."}`)
     : pagina.map(f => `
       <tr>
         <td>${formatearFecha(f.fecha)}</td>
@@ -432,7 +433,7 @@ async function abrirModalCorregirEnvioRepartidor(fila){
   });
   const cont = document.getElementById("modal-abm-campos");
   cont.insertAdjacentHTML("afterbegin", `
-    <div class="campo-span-completo" style="margin-bottom:14px; padding:10px 12px; background:var(--fondo); border-radius:8px; font-size:13px; line-height:1.5;">
+    <div class="e-mb-14px-p-10px-12px-fondo-fondo campo-span-completo">
       <div><strong>${tituloTexto(fila.direccion) || "Sin dirección"}</strong>${fila.localidad ? ` · ${tituloTexto(fila.localidad)}` : ""}</div>
       <div class="texto-muted">${formatearFecha(fila.fecha)}</div>
     </div>
@@ -495,7 +496,7 @@ function montarVistaDetalleLiqRep(){
         <span class="liq-detalle-titulo">Detalle de liquidación</span>
         <div class="liq-detalle-subtotal-filtrado">Subtotal filtrado: <strong id="liq-rep-detalle-subtotal-filtrado"></strong></div>
       </div>
-      <div class="buscar-mas-filtrar" style="margin-bottom:10px;">
+      <div class="e-mb-10px buscar-mas-filtrar">
         <input id="liq-rep-detalle-buscar" class="buscador" placeholder="Buscar por dirección o localidad…" />
         <div class="combo-filtro" id="liq-rep-popover-filtros-detalle">
           <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">
@@ -638,7 +639,7 @@ async function abrirDetalleLiquidacionRepartidor(chofer){
   document.getElementById("liq-rep-total-envios").textContent = "—";
   document.getElementById("liq-rep-monto-a-pagar").textContent = "—";
   document.getElementById("liq-rep-tarjetas").innerHTML = "";
-  document.getElementById("liq-rep-tabla-detalle").innerHTML = `<tr><td colspan="8" class="sin-datos">Cargando…</td></tr>`;
+  document.getElementById("liq-rep-tabla-detalle").innerHTML = filaEstado(8, `Cargando…`);
 
   await cargarResumenYDetalleLiqRep();
 }

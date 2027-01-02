@@ -3,6 +3,7 @@
 // rango de fechas (ej. la semana). Pantalla de solo lectura, filas de
 // `colectas_diarias` ya efectivas (no se edita nada acá, para eso está
 // Seguimiento).
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { tituloTexto } from "../core/formato.js";
 import { fechaART, lunesDeSemana } from "../core/fechas.js";
@@ -112,7 +113,7 @@ function render(){
   });
 
   if(!filasFiltradas.length){
-    tbody.innerHTML = `<tr><td colspan="9" class="sin-datos">No hay colectas en este rango con los filtros elegidos.</td></tr>`;
+    tbody.innerHTML = filaEstado(9, `No hay colectas en este rango con los filtros elegidos.`);
     return;
   }
 
@@ -146,7 +147,7 @@ async function cargarTodo(){
     cargando = false;
     return;
   }
-  document.getElementById("tabla-colectas-historial").innerHTML = `<tr><td colspan="9" class="sin-datos">Cargando…</td></tr>`;
+  document.getElementById("tabla-colectas-historial").innerHTML = filaEstado(9, `Cargando…`);
   const [ok] = await Promise.all([
     cargarDetalle(desde, hasta),
     cargarResumen(desde, hasta),

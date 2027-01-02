@@ -2,6 +2,7 @@
 // Tamaños de paquete.
 // Viene de index.html (Etapa 2 de migración a ES Modules, 2026-11-24).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
@@ -48,7 +49,7 @@ import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
       if(filtroActivo) filas = filas.filter(f => (filtroActivo === "si") === !!f.activo);
       const tbody = document.getElementById(tbodyId);
       if(!filas.length){
-        tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">Sin ${titulo.toLowerCase()} cargados.</td></tr>`;
+        tbody.innerHTML = filaEstado(3, `Sin ${titulo.toLowerCase()} cargados.`);
         return;
       }
       tbody.innerHTML = filas.map(f => `

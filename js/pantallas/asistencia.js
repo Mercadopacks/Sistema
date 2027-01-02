@@ -2,6 +2,7 @@
 // Google Sheets) + Operación en vivo (pantalla de consulta).
 // Viene de index.html (Etapa 3c de migración a ES Modules, 2026-11-25).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado, mensajeEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { tituloNombre, tituloTexto } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
@@ -14,6 +15,21 @@ import { fechaART } from "../core/fechas.js";
 import { _pct, _fmtPct } from "../core/porcentajes.js";
 import { stateFallidos, cargarFallidos, normEspaciosNombre, claveRepartidorEnvio, claveRepartidorAsistencia } from "./fallidos.js";
 import { stateSesion } from "../core/sesion.js";
+
+// Las ventanas de impresión son documentos aparte: tienen que cargar Nunito
+// ellas mismas y esperar a que esté lista antes de imprimir.
+const FUENTE_IMPRESION = '<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">';
+function imprimirCuandoCargue(ventana){
+  ventana.onload = async () => {
+    // Con tope de tiempo: sin conexión a la fuente se imprime igual, con Arial.
+    await Promise.race([
+      Promise.all([400, 700, 800].map(p => ventana.document.fonts.load(`${p} 14px Nunito`))).catch(() => {}),
+      new Promise(ok => setTimeout(ok, 3000)),
+    ]);
+    ventana.focus(); ventana.print();
+  };
+}
+
 
   // ======================================================================
   // Asistencia de Repartidores — reemplaza la planilla de Google Sheets.
@@ -207,7 +223,7 @@ import { stateSesion } from "../core/sesion.js";
     const { data: filas, error } = await sb.from("asistencia_diaria").select("*").eq("fecha", fecha).order("id");
     if(error){
       console.error("Error cargando asistencia_diaria:", error);
-      document.getElementById("tabla-asistencia").innerHTML = `<tr><td colspan="15" class="sin-datos">Error cargando los datos.</td></tr>`;
+      document.getElementById("tabla-asistencia").innerHTML = filaEstado(15, `Error cargando los datos.`);
       return;
     }
     stateAsistencia.filas = filas || [];
@@ -436,7 +452,7 @@ import { stateSesion } from "../core/sesion.js";
 
     const tbody = document.getElementById("tabla-asistencia");
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="15" class="sin-datos">Sin repartidores cargados para esta fecha. Usá "Agregar repartidor" para empezar.</td></tr>`;
+      tbody.innerHTML = filaEstado(15, `Sin repartidores cargados para esta fecha. Usá "Agregar repartidor" para empezar.`);
       return;
     }
 
@@ -449,13 +465,13 @@ import { stateSesion } from "../core/sesion.js";
       html += `<td class="celda-texto-solo${f.zona ? "" : " muted"}" data-col="zona" title="${(f.zona || "").replace(/"/g, "&quot;")}">${f.zona ? tituloTexto(f.zona) : "—"}</td>`;
       html += `<td class="celda-texto-solo${f.localidades ? "" : " muted"}" data-col="localidades" title="${(f.localidades || "").replace(/"/g, "&quot;")}">${f.localidades ? tituloTexto(f.localidades) : "—"}</td>`;
       html += `<td data-col="observaciones"><input class="cel-input ancho" data-campo="observaciones" placeholder="Ej: no asiste hoy" value="${(f.observaciones || "").replace(/"/g, "&quot;")}" /></td>`;
-      html += `<td style="text-align:center;" data-col="convocar"><input type="checkbox" class="cel-input" data-campo="convocar" ${f.convocar ? "checked" : ""} /></td>`;
-      html += `<td style="text-align:center;" data-col="asiste_soporte"><input type="checkbox" class="cel-input" data-campo="asiste_soporte" title="${tituloAuditoriaCheck(f, "asiste_soporte")}" ${f.asiste_soporte ? "checked" : ""} /></td>`;
-      html += `<td style="text-align:center;" data-col="pallet_listo_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_listo_deposito" title="${tituloAuditoriaCheck(f, "pallet_listo_deposito")}" ${f.pallet_listo_deposito ? "checked" : ""} /></td>`;
+      html += `<td class="e-text-align-center" data-col="convocar"><input type="checkbox" class="cel-input" data-campo="convocar" ${f.convocar ? "checked" : ""} /></td>`;
+      html += `<td class="e-text-align-center" data-col="asiste_soporte"><input type="checkbox" class="cel-input" data-campo="asiste_soporte" title="${tituloAuditoriaCheck(f, "asiste_soporte")}" ${f.asiste_soporte ? "checked" : ""} /></td>`;
+      html += `<td class="e-text-align-center" data-col="pallet_listo_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_listo_deposito" title="${tituloAuditoriaCheck(f, "pallet_listo_deposito")}" ${f.pallet_listo_deposito ? "checked" : ""} /></td>`;
       html += `<td class="celda-texto-solo${f.hora_pallet_listo ? "" : " muted"}" data-col="hora_pallet_listo">${f.hora_pallet_listo ? f.hora_pallet_listo.slice(0,5) : "—"}</td>`;
-      html += `<td style="text-align:center;" data-col="confirma_retiro_soporte"><input type="checkbox" class="cel-input" data-campo="confirma_retiro_soporte" title="${tituloAuditoriaCheck(f, "confirma_retiro_soporte")}" ${f.confirma_retiro_soporte ? "checked" : ""} /></td>`;
-      html += `<td style="text-align:center;" data-col="llego_deposito"><input type="checkbox" class="cel-input" data-campo="llego_deposito" title="${tituloAuditoriaCheck(f, "llego_deposito")}" ${f.llego_deposito ? "checked" : ""} /></td>`;
-      html += `<td style="text-align:center;" data-col="pallet_retirado_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_retirado_deposito" title="${tituloAuditoriaCheck(f, "pallet_retirado_deposito")}" ${f.pallet_retirado_deposito ? "checked" : ""} /></td>`;
+      html += `<td class="e-text-align-center" data-col="confirma_retiro_soporte"><input type="checkbox" class="cel-input" data-campo="confirma_retiro_soporte" title="${tituloAuditoriaCheck(f, "confirma_retiro_soporte")}" ${f.confirma_retiro_soporte ? "checked" : ""} /></td>`;
+      html += `<td class="e-text-align-center" data-col="llego_deposito"><input type="checkbox" class="cel-input" data-campo="llego_deposito" title="${tituloAuditoriaCheck(f, "llego_deposito")}" ${f.llego_deposito ? "checked" : ""} /></td>`;
+      html += `<td class="e-text-align-center" data-col="pallet_retirado_deposito"><input type="checkbox" class="cel-input" data-campo="pallet_retirado_deposito" title="${tituloAuditoriaCheck(f, "pallet_retirado_deposito")}" ${f.pallet_retirado_deposito ? "checked" : ""} /></td>`;
       html += `<td class="col-estado-asist"><span class="estado-icono-fila ${estado.color}" tabindex="0" role="img" data-tip="${estado.label.replace(/"/g, "&quot;")}"><i data-lucide="${estado.icono}"></i></span></td>`;
       html += `<td class="col-opciones"><span class="opciones-fila">`;
       html += `<button type="button" class="btn-icono-chico editar" title="Editar datos del repartidor" data-id="${f.id}"><i data-lucide="pencil"></i></button>`;
@@ -682,7 +698,9 @@ import { stateSesion } from "../core/sesion.js";
       </section>
     `).join("");
     return `
-      <!doctype html><html><head><meta charset="utf-8"><title>Asignación de ruta</title>
+      <!doctype html><html><head><meta charset="utf-8">
+
+      ${FUENTE_IMPRESION}<title>Asignación de ruta</title>
       <style>
         body{font-family:"Nunito",Arial,sans-serif; color:#1a1710; margin:0;}
         .hoja{page-break-after:always; padding:48px;}
@@ -720,7 +738,7 @@ import { stateSesion } from "../core/sesion.js";
       renderAsistencia();
     }
     ventana.onafterprint = () => { marcarImpresoYCerrar(); ventana.close(); };
-    ventana.onload = () => { ventana.focus(); ventana.print(); };
+    imprimirCuandoCargue(ventana);
   }
 
   // Pedido 2026-12-07: "Imprimir" pasa de una sola acción fija a un menú
@@ -808,7 +826,8 @@ import { stateSesion } from "../core/sesion.js";
     const mostrarZona = porZona.length > 1;
     const bloques = porZona.map((b, i) => construirBloqueZonaListado(b.zona, b.filas, fechaHoja, mostrarZona, i === 0)).join("");
     return `
-      <!doctype html><html><head><meta charset="utf-8"><title>Asistencia confirmada</title>
+      <!doctype html><html><head><meta charset="utf-8">
+      ${FUENTE_IMPRESION}<title>Asistencia confirmada</title>
       <style>
         body{font-family:"Nunito",Arial,sans-serif; color:#1a1710; margin:0; padding:36px;}
         .marca{font-size:15px; font-weight:800; margin-bottom:6px;}
@@ -912,7 +931,7 @@ import { stateSesion } from "../core/sesion.js";
     ventana.document.open();
     ventana.document.write(construirHtmlListadoConfirmados(porZona, fechaAsistenciaActual()));
     ventana.document.close();
-    ventana.onload = () => { ventana.focus(); ventana.print(); };
+    imprimirCuandoCargue(ventana);
   });
 
   function filaAsistenciaVacia(f){
@@ -1148,7 +1167,7 @@ import { stateSesion } from "../core/sesion.js";
     });
     const zonasEl = document.getElementById("zonas-vivo");
     if(!zonasMap.size){
-      zonasEl.innerHTML = `<p class="sin-datos">Sin repartidores cargados para hoy.</p>`;
+      zonasEl.innerHTML = mensajeEstado(`Sin repartidores cargados para hoy.`);
     } else {
       zonasEl.innerHTML = [...zonasMap.entries()].map(([zona, z]) => `
         <div class="zona-card-vivo">
@@ -1178,7 +1197,7 @@ import { stateSesion } from "../core/sesion.js";
 
     const alertasEl = document.getElementById("alertas-vivo");
     if(!alertas.length){
-      alertasEl.innerHTML = `<p class="sin-datos">Sin alertas activas por ahora.</p>`;
+      alertasEl.innerHTML = mensajeEstado(`Sin alertas activas por ahora.`);
     } else {
       alertasEl.innerHTML = alertas.map(f => {
         const estado = calcularEstadoChofer(f);

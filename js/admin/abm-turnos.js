@@ -1,6 +1,7 @@
 // ABM de Turnos (usa "hora" en vez de "nombre" como valor principal).
 // Viene de index.html (Etapa 2 de migración a ES Modules, 2026-11-24).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
@@ -20,7 +21,7 @@ import { crearComboGenerico, crearPopoverGenerico } from "../ui/combos.js";
     let filas = adminTurnosData;
     if(filtroActivoTurnos) filas = filas.filter(t => (filtroActivoTurnos === "si") === !!t.activo);
     const tbody = document.getElementById("tabla-admin-turnos");
-    if(!filas.length){ tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">Sin turnos cargados.</td></tr>`; return; }
+    if(!filas.length){ tbody.innerHTML = filaEstado(3, `Sin turnos cargados.`); return; }
     tbody.innerHTML = filas.map(t => `
       <tr class="${t.activo ? "" : "fila-inactiva"}" data-id="${t.id}">
         <td>${t.hora ? t.hora.slice(0,5) : "—"}${t.activo ? "" : '<span class="badge-inactivo">Inactivo</span>'}</td>

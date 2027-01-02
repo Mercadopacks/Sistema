@@ -1,5 +1,6 @@
 // Extras y Descuentos (Clientes/Repartidores) — sacado de index.html en la
 // Etapa 6 de migración a ES Modules (2026-11-25).
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { formatearFecha, formatearMoneda, parsearMoneda } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
@@ -117,7 +118,7 @@ import { fechaART, lunesDeSemana } from "../core/fechas.js";
       });
       const tbody = document.getElementById(`tabla-extras-liquidacion-${sufijo}`);
       if(!filas.length){
-        tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">Sin extras/descuentos para este filtro.</td></tr>`;
+        tbody.innerHTML = filaEstado(6, `Sin extras/descuentos para este filtro.`);
         return;
       }
       tbody.innerHTML = filas.map(f => {

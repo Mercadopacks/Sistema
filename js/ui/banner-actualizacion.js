@@ -76,19 +76,17 @@ function mostrarBanner() {
   banner.id = "banner-version-nueva";
   banner.style.cssText = `
     position:fixed; left:50%; bottom:24px; transform:translateX(-50%);
-    z-index:9999; background:#111; color:#fff; border-radius:12px;
-    box-shadow:0 8px 24px rgba(0,0,0,.25); padding:14px 16px 14px 18px;
+    z-index:9999; background:var(--negro); color:var(--blanco); border-radius:12px;
+    box-shadow:0 8px 24px var(--sombra); padding:14px 16px 14px 18px;
     display:flex; align-items:center; gap:14px; font-family:Nunito,sans-serif;
     max-width:min(92vw,480px);
   `;
   banner.innerHTML = `
-    <i data-lucide="refresh-cw" style="flex:none;width:20px;height:20px;color:#F5B106;"></i>
-    <span style="flex:1;font-size:14px;line-height:1.4;">
+    <i class="e-flex-none-ancho-20px-alto-20px" data-lucide="refresh-cw"></i>
+    <span class="e-flex-1-letra-14px-line-height-1-4">
       Hay una versión nueva del sistema. Actualizá la página para evitar errores con datos viejos.
     </span>
-    <button id="banner-version-nueva-btn" style="flex:none;background:#F5B106;color:#111;
-      border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:13.5px;
-      cursor:pointer;font-family:inherit;">Actualizar</button>
+    <button class="e-flex-none-fondo-f5b106-color-111" id="banner-version-nueva-btn">Actualizar</button>
   `;
   document.body.appendChild(banner);
   if (typeof lucide !== "undefined") lucide.createIcons();

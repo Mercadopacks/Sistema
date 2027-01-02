@@ -2,6 +2,7 @@
 // detalle, alta/edición/borrado y aviso de pendientes de completar.
 // Viene de index.html (Etapa 4a de migración a ES Modules, 2026-11-25).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { tituloNombre, tituloTexto } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
@@ -167,7 +168,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
 
     const tbody = document.getElementById("tabla-admin-choferes");
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="7" class="sin-datos">Sin repartidores. Usá "Agregar repartidor" para empezar.</td></tr>`;
+      tbody.innerHTML = filaEstado(7, `Sin repartidores. Usá "Agregar repartidor" para empezar.`);
       return;
     }
     tbody.innerHTML = filas.map(f => `
@@ -272,7 +273,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   function renderTablaPreciosModalChofer(){
     const tbody = document.getElementById("tabla-precios-modal-chofer");
     if(!tamanosModalPrecios.length || !cordonesModalPrecios.length){
-      tbody.innerHTML = `<tr><td class="sin-datos">Cargá Cordones y Tamaños de paquete en Configuración antes de cargar precios.</td></tr>`;
+      tbody.innerHTML = filaEstado(1, `Cargá Cordones y Tamaños de paquete en Configuración antes de cargar precios.`);
       return;
     }
     tbody.innerHTML = tamanosModalPrecios.map(t => `
@@ -375,7 +376,7 @@ import { pendientesConfigState, actualizarIconoPendientesConfig } from "./pendie
   function renderTurnosModalChofer(){
     const tbody = document.getElementById("tabla-turnos-modal-chofer");
     if(!turnosModalChofer.length){
-      tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Sin turnos cargados.</td></tr>`;
+      tbody.innerHTML = filaEstado(4, `Sin turnos cargados.`);
       return;
     }
     tbody.innerHTML = turnosModalChofer.map(t => `

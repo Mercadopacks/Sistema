@@ -3,6 +3,7 @@
 // "cliente" (clientes de Lightdata asociados).
 // Viene de index.html (Etapa 5c de migración a ES Modules, 2026-11-25).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado } from "../ui/estados.js";
 import { sb, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "../core/supabase.js";
 import { mostrarAviso } from "../ui/dialogos.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
@@ -142,7 +143,7 @@ import { TIPOS_USUARIO_OPCIONES, VISTAS_DISPONIBLES, stateSesion, aplicarPermiso
     if(filtroActivoUsuario) filas = filas.filter(u => (filtroActivoUsuario === "si") === !!u.activo);
     const tbody = document.getElementById("tabla-admin-usuarios");
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="7" class="sin-datos">Sin usuarios cargados.</td></tr>`;
+      tbody.innerHTML = filaEstado(7, `Sin usuarios cargados.`);
       return;
     }
     tbody.innerHTML = filas.map(u => `

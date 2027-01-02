@@ -293,7 +293,7 @@ function renderMapa(){
   // siquiera la primera pasada), y pasa a azul recién cuando TODAS las
   // que quedan en ese punto ya están Colectadas (solo falta que lleguen a
   // depósito).
-  const COLOR_PENDIENTE = "#c0392b", COLOR_COLECTADO = "#1f6fb2";
+  const COLOR_PENDIENTE = "var(--rojo)", COLOR_COLECTADO = "var(--azul)";
 
   const puntos = [];
   Object.values(porPunto).forEach(p => {

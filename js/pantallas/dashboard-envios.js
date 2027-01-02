@@ -1,6 +1,7 @@
 // Dashboard de Envíos (KPIs, gráficos y tablas agregadas) de la pantalla principal.
 // Viene de index.html (Etapa 3a de migración a ES Modules, 2026-11-24).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado, mensajeEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { tituloNombre } from "../core/formato.js";
 import { fechaART } from "../core/fechas.js";
@@ -65,10 +66,10 @@ import { _pct, _fmtPct } from "../core/porcentajes.js";
   function sumaPost21(b){ return (b.e21_22||0) + (b.e22_23||0) + (b.despues23||0); }
 
   const BUCKETS = [
-    { key:"antes21",   corto:"Antes de las 21",  label:"Antes de las 21hs",  color:"#34c759" },
-    { key:"e21_22",    corto:"21 a 22hs",         label:"21 a 22hs",          color:"#f2994a" },
-    { key:"e22_23",    corto:"22 a 23hs",         label:"22 a 23hs",          color:"#ef5b5b" },
-    { key:"despues23", corto:"Después de las 23", label:"Después de las 23hs", color:"#b3261e" },
+    { key:"antes21",   corto:"Antes de las 21",  label:"Antes de las 21hs",  color:"var(--verde-vivo)" },
+    { key:"e21_22",    corto:"21 a 22hs",         label:"21 a 22hs",          color:"var(--naranja)" },
+    { key:"e22_23",    corto:"22 a 23hs",         label:"22 a 23hs",          color:"var(--rojo-claro)" },
+    { key:"despues23", corto:"Después de las 23", label:"Después de las 23hs", color:"var(--rojo)" },
   ];
 
   // ----- Tarjetas (mismo cálculo exacto que renderIndicadoresMeli() del dashboard de producción -----
@@ -195,16 +196,16 @@ import { _pct, _fmtPct } from "../core/porcentajes.js";
     const valores = [];
     for(let h = 0; h < 24; h++) valores.push(porHora[String(h)] || 0);
     const max = Math.max(1, ...valores);
-    const colorHora = h => h < 21 ? "#34c759" : h === 21 ? "#f2994a" : h === 22 ? "#ef5b5b" : "#b3261e";
+    const colorHora = h => h < 21 ? "var(--verde-vivo)" : h === 21 ? "var(--naranja)" : h === 22 ? "var(--rojo-claro)" : "var(--rojo)";
 
     document.getElementById("chart-horas").innerHTML = `
-      <div style="display:flex; align-items:flex-end; gap:3px; height:220px;">
+      <div class="e-d-flex-alinear-flex-end-gap-3px">
         ${valores.map((v, h) => `
-          <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%;"
+          <div class="e-flex-1-d-flex-dir-column"
                data-tip="${String(h).padStart(2,"0")}:00 — ${v} entregas">
-            <span style="font-size:11px; font-weight:700; color:#333; min-height:14px; display:block;">${v > 0 ? v : ""}</span>
-            <div style="width:100%; max-width:26px; height:${v > 0 ? Math.max((v/max)*180, 3) : 0}px; background:${colorHora(h)}; border-radius:3px 3px 0 0;"></div>
-            <span style="font-size:11px; font-weight:700; color:#555; margin-top:4px; min-height:14px; display:block;">${String(h).padStart(2,"0")}h</span>
+            <span class="e-letra-11px-peso-700-color-333">${v > 0 ? v : ""}</span>
+            <div class="e-ancho-100-ancho-max-26px-border-radius-3px-3px-0" style="height:${v > 0 ? Math.max((v/max)*180, 3) : 0}px; background:${colorHora(h)};"></div>
+            <span class="e-letra-11px-peso-700-color-555">${String(h).padStart(2,"0")}h</span>
           </div>
         `).join("")}
       </div>
@@ -234,7 +235,7 @@ import { _pct, _fmtPct } from "../core/porcentajes.js";
 
     const tbody = document.getElementById("tabla-cruce");
     if(!estados.length){
-      tbody.innerHTML = `<tr><td colspan="6" class="sin-datos">Sin datos para este período.</td></tr>`;
+      tbody.innerHTML = filaEstado(6, `Sin datos para este período.`);
       return;
     }
     const totales = { antes21:0, e21_22:0, e22_23:0, despues23:0 };
@@ -245,13 +246,13 @@ import { _pct, _fmtPct } from "../core/porcentajes.js";
       return `<tr><td>${estado}</td>${BUCKETS.map(b => `<td>${eb[b.key]||0} <span class="sin-datos">(${_fmtPct(_pct(eb[b.key]||0, tot))})</span></td>`).join("")}<td>${tot}</td></tr>`;
     }).join("");
     const granTotal = BUCKETS.reduce((a,b)=>a+totales[b.key], 0);
-    tbody.innerHTML = filas + `<tr style="font-weight:700;"><td>Total</td>${BUCKETS.map(b => `<td>${totales[b.key]} <span class="sin-datos">(${_fmtPct(_pct(totales[b.key], granTotal))})</span></td>`).join("")}<td>${granTotal}</td></tr>`;
+    tbody.innerHTML = filas + `<tr class="e-peso-700"><td>Total</td>${BUCKETS.map(b => `<td>${totales[b.key]} <span class="sin-datos">(${_fmtPct(_pct(totales[b.key], granTotal))})</span></td>`).join("")}<td>${granTotal}</td></tr>`;
   }
 
   function renderZonaTabla(data){
     const tbody = document.getElementById("tabla-zona");
     if(!data.por_zona.length){
-      tbody.innerHTML = `<tr><td colspan="5" class="sin-datos">Sin datos para este período.</td></tr>`;
+      tbody.innerHTML = filaEstado(5, `Sin datos para este período.`);
       return;
     }
     tbody.innerHTML = data.por_zona.map(z => `
@@ -283,7 +284,7 @@ import { _pct, _fmtPct } from "../core/porcentajes.js";
     const btnVerMas = document.getElementById("btn-ver-mas-choferes");
 
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Sin resultados.</td></tr>`;
+      tbody.innerHTML = filaEstado(4, `Sin resultados.`);
       btnVerMas.hidden = true;
       return;
     }
@@ -335,7 +336,7 @@ import { _pct, _fmtPct } from "../core/porcentajes.js";
 
     if(error){
       console.error("Error cargando resumen_envios:", error);
-      document.getElementById("mini-kpis").innerHTML = `<p class="sin-datos">Error cargando los datos.</p>`;
+      document.getElementById("mini-kpis").innerHTML = mensajeEstado(`Error cargando los datos.`);
       return;
     }
 

@@ -2,6 +2,7 @@
 // y umbrales de días (parametros_alertas_fallidos).
 // Viene de index.html (Etapa 4a de migración a ES Modules, 2026-11-25).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 import { abrirModalAbm } from "../ui/modal-abm.js";
@@ -28,7 +29,7 @@ import { invalidarCacheMapeoFallidos, invalidarCacheUmbralesFallidos } from "../
     if(filtroTipoFallido) filas = filas.filter(f => f.tipo === filtroTipoFallido);
     if(filtroDestinoFallido) filas = filas.filter(f => f.destino === filtroDestinoFallido);
     const tbody = document.getElementById("tabla-admin-fallidos-mapeo");
-    if(!filas.length){ tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Sin estados mapeados.</td></tr>`; return; }
+    if(!filas.length){ tbody.innerHTML = filaEstado(4, `Sin estados mapeados.`); return; }
     tbody.innerHTML = filas.map(f => `
       <tr data-id="${f.id}">
         <td>${f.estado}</td>

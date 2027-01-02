@@ -22,6 +22,7 @@
 // exportada acá pero montada desde el sidebar de Configuración en
 // index.html) — esta pantalla no tiene ninguna acción de administración
 // de vínculos, un usuario tipo cliente (cuenta principal) también la usa.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { tituloTexto, formatearMoneda, formatearFecha } from "../core/formato.js";
 import { crearComboGenerico, resetearCombo } from "../ui/combos.js";
@@ -99,9 +100,9 @@ let principalesConVinculos = [];
 export async function cargarAdminRelacionesClientes(){
   await asegurarCatalogoClientes();
   const tbody = document.getElementById("tabla-consolidada-relaciones");
-  tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">Cargando…</td></tr>`;
+  tbody.innerHTML = filaEstado(3, `Cargando…`);
   const { data, error } = await sb.from("clientes_relaciones").select("did_principal,activo");
-  if(error){ console.error("Error cargando relaciones:", error); tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">Error cargando: ${error.message || "revisá la consola"}.</td></tr>`; return; }
+  if(error){ console.error("Error cargando relaciones:", error); tbody.innerHTML = filaEstado(3, `Error cargando: ${error.message || "revisá la consola"}.`); return; }
   const cantidadPorPrincipal = new Map();
   (data || []).forEach(r => {
     if(!r.activo) return;
@@ -116,7 +117,7 @@ export async function cargarAdminRelacionesClientes(){
 function renderPrincipalesConVinculos(){
   const tbody = document.getElementById("tabla-consolidada-relaciones");
   if(!principalesConVinculos.length){
-    tbody.innerHTML = `<tr><td colspan="3" class="sin-datos">Sin cuentas principales vinculadas todavía — usá "Vincular liquidaciones" para crear la primera.</td></tr>`;
+    tbody.innerHTML = filaEstado(3, `Sin cuentas principales vinculadas todavía — usá "Vincular liquidaciones" para crear la primera.`);
     return;
   }
   tbody.innerHTML = principalesConVinculos.map(p => `
@@ -370,7 +371,7 @@ function renderPendientes(comparativa){
   if(!pendientes.length){ cont.hidden = true; cont.innerHTML = ""; return; }
   cont.hidden = false;
   cont.innerHTML = `
-    <div class="tarjeta-resumen-aviso" style="margin-bottom:14px;">
+    <div class="e-mb-14px tarjeta-resumen-aviso">
       <i data-lucide="alert-triangle"></i><span class="tarjeta-resumen-aviso-texto">Falta generar la liquidación individual de: ${pendientes.join(", ")} — no aparecen en el detalle de abajo.</span>
     </div>
   `;
@@ -423,7 +424,7 @@ function renderGrillaConsolidada(){
   const desde = stateDetalleConsolidada.pagina * tam;
   const pagina = stateDetalleConsolidada.filtradas.slice(desde, desde + tam);
   tbody.innerHTML = !pagina.length
-    ? `<tr><td colspan="11" class="sin-datos">${total ? "Sin resultados para el filtro." : "Elegí una cuenta principal con liquidaciones generadas para este período."}</td></tr>`
+    ? filaEstado(11, `${total ? "Sin resultados para el filtro." : "Elegí una cuenta principal con liquidaciones generadas para este período."}`)
     : pagina.map(f => `
         <tr>
           <td>${f.cliente}</td>
@@ -501,14 +502,14 @@ async function cargarComparativa(){
     renderGrillaConsolidada();
     return;
   }
-  document.getElementById("tabla-consolidada-detalle").innerHTML = `<tr><td colspan="11" class="sin-datos">Cargando…</td></tr>`;
+  document.getElementById("tabla-consolidada-detalle").innerHTML = filaEstado(11, `Cargando…`);
   const p = periodoPara(stateConsolidada.servicio, stateConsolidada.fechaReferencia);
   const { data, error } = await sb.rpc("comparativa_liquidacion_consolidada", {
     p_did_principal: stateConsolidada.didPrincipal, p_fecha_inicio: p.inicio, p_fecha_fin: p.fin,
   });
   if(error){
     console.error("Error cargando comparativa consolidada:", error);
-    document.getElementById("tabla-consolidada-detalle").innerHTML = `<tr><td colspan="11" class="sin-datos">Error al cargar: ${error.message || "revisá la consola"}.</td></tr>`;
+    document.getElementById("tabla-consolidada-detalle").innerHTML = filaEstado(11, `Error al cargar: ${error.message || "revisá la consola"}.`);
     renderResumenHeader(null);
     return;
   }

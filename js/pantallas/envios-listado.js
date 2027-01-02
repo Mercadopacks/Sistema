@@ -2,6 +2,7 @@
 // tamaño/cliente/localidad/cordón/repartidor), paginación y detalle.
 // Viene de index.html (Etapa 4c de migración a ES Modules, 2026-11-25).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { formatearFechaHora, tituloTexto } from "../core/formato.js";
 import { crearComboGenerico, crearPopoverGenerico, agregarOpcionesCombo } from "../ui/combos.js";
@@ -96,7 +97,7 @@ import { stateSesion } from "../core/sesion.js";
     stateEnviosListado.cargando = false;
     if(error){
       console.error("Error cargando envíos:", error);
-      document.getElementById("tabla-envios-listado").innerHTML = `<tr><td colspan="11" class="sin-datos">Error cargando los datos.</td></tr>`;
+      document.getElementById("tabla-envios-listado").innerHTML = filaEstado(11, `Error cargando los datos.`);
       return;
     }
     stateEnviosListado.filas = data || [];
@@ -108,7 +109,7 @@ import { stateSesion } from "../core/sesion.js";
     const tbody = document.getElementById("tabla-envios-listado");
     const filas = stateEnviosListado.filas;
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="11" class="sin-datos">Sin envíos para este filtro.</td></tr>`;
+      tbody.innerHTML = filaEstado(11, `Sin envíos para este filtro.`);
     } else {
       tbody.innerHTML = filas.map(e => `
         <tr data-id="${e.id_interno}">

@@ -6,6 +6,10 @@
 - Todos los valores globales de layout y color viven en `:root` como variables: `--dorado: #F5B106`, `--negro: #111`, `--fondo: #efeeea`, `--borde: #ddd9d0`, `--sidebar-w: 280px`, `--sidebar-w-colapsado: 68px`.
 - **Prohibido escribir a mano** un número que ya tiene variable (ej. `280px`, `#F5B106`). Si un valor se usa en 2 o más lugares, crear una variable.
 - Si hace falta cambiar el ancho del sidebar, se cambia **solo** `--sidebar-w`; todo lo que dependa de él usa `var(--sidebar-w)`.
+- Colores, tamaños de letra, bordes y espacios se definen solo en `css/tokens.css`. Estilos compartidos en `css/estilos.css`; nada de `style=""` fijo en HTML ni JS (solo valores calculados).
+- Mensajes de cargando / sin datos / error: `filaEstado()` y `mensajeEstado()` de `js/ui/estados.js`.
+- Antes de dar un cambio por terminado: `python scripts/qa/qa_diseno.py` debe pasar.
+- Paleta cerrada por función (marca, fondos, textos, estados) y escalas fijas de letra, bordes, espacios y alto de controles en `css/tokens.css`: usar uno de esos valores, no crear tonos nuevos.
 
 ## 2. Alineación (menú lateral y listas)
 - **Una sola columna para íconos:** `.nav-item`, `.nav-group-label` y cualquier fila nueva del menú usan el **mismo padding horizontal (14px)**. Los íconos de todas las filas quedan en el mismo x.

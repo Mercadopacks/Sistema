@@ -6,6 +6,7 @@
 // el resto de Mercadopacks), genera un .xlsx por tienda a transferir, y
 // registra quién pagó y cuándo (liquidaciones_repartidores.pagado/
 // fecha_pago/quien_pago, ya existían pensados para esto).
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { formatearFecha, formatearMoneda, tituloTexto } from "../core/formato.js";
 import { mostrarAviso } from "../ui/dialogos.js";
@@ -41,7 +42,7 @@ async function repoblarComboPeriodoConciliacion(){
   const elegido = stateConciliacion.fechaReferencia || actual;
 
   if(!fechas.length){
-    wrap.innerHTML = `<span class="texto-muted" style="font-size:13px;">No hay liquidaciones generadas todavía.</span>`;
+    wrap.innerHTML = `<span class="e-letra-13px texto-muted">No hay liquidaciones generadas todavía.</span>`;
     return;
   }
 
@@ -80,13 +81,13 @@ export async function prepararConciliacionPagos(){
 
 async function buscarConciliacionPagos(){
   const tbody = document.getElementById("tabla-conciliacion-pagos-repartidores");
-  tbody.innerHTML = `<tr><td colspan="14" class="sin-datos">Cargando…</td></tr>`;
+  tbody.innerHTML = filaEstado(14, `Cargando…`);
   const p = periodoDesde(stateConciliacion.fechaReferencia);
 
   const { data: liquidaciones, error: errLiq } = await sb.from("liquidaciones_repartidores")
     .select("id,chofer_id,monto_a_pagar,pagado,fecha_pago,quien_pago")
     .eq("fecha_inicio", p.inicio).eq("fecha_fin", p.fin).eq("estado", "generada").gt("monto_a_pagar", 0);
-  if(errLiq){ console.error("Error cargando liquidaciones generadas:", errLiq); tbody.innerHTML = `<tr><td colspan="14" class="sin-datos">No se pudo cargar. <button type="button" class="btn-filtrar" id="btn-reintentar-conciliacion-pagos">Reintentar</button></td></tr>`; document.getElementById("btn-reintentar-conciliacion-pagos")?.addEventListener("click", buscarConciliacionPagos); return; }
+  if(errLiq){ console.error("Error cargando liquidaciones generadas:", errLiq); tbody.innerHTML = filaEstado(14, `No se pudo cargar. <button type="button" class="btn-filtrar" id="btn-reintentar-conciliacion-pagos">Reintentar</button>`); document.getElementById("btn-reintentar-conciliacion-pagos")?.addEventListener("click", buscarConciliacionPagos); return; }
 
   if(!liquidaciones || !liquidaciones.length){
     stateConciliacion.filas = [];
@@ -151,7 +152,7 @@ function renderConciliacionPagos(){
   const busqueda = stateConciliacion.busqueda || "";
   const filas = stateConciliacion.filas.filter(f => !busqueda || f.repartidor.toLowerCase().includes(busqueda));
   if(!filas.length){
-    tbody.innerHTML = `<tr><td colspan="14" class="sin-datos">${stateConciliacion.filas.length ? "Sin resultados para la búsqueda." : "No hay liquidaciones generadas con monto a pagar en este período."}</td></tr>`;
+    tbody.innerHTML = filaEstado(14, `${stateConciliacion.filas.length ? "Sin resultados para la búsqueda." : "No hay liquidaciones generadas con monto a pagar en este período."}`);
     return;
   }
   tbody.innerHTML = filas.map(f => {

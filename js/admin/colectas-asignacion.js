@@ -14,6 +14,7 @@
 // configuración del repartidor/turno (choferes_roster_turno.modo_pago_
 // colecta, se edita en Configuración > Repartidores) — acá solo se
 // muestra de referencia, matcheando por el campo `turno` de la colecta.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
 
@@ -78,7 +79,7 @@ export async function abrirAsignacionColecta(clientesColectasId, tituloColecta, 
 function renderAsignacionColecta(){
   const tbody = document.getElementById("tabla-asignacion-colecta");
   if(!asignacionData.length){
-    tbody.innerHTML = `<tr><td colspan="4" class="sin-datos">Sin repartidores asignados.</td></tr>`;
+    tbody.innerHTML = filaEstado(4, `Sin repartidores asignados.`);
     return;
   }
   tbody.innerHTML = asignacionData.map(f => `

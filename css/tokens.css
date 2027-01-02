@@ -1,0 +1,79 @@
+/* Único lugar donde se definen colores y medidas del sistema.
+   Antes de agregar un valor nuevo, usar uno de estos. */
+:root{
+  /* Marca */
+  --dorado:#F5B106;
+  --dorado-oscuro:#dba900;
+  --dorado-suave:rgba(245,177,6,.14);
+  --dorado-medio:rgba(245,177,6,.4);
+  /* Fondos y bordes */
+  --blanco:#fff;
+  --fondo:#efeeea;
+  --fondo-suave:#f7f6f2;
+  --borde:#ddd9d0;
+  /* Textos y negros */
+  --negro:#111;
+  --negro-suave:#242424;
+  --texto-medio:#555;
+  --texto-secundario:#6b6b6b;
+  --texto-tenue:#999;
+  --texto-sobre-negro:#ccc;
+  /* Estados */
+  --rojo:#c0392b;
+  --rojo-fondo:#fdecea;
+  --rojo-claro:#ef5b5b;
+  --verde:#1e7e3c;
+  --verde-fondo:#e8f8ee;
+  --verde-vivo:#34c759;
+  --azul:#1f6fb2;
+  --azul-fondo:#e8f1fb;
+  --ambar:#b9700a;
+  --ambar-oscuro:#8a6000;
+  --ambar-fondo:#fff4e5;
+  --naranja:#f2994a;
+  --paquete-grande:#d9480f;
+  /* Marca externa */
+  --whatsapp:#25D366;
+  /* Sombras y velos */
+  --sombra:rgba(0,0,0,.16);
+  --sombra-fuerte:rgba(0,0,0,.4);
+  --velo:rgba(17,17,17,.5);
+  --realce:rgba(0,0,0,.03);
+  --realce-sobre-negro:rgba(255,255,255,.2);
+
+  /* Letra */
+  --fuente:'Nunito',system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --letra-compacta:10.5px;
+  --letra-11:11px;
+  --letra-12:12px;
+  --letra-13:13px;
+  --letra-14:14px;
+  --letra-16:16px;
+  --letra-20:20px;
+  --letra-28:28px;
+
+  /* Bordes redondeados */
+  --radio-3:3px;
+  --radio-6:6px;
+  --radio-8:8px;
+  --radio-12:12px;
+  --radio-pill:999px;
+
+  /* Espacios */
+  --espacio-2:2px;
+  --espacio-4:4px;
+  --espacio-6:6px;
+  --espacio-8:8px;
+  --espacio-10:10px;
+  --espacio-12:12px;
+  --espacio-14:14px;
+  --espacio-16:16px;
+  --espacio-20:20px;
+  --espacio-24:24px;
+
+  /* Controles y menú */
+  --alto-control:36px;
+  --alto-control-grande:44px;
+  --sidebar-w:280px;
+  --sidebar-w-colapsado:68px;
+}

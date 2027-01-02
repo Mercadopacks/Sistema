@@ -9,6 +9,7 @@
 // (NUNCA <select> nativo, regla del proyecto) con las fechas reales del
 // período, columna "ID Venta" en el detalle, y zona como badge. Se saca
 // el botón de "Vista previa PDF" (pedido explícito, solo queda Descargar).
+import { filaEstado } from "./estados.js";
 import { sb } from "../core/supabase.js";
 import { formatearFecha, formatearMoneda, tituloTexto } from "../core/formato.js";
 import { crearComboGenerico, agregarOpcionesCombo, crearPopoverGenerico } from "./combos.js";
@@ -235,7 +236,7 @@ function renderDetalle(prefijo, estado){
   // filas de Extras (Adicionales/Descuentos/Colectas) no.
   const puedeEditarFila = f => conColumnaOpciones && (f.tipo === "Envío" || f.tipo === "Turbo");
   tbody.innerHTML = !pagina.length
-    ? `<tr><td colspan="${colspan}" class="sin-datos">${total ? "Sin resultados para el filtro." : "Sin envíos ni extras en este período."}</td></tr>`
+    ? filaEstado(colspan, `${total ? "Sin resultados para el filtro." : "Sin envíos ni extras en este período."}`)
     : pagina.map((f, i) => `
         <tr>
           <td>${desde + i + 1}</td>
@@ -427,7 +428,7 @@ export function montarVistaLiquidacion(contenedorId, prefijo, opciones){
         <span class="liq-detalle-titulo">Detalle de liquidación</span>
         <div class="liq-detalle-subtotal-filtrado">Subtotal filtrado: <strong id="${prefijo}-detalle-subtotal-filtrado"></strong></div>
       </div>
-      <div class="buscar-mas-filtrar" style="margin-bottom:10px;">
+      <div class="e-mb-10px buscar-mas-filtrar">
         <input id="${prefijo}-detalle-buscar" class="buscador" placeholder="Buscar por dirección, localidad o N°…" />
         <div class="combo-filtro" id="${prefijo}-popover-filtros-detalle">
           <button type="button" class="btn-filtrar" aria-haspopup="true" aria-expanded="false">

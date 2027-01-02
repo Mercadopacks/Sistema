@@ -2,6 +2,7 @@
 // y Devoluciones V2".
 // Viene de index.html (Etapa 3b de migración a ES Modules, 2026-11-24).
 // Usa el global "lucide" cargado por CDN en index.html.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { formatearFecha, formatearFechaHora, formatearMoneda, tituloTexto, tituloNombre } from "../core/formato.js";
 import { mostrarAviso } from "../ui/dialogos.js";
@@ -648,15 +649,15 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     else if(stateFallidos.filtroDescontar === "liquidados") filas = filas.filter(f => f.liquidado);
 
     if(stateFallidos.cargandoDescontar){
-      tbody.innerHTML = `<tr><td colspan="10" class="sin-datos">Cargando…</td></tr>`;
+      tbody.innerHTML = filaEstado(10, `Cargando…`);
       return;
     }
     if(stateFallidos.errorCargaDescontar){
-      tbody.innerHTML = `<tr><td colspan="10" class="sin-datos">No se pudieron cargar los datos. <button type="button" class="btn-secundario-modal btn-reintentar-fallidos-descontar" style="padding:4px 10px;">Reintentar</button></td></tr>`;
+      tbody.innerHTML = filaEstado(10, `No se pudieron cargar los datos. <button type="button" class="e-p-4px-10px btn-secundario-modal btn-reintentar-fallidos-descontar">Reintentar</button>`);
       return;
     }
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="10" class="sin-datos">Sin casos en este filtro.</td></tr>`;
+      tbody.innerHTML = filaEstado(10, `Sin casos en este filtro.`);
       return;
     }
     tbody.innerHTML = filas.map(f => {
@@ -794,7 +795,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       // Pedido 2026-12-08 (Paso 7 de la optimización): mientras `cargarFallidos()`
       // todavía no trajo datos reales, nunca mostrar "Sin casos" -- se vería
       // como que no hay nada cuando en realidad se está cargando.
-      tbody.innerHTML = `<tr><td colspan="5" class="sin-datos">${textoEstadoVacioFallidos("Sin casos pendientes.")}</td></tr>`;
+      tbody.innerHTML = filaEstado(5, `${textoEstadoVacioFallidos("Sin casos pendientes.")}`);
       return;
     }
     tbody.innerHTML = grupos.map(g => {
@@ -881,13 +882,13 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
     const feedback = document.getElementById(feedbackId);
     const extraido = extraerIdDeCodigoEscaneado(raw);
     if(!extraido){
-      feedback.style.color = "#c0392b";
+      feedback.style.color = "var(--rojo)";
       feedback.textContent = `Código no reconocido: "${raw.slice(0, 40)}"`;
       return;
     }
     const fila = pendientes.find(f => String(f.envio[extraido.campo] || "").trim() === extraido.valor);
     if(!fila){
-      feedback.style.color = "#c0392b";
+      feedback.style.color = "var(--rojo)";
       feedback.textContent = sinMatchMensaje(extraido.valor);
       return;
     }
@@ -930,11 +931,11 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       fila.estatus = estatusAnterior;
       fila.seguimiento = seguimientoAnterior;
       renderFallidos();
-      feedback.style.color = "#c0392b";
+      feedback.style.color = "var(--rojo)";
       feedback.textContent = "No se pudo guardar.";
       return;
     }
-    feedback.style.color = "#1e7e3c";
+    feedback.style.color = "var(--verde)";
     feedback.textContent = `✓ ${fila.envio.tracking || fila.envio.id_interno} → Recibido en planta.`;
     cargarFallidos(); // reconciliación en segundo plano, no bloquea el feedback
     document.getElementById(inputId).focus();
@@ -999,7 +1000,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   function textoEstadoVacioFallidos(textoVacioReal, opts = {}){
     const { cargando = stateFallidos.cargando, error = stateFallidos.errorCarga, retryClass = "btn-reintentar-fallidos" } = opts;
     if(cargando) return "Cargando…";
-    if(error) return `No se pudieron cargar los datos. <button type="button" class="btn-secundario-modal ${retryClass}" style="padding:4px 10px;">Reintentar</button>`;
+    if(error) return `No se pudieron cargar los datos. <button type="button" class="e-p-4px-10px btn-secundario-modal ${retryClass}">Reintentar</button>`;
     return textoVacioReal;
   }
 
@@ -1022,7 +1023,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   function renderTablaFallidos(filas, tbodyId, { incluirRepartidor, colspanVacio, checkTodosId, btnCerrarId, countId, textoVacio }){
     const tbody = document.getElementById(tbodyId);
     if(!filas.length){
-      tbody.innerHTML = `<tr><td colspan="${colspanVacio}" class="sin-datos">${textoVacio || textoEstadoVacioFallidos("Sin casos en este filtro.")}</td></tr>`;
+      tbody.innerHTML = filaEstado(colspanVacio, `${textoVacio || textoEstadoVacioFallidos("Sin casos en este filtro.")}`);
       actualizarToolbarSeleccionFallidos([], checkTodosId, btnCerrarId, countId);
       return;
     }
@@ -1034,7 +1035,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
       const clave = claveSeleccionFallido(f);
       return `
       <tr>
-        <td class="col-compacta" style="text-align:center;"><input type="checkbox" class="check-fila-fallido" data-clave="${clave}" ${stateFallidos.seleccionados.has(clave) ? "checked" : ""} /></td>
+        <td class="e-text-align-center col-compacta"><input type="checkbox" class="check-fila-fallido" data-clave="${clave}" ${stateFallidos.seleccionados.has(clave) ? "checked" : ""} /></td>
         <td class="col-compacta"><span class="badge ${alerta.color}">${f.dias === null ? "—" : f.dias + " d"} · ${alerta.label}</span></td>
         <td class="col-compacta">${formatearFechaHora(f.envio.fecha_mercadopacks)}</td>
         <td class="col-compacta">${f.envio.tracking || "—"}</td>
@@ -1368,16 +1369,16 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   async function buscarEnviosParaDuplicado(texto){
     const tbody = document.getElementById("tabla-buscar-duplicado");
     if(!texto || texto.length < 2){
-      tbody.innerHTML = `<tr><td colspan="9" class="sin-datos">Escribí al menos 2 caracteres.</td></tr>`;
+      tbody.innerHTML = filaEstado(9, `Escribí al menos 2 caracteres.`);
       return;
     }
     const { data, error } = await sb.from("envios")
       .select("id_interno,tracking,cliente,localidad,cadete,estado,origen,fecha_mercadopacks,envios_contacto_destinatario(direccion)")
       .or(`tracking.ilike.%${texto}%,cliente.ilike.%${texto}%,localidad.ilike.%${texto}%`)
       .limit(20);
-    if(error){ console.error(error); tbody.innerHTML = `<tr><td colspan="9" class="sin-datos">Error buscando.</td></tr>`; return; }
+    if(error){ console.error(error); tbody.innerHTML = filaEstado(9, `Error buscando.`); return; }
     if(!data || !data.length){
-      tbody.innerHTML = `<tr><td colspan="9" class="sin-datos">Sin resultados.</td></tr>`;
+      tbody.innerHTML = filaEstado(9, `Sin resultados.`);
       return;
     }
     tbody.innerHTML = data.map(e => `
@@ -1395,7 +1396,7 @@ import { fechaART, fechaArtDeIso, limiteDiaART, diaSiguienteStr } from "../core/
   }
   document.getElementById("btn-agregar-duplicado").addEventListener("click", ()=>{
     document.getElementById("buscar-duplicado-fallidos").value = "";
-    document.getElementById("tabla-buscar-duplicado").innerHTML = `<tr><td colspan="9" class="sin-datos">Buscá un envío arriba.</td></tr>`;
+    document.getElementById("tabla-buscar-duplicado").innerHTML = filaEstado(9, `Buscá un envío arriba.`);
     document.getElementById("modal-duplicado-fallidos").hidden = false;
   });
   document.getElementById("modal-duplicado-cerrar").addEventListener("click", ()=>{

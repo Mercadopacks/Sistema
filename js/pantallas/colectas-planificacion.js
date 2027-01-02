@@ -12,6 +12,7 @@
 // decide por chofer en choferes_roster_turno — ver colectas-seguimiento.js)
 // y el de Código/Observaciones, para dejar la grilla con exactamente los
 // campos pedidos.
+import { filaEstado } from "../ui/estados.js";
 import { sb } from "../core/supabase.js";
 import { tituloTexto } from "../core/formato.js";
 import { mostrarAviso, mostrarConfirmacion } from "../ui/dialogos.js";
@@ -50,7 +51,7 @@ export async function cargarColectasPlanificacion(){
 
 async function cargarColectas(){
   const tbody = document.getElementById("tabla-colectas-planificacion");
-  tbody.innerHTML = `<tr><td colspan="8" class="sin-datos">Cargando…</td></tr>`;
+  tbody.innerHTML = filaEstado(8, `Cargando…`);
 
   const { data, error } = await sb.from("clientes_colectas")
     .select("id,did_cliente,sucursal_id,direccion,localidad,dias,hora,refuerzo,escaneo_en_sitio,latitud,longitud,lightdata_clientes(nombre_fantasia,codigo,habilitado)")
@@ -58,7 +59,7 @@ async function cargarColectas(){
     .order("direccion");
   if(error){
     console.error("Error cargando clientes_colectas:", error);
-    tbody.innerHTML = `<tr><td colspan="8" class="sin-datos">Error cargando los datos. <button type="button" class="btn-filtrar" id="btn-reintentar-colectas-planificacion">Reintentar</button></td></tr>`;
+    tbody.innerHTML = filaEstado(8, `Error cargando los datos. <button type="button" class="btn-filtrar" id="btn-reintentar-colectas-planificacion">Reintentar</button>`);
     document.getElementById("btn-reintentar-colectas-planificacion").addEventListener("click", cargarColectas);
     return;
   }
@@ -125,7 +126,7 @@ function render(){
   });
 
   if(!filas.length){
-    tbody.innerHTML = `<tr><td colspan="8" class="sin-datos">Sin direcciones de colecta cargadas para tiendas activas.</td></tr>`;
+    tbody.innerHTML = filaEstado(8, `Sin direcciones de colecta cargadas para tiendas activas.`);
     return;
   }
   tbody.innerHTML = filas.map(f => {
@@ -143,7 +144,7 @@ function render(){
       ? ` <i data-lucide="alert-triangle" class="icono-sin-ubicar" title="No se pudo ubicar en el mapa — revisar la dirección"></i>`
       : "";
     const avisoEscaneo = f.escaneo_en_sitio
-      ? ` <i data-lucide="scan-line" style="width:14px; height:14px; color:#1f6fb2; vertical-align:-2px;" title="El retiro lo escanea una persona en el local, no el chofer asignado"></i>`
+      ? ` <i class="e-ancho-14px-alto-14px-color-1f6fb2" data-lucide="scan-line" title="El retiro lo escanea una persona en el local, no el chofer asignado"></i>`
       : "";
     return `
     <tr data-id="${f.id}">
@@ -513,21 +514,21 @@ function textoMensajeChofer(nombreChofer, colectasDelChofer){
 function tarjetaMensajeChofer(g, i, enviadoEn){
   const texto = textoMensajeChofer(g.nombre, g.colectas);
   const botonEnvio = g.telefono
-    ? `<button type="button" class="btn-icono-chico btn-whatsapp-mensaje-colecta" data-idx="${i}" data-chofer-id="${g.choferId}" title="Enviar por WhatsApp" style="color:#25D366;">${SVG_WHATSAPP}</button>`
-    : `<span class="sin-datos" style="font-size:12px;" title="Cargá el teléfono en Configuración · Repartidores para poder enviarlo con un toque">Sin teléfono cargado</span>`;
+    ? `<button type="button" class="e-color-25d366 btn-icono-chico btn-whatsapp-mensaje-colecta" data-idx="${i}" data-chofer-id="${g.choferId}" title="Enviar por WhatsApp">${SVG_WHATSAPP}</button>`
+    : `<span class="e-letra-12px sin-datos" title="Cargá el teléfono en Configuración · Repartidores para poder enviarlo con un toque">Sin teléfono cargado</span>`;
   const estadoEnvio = enviadoEn
-    ? `<span class="badge-inactivo" style="background:#e6f7ec; color:#1f7a42;" title="${new Date(enviadoEn).toLocaleString("es-AR")}"><i data-lucide="check-circle-2" style="width:12px;height:12px;vertical-align:-2px;"></i> Enviado ${new Date(enviadoEn).toLocaleTimeString("es-AR", {hour:"2-digit", minute:"2-digit"})}</span>`
+    ? `<span class="e-fondo-e6f7ec-color-1f7a42 badge-inactivo" title="${new Date(enviadoEn).toLocaleString("es-AR")}"><i class="e-ancho-12px-alto-12px-vertical-align-2px" data-lucide="check-circle-2"></i> Enviado ${new Date(enviadoEn).toLocaleTimeString("es-AR", {hour:"2-digit", minute:"2-digit"})}</span>`
     : "";
   return `
-    <div class="card" style="padding:12px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
+    <div class="e-p-12px card">
+      <div class="e-d-flex-justificar-space-between-alinear-center-2">
         <strong>${tituloTexto(g.nombre)} (${g.colectas.length}) ${estadoEnvio}</strong>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div class="e-d-flex-gap-8px-alinear-center">
           ${botonEnvio}
           <button type="button" class="btn-filtrar btn-copiar-mensaje-colecta" data-idx="${i}"><i data-lucide="copy"></i>Copiar</button>
         </div>
       </div>
-      <textarea class="cel-input" rows="${g.colectas.length + 2}" readonly style="width:100%; font-family:inherit; resize:vertical;">${texto}</textarea>
+      <textarea class="e-ancho-100-font-family-inherit-resize-vertical cel-input" rows="${g.colectas.length + 2}" readonly>${texto}</textarea>
     </div>`;
 }
 
