@@ -152,7 +152,7 @@
 
   .sidebar-header{
     display:flex; align-items:center; gap:var(--espacio-12); padding:0 var(--espacio-16);
-    border-bottom:1px solid var(--negro-suave); height:64px; box-sizing:border-box;
+    border-bottom:1px solid var(--negro-suave); height:64px; box-sizing:border-box; flex-shrink:0;
   }
   /* Pedido 2026-11-27 (5ta vuelta): el logo vuelve a ser hijo directo de
      .sidebar-header (centrado por el align-items:center de la fila contra
@@ -199,6 +199,10 @@
   .sidebar.colapsado .sidebar-toggle{margin-left:0;}
 
   .sidebar nav{display:flex; flex-direction:column; gap:var(--espacio-4); padding:var(--espacio-12) var(--espacio-10);}
+  /* Si el menú desplegado no entra en la pantalla, se desplaza solo el menú:
+     el encabezado y los botones mantienen su alto. */
+  .sidebar nav{flex:1; min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--negro-suave) transparent;}
+  .sidebar nav > *{flex-shrink:0;}
   .nav-item{
     display:flex; align-items:center; gap:var(--espacio-12); padding:var(--espacio-12) var(--espacio-14); border-radius:var(--radio-8);
     color:var(--texto-sobre-negro); background:transparent; text-align:left; font-weight:600; width:100%;
